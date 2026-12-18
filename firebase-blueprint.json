@@ -1,0 +1,1296 @@
+{
+  "entities": {
+    "Party": {
+      "title": "Party",
+      "description": "Shared tabletop RPG party sheet owned by a single verified user and readable by invited friends in real time.",
+      "type": "object",
+      "properties": {
+        "partyId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique invite code and document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the creator who alone can edit."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Display name of the party creator."
+        },
+        "partyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Name of the RPG party."
+        },
+        "characterName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60,
+          "description": "Editable character name."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Character level between 1 and 999."
+        },
+        "themeId": {
+          "type": "string",
+          "enum": ["dark", "medieval", "gothic", "school", "slasher"],
+          "description": "Active visual theme preset ID."
+        },
+        "customAccent": {
+          "type": "string",
+          "maxLength": 7,
+          "description": "Optional hex color override or empty string."
+        },
+        "condition": {
+          "type": "string",
+          "enum": ["alive", "dead", "stunned", "possessed", "celestial"],
+          "description": "Active character condition."
+        },
+        "possessionLevel": {
+          "type": "integer",
+          "description": "Possession stage between 0 and 5."
+        },
+        "hpCurrent": { "type": "integer" },
+        "hpMax": { "type": "integer" },
+        "shield": {
+          "type": "integer",
+          "description": "Temporary shield / extra HP absorbed before real HP damage (0..9999)."
+        },
+        "manaCurrent": { "type": "integer" },
+        "manaMax": { "type": "integer" },
+        "staminaCurrent": { "type": "integer" },
+        "staminaMax": { "type": "integer" },
+        "hungerCurrent": { "type": "integer" },
+        "hungerMax": { "type": "integer" },
+        "thirstCurrent": { "type": "integer" },
+        "thirstMax": { "type": "integer" },
+        "maxWeight": { "type": "number" },
+        "showMana": {
+          "type": "boolean",
+          "description": "Whether Mana meter is visible on this character profile."
+        },
+        "showHunger": {
+          "type": "boolean",
+          "description": "Whether Hunger meter is visible on this character profile."
+        },
+        "showThirst": {
+          "type": "boolean",
+          "description": "Whether Thirst meter is visible on this character profile."
+        },
+        "bgImage": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional built-in wallpaper image path (/src/assets/images/...)."
+        },
+        "bgOverlay": {
+          "type": "integer",
+          "description": "Background overlay opacity percentage (30..95)."
+        },
+        "avatarType": {
+          "type": "string",
+          "enum": ["icon", "photo"],
+          "description": "Whether the character avatar shows an icon or photo."
+        },
+        "avatarIcon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "avatarPhotoUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 5000,
+          "description": "Session notes and quick observations."
+        },
+        "diceActivePlayerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the viewer currently granted a dice turn, or empty string."
+        },
+        "diceActivePlayerName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Display name of the player who has the dice turn."
+        },
+        "diceStatus": {
+          "type": "string",
+          "enum": ["idle", "allowed", "rolled"],
+          "description": "Turn-based dice permission state."
+        },
+        "diceLastExpression": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "diceLastTotal": { "type": "integer" },
+        "diceLastBreakdown": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "diceLastBy": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "diceLastFlag": {
+          "type": "string",
+          "enum": ["", "crit", "fail"]
+        },
+        "diceLastSeq": { "type": "integer" },
+        "ambientRain": {
+          "type": "boolean",
+          "description": "Whether long ambient rain loop + visual rain FX is active for all lobby players."
+        },
+        "ambientWind": {
+          "type": "boolean",
+          "description": "Whether long ambient wind loop is active for all lobby players."
+        },
+        "ambientFire": {
+          "type": "boolean",
+          "description": "Whether long ambient campfire crackle loop is active for all lobby players."
+        },
+        "ambientOcean": {
+          "type": "boolean",
+          "description": "Whether long ambient ocean waves loop is active for all lobby players."
+        },
+        "ambientCrickets": {
+          "type": "boolean",
+          "description": "Whether long ambient night crickets loop is active for all lobby players."
+        },
+        "ambientCave": {
+          "type": "boolean",
+          "description": "Whether long ambient cave echo loop is active for all lobby players."
+        },
+        "ambientStorm": {
+          "type": "boolean",
+          "description": "Whether long ambient heavy storm loop is active for all lobby players."
+        },
+        "ambientDrone": {
+          "type": "boolean",
+          "description": "Whether long ambient dark tension drone loop is active for all lobby players."
+        },
+        "ambientMusic": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Active ambient music track ID or empty string."
+        },
+        "screenEffect": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Active fullscreen atmospheric visual effect ID or empty string."
+        },
+        "lobbyOpen": {
+          "type": "boolean",
+          "description": "Whether the live lobby session is currently open for viewers; false keeps session saved while kicking viewers."
+        },
+        "lobbyClosedSeq": {
+          "type": "integer",
+          "description": "Monotonic counter incremented when GM closes a live session."
+        },
+        "sfxId": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Last one-shot soundboard SFX triggered by GM."
+        },
+        "sfxSeq": {
+          "type": "integer",
+          "description": "Monotonic counter incremented when GM triggers a sound effect."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when party was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last owner update."
+        }
+      },
+      "required": [
+        "partyId",
+        "ownerId",
+        "ownerName",
+        "partyName",
+        "characterName",
+        "themeId",
+        "customAccent",
+        "condition",
+        "possessionLevel",
+        "hpCurrent",
+        "hpMax",
+        "manaCurrent",
+        "manaMax",
+        "staminaCurrent",
+        "staminaMax",
+        "hungerCurrent",
+        "hungerMax",
+        "thirstCurrent",
+        "thirstMax",
+        "maxWeight",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PartyItem": {
+      "title": "PartyItem",
+      "description": "Inventory item synced under a party.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "quantity": { "type": "integer" },
+        "weight": { "type": "number" },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "visualType": {
+          "type": "string",
+          "enum": ["icon", "photo"]
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "quantity",
+        "weight",
+        "description",
+        "visualType",
+        "icon",
+        "photoUrl",
+        "updatedAt"
+      ]
+    },
+    "PartySpell": {
+      "title": "PartySpell",
+      "description": "Spell synced under a party.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "manaCost": { "type": "integer" },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "visualType": {
+          "type": "string",
+          "enum": ["icon", "photo"]
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "manaCost",
+        "description",
+        "visualType",
+        "icon",
+        "photoUrl",
+        "updatedAt"
+      ]
+    },
+    "PartyViewer": {
+      "title": "PartyViewer",
+      "description": "Friend who joined a party using the invite link (read-only permission, zero PII).",
+      "type": "object",
+      "properties": {
+        "viewerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "seatNumber": {
+          "type": "integer",
+          "description": "Unique lobby seat between 1 and 12."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["viewerId", "displayName", "joinedAt"]
+    },
+    "PartySeat": {
+      "title": "PartySeat",
+      "description": "Atomic seat reservation (1..12) enforcing the 12-player lobby cap.",
+      "type": "object",
+      "properties": {
+        "seatNumber": { "type": "integer" },
+        "viewerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seatNumber", "viewerId", "joinedAt"]
+    },
+    "PartyCharacter": {
+      "title": "PartyCharacter",
+      "description": "Character status card displayed in the live lobby roster (max 12 per party).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "level": { "type": "integer" },
+        "condition": {
+          "type": "string",
+          "enum": ["alive", "dead", "stunned", "possessed", "celestial"]
+        },
+        "possessionLevel": { "type": "integer" },
+        "hpCurrent": { "type": "integer" },
+        "hpMax": { "type": "integer" },
+        "shield": { "type": "integer" },
+        "manaCurrent": { "type": "integer" },
+        "manaMax": { "type": "integer" },
+        "showMana": { "type": "boolean" },
+        "staminaCurrent": { "type": "integer" },
+        "staminaMax": { "type": "integer" },
+        "hungerCurrent": { "type": "integer" },
+        "hungerMax": { "type": "integer" },
+        "showHunger": { "type": "boolean" },
+        "thirstCurrent": { "type": "integer" },
+        "thirstMax": { "type": "integer" },
+        "showThirst": { "type": "boolean" },
+        "avatarType": {
+          "type": "string",
+          "enum": ["icon", "photo"]
+        },
+        "avatarIcon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "avatarPhotoUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "assignedPlayerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "assignedPlayerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "money": { "type": "integer", "description": "Player currency/money (-999999..999999), editable only by admin." },
+        "fame": { "type": "integer", "description": "Player fame/reputation (-999999..999999), editable only by admin." },
+        "lastEventKind": {
+          "type": "string",
+          "enum": ["", "damage", "heal", "shield", "levelup"]
+        },
+        "lastEventDelta": { "type": "integer" },
+        "lastEventSeq": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "level",
+        "condition",
+        "possessionLevel",
+        "hpCurrent",
+        "hpMax",
+        "shield",
+        "manaCurrent",
+        "manaMax",
+        "showMana",
+        "staminaCurrent",
+        "staminaMax",
+        "hungerCurrent",
+        "hungerMax",
+        "showHunger",
+        "thirstCurrent",
+        "thirstMax",
+        "showThirst",
+        "avatarType",
+        "avatarIcon",
+        "avatarPhotoUrl",
+        "assignedPlayerId",
+        "assignedPlayerName",
+        "lastEventKind",
+        "lastEventDelta",
+        "lastEventSeq",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "PartyAttribute": {
+      "title": "PartyAttribute",
+      "description": "Custom RPG character attribute (name and numeric value) synced under a party.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "value": { "type": "integer" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "name", "value", "updatedAt"]
+    },
+    "PartyChat": {
+      "title": "PartyChat",
+      "description": "Private 1-on-1 chat thread between two players or between the GM (roleplaying an NPC/fake profile) and a player.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["dm", "npc"]
+        },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "participantAId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantAName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "participantBId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantBName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "npcName": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "npcIcon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "npcPhotoUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isLocked": {
+          "type": "boolean",
+          "description": "When true, non-owner participants cannot send replies."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lastMessageSenderName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "partyId",
+        "ownerId",
+        "kind",
+        "participantIds",
+        "participantAId",
+        "participantAName",
+        "participantBId",
+        "participantBName",
+        "npcName",
+        "npcIcon",
+        "npcPhotoUrl",
+        "isLocked",
+        "lastMessageText",
+        "lastMessageSenderName",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Immutable message inside a PartyChat thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderIcon": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "senderPhotoUrl": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isNpc": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "chatId",
+        "senderUid",
+        "senderName",
+        "senderIcon",
+        "senderPhotoUrl",
+        "isNpc",
+        "text",
+        "createdAt"
+      ]
+    },
+    "PartyNotification": {
+      "title": "PartyNotification",
+      "description": "Event, session status, alert, or announcement published by the GM under a party.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["event", "session", "alert", "message"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "eventDate": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 220000,
+          "description": "Optional built-in asset path or compressed JPEG/PNG/WebP data URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "partyId",
+        "ownerId",
+        "authorName",
+        "kind",
+        "title",
+        "message",
+        "eventDate",
+        "createdAt"
+      ]
+    },
+    "GlobalNotification": {
+      "title": "GlobalNotification",
+      "description": "App-wide text and optional photo notification visible to everyone on the Home screen and inside lobbies (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["event", "session", "alert", "message"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "eventDate": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 220000,
+          "description": "Optional built-in asset path or compressed JPEG/PNG/WebP data URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "authorUid",
+        "authorName",
+        "kind",
+        "title",
+        "message",
+        "eventDate",
+        "imageUrl",
+        "createdAt"
+      ]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Publicly minimal online status profile for a signed-in user (zero PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "friendCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "isOnline": { "type": "boolean" },
+        "statusText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "avatarPhotoUrl": {
+          "type": "string",
+          "maxLength": 220000,
+          "description": "Optional built-in asset path or compressed JPEG/PNG/WebP data URL for profile picture."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional short player bio."
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "friendCode",
+        "isOnline",
+        "statusText",
+        "lastSeen",
+        "updatedAt"
+      ]
+    },
+    "HomeConfig": {
+      "title": "HomeConfig",
+      "description": "Global Home screen wallpaper configuration controlled exclusively by the verified admin.",
+      "type": "object",
+      "properties": {
+        "bgMode": {
+          "type": "string",
+          "enum": ["default", "preset", "upload", "url"]
+        },
+        "presetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "bgImage": {
+          "type": "string",
+          "maxLength": 380000
+        },
+        "bgOverlay": { "type": "integer" },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bgMode",
+        "presetId",
+        "bgImage",
+        "bgOverlay",
+        "updatedByName",
+        "updatedAt"
+      ]
+    },
+    "FriendCode": {
+      "title": "FriendCode",
+      "description": "Lookup record mapping a shareable 8-char friend code to a UID and display name (zero PII).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "uid", "displayName", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request or accepted friendship between two UIDs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "fromCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromName",
+        "fromCode",
+        "toUid",
+        "toName",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectChat": {
+      "title": "DirectChat",
+      "description": "External 1-on-1 direct message thread between two players outside any lobby.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "participantAId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantAName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "participantBId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantBName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lastMessageSenderName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "participantIds",
+        "participantAId",
+        "participantAName",
+        "participantBId",
+        "participantBName",
+        "lastMessageText",
+        "lastMessageSenderName",
+        "lastMessageAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SkillCheckConfig": {
+      "title": "SkillCheckConfig",
+      "description": "Admin-only live configuration and trigger state for 2-second Skill Checks in a party.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": {
+          "type": "string",
+          "enum": ["needle", "tap", "shrink", "random"]
+        },
+        "activeMode": {
+          "type": "string",
+          "enum": ["needle", "tap", "shrink"]
+        },
+        "targetUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetUids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Up to 12 targeted player UIDs; empty array targets all players."
+        },
+        "targetName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "speed": {
+          "type": "string",
+          "enum": ["normal", "fast", "extreme"],
+          "description": "Speed & difficulty preset: normal (2s), fast (1.2s), extreme (0.8s)."
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "seq": { "type": "integer" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "enabled",
+        "mode",
+        "activeMode",
+        "targetUid",
+        "targetName",
+        "prompt",
+        "seq",
+        "updatedAt"
+      ]
+    },
+    "SkillCheckResult": {
+      "title": "SkillCheckResult",
+      "description": "Immutable player result for a Skill Check round broadcast to everyone in the lobby.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "seq": { "type": "integer" },
+        "mode": {
+          "type": "string",
+          "enum": ["needle", "tap", "shrink"]
+        },
+        "speed": {
+          "type": "string",
+          "enum": ["normal", "fast", "extreme"]
+        },
+        "passed": { "type": "boolean" },
+        "reactionMs": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "partyId",
+        "playerUid",
+        "playerName",
+        "seq",
+        "mode",
+        "passed",
+        "reactionMs",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/parties/{partyId}": {
+      "schema": { "$ref": "#/entities/Party" },
+      "description": "Live RPG character party sheet controlled exclusively by ownerId."
+    },
+    "/parties/{partyId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/PartyItem" },
+      "description": "Inventory items belonging to a live party."
+    },
+    "/parties/{partyId}/spells/{spellId}": {
+      "schema": { "$ref": "#/entities/PartySpell" },
+      "description": "Spells belonging to a live party."
+    },
+    "/parties/{partyId}/attributes/{attrId}": {
+      "schema": { "$ref": "#/entities/PartyAttribute" },
+      "description": "Custom attributes belonging to a live party."
+    },
+    "/parties/{partyId}/viewers/{viewerUid}": {
+      "schema": { "$ref": "#/entities/PartyViewer" },
+      "description": "Invited viewers watching a live party in read-only mode (max 12, no PII)."
+    },
+    "/parties/{partyId}/seats/{seatId}": {
+      "schema": { "$ref": "#/entities/PartySeat" },
+      "description": "Atomic seat slots 1..12 guaranteeing at most 12 joined players per lobby."
+    },
+    "/parties/{partyId}/characters/{charId}": {
+      "schema": { "$ref": "#/entities/PartyCharacter" },
+      "description": "Character roster cards shown in the live lobby (owner writes only, all viewers read)."
+    },
+    "/parties/{partyId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/PartyNotification" },
+      "description": "GM-authored events, session alerts, and announcements for players."
+    },
+    "/parties/{partyId}/skillCheck/{docId}": {
+      "schema": { "$ref": "#/entities/SkillCheckConfig" },
+      "description": "Admin-controlled 2-second skill check toggle and active trigger state."
+    },
+    "/parties/{partyId}/skillCheckResults/{resultId}": {
+      "schema": { "$ref": "#/entities/SkillCheckResult" },
+      "description": "Immutable Pass/Fail outcomes reported by lobby players during 2-second skill checks."
+    },
+    "/parties/{partyId}/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/PartyChat" },
+      "description": "Private 1-on-1 player chats and GM NPC roleplay chats with lock/unlock control."
+    },
+    "/parties/{partyId}/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Immutable chat messages inside a private or NPC roleplay thread."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserPresence" },
+      "description": "Minimal online presence profile for friend status checks (no PII)."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCode" },
+      "description": "Shareable friend-code directory resolving exact codes to UID and display name."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Pending friend requests and accepted friendships."
+    },
+    "/directChats/{chatId}": {
+      "schema": { "$ref": "#/entities/DirectChat" },
+      "description": "External 1-on-1 direct message chats between players outside any lobby."
+    },
+    "/directChats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Immutable direct messages inside an external 1-on-1 thread."
+    },
+    "/appNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/GlobalNotification" },
+      "description": "App-wide notifications and optional photos visible to all players across the app."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/HomeConfig" },
+      "description": "Global Home wallpaper configuration editable only by the verified admin."
+    }
+  }
+}

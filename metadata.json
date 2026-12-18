@@ -1,0 +1,6 @@
+{
+  "name": "Ficha de Status RPG",
+  "description": "Ficha e rastreador rápido de Vida (HP), Estamina e anotações para RPG de mesa, com tema escuro e salvamento automático no navegador.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

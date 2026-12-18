@@ -1,0 +1,623 @@
+import { ChangeEvent, useEffect, useState } from 'react';
+import {
+  Check,
+  Globe,
+  Image as ImageIcon,
+  ImagePlus,
+  Link2,
+  RotateCcw,
+  Save,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  HomeBgMode,
+  HomeConfigDoc,
+  resetHomeConfig,
+  safeHomeBgImageUrl,
+  updateHomeConfig,
+} from '../services/partyService';
+import {
+  BACKGROUND_CATEGORIES,
+  BackgroundCategory,
+  BackgroundPreset,
+  GAME_BACKGROUNDS,
+} from '../utils/backgrounds';
+import { compressImageFile } from './IconLibrary';
+import { WallpaperSceneArt } from './WallpaperSceneArt';
+
+interface HomeBackgroundModalProps {
+  open: boolean;
+  config: HomeConfigDoc;
+  adminDisplayName: string;
+  onClose: () => void;
+  onNotify?: (msg: string) => void;
+}
+
+type HomeBgTab = 'preset' | 'upload' | 'url';
+
+async function compressHomeWallpaper(file: File): Promise<string> {
+  const attempts: Array<[number, number]> = [
+    [1280, 0.78],
+    [1024, 0.72],
+    [900, 0.65],
+    [760, 0.58],
+    [640, 0.52],
+  ];
+  for (const [dim, quality] of attempts) {
+    const dataUrl = await compressImageFile(file, dim, quality);
+    if (dataUrl.length <= 370000) {
+      return dataUrl;
+    }
+  }
+  throw new Error('A imagem ficou muito pesada. Escolha uma foto menor.');
+}
+
+export function HomeBackgroundModal({
+  open,
+  config,
+  adminDisplayName,
+  onClose,
+  onNotify,
+}: HomeBackgroundModalProps) {
+  const [tab, setTab] = useState<HomeBgTab>('preset');
+  const [category, setCategory] = useState<BackgroundCategory>('all');
+  const [search, setSearch] = useState('');
+
+  const [bgMode, setBgMode] = useState<HomeBgMode>(config.bgMode);
+  const [presetId, setPresetId] = useState(config.presetId);
+  const [bgImage, setBgImage] = useState(config.bgImage);
+  const [urlDraft, setUrlDraft] = useState('');
+  const [bgOverlay, setBgOverlay] = useState(config.bgOverlay);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setBgMode(config.bgMode);
+    setPresetId(config.presetId);
+    setBgImage(config.bgImage);
+    setBgOverlay(config.bgOverlay);
+    setUrlDraft(
+      config.bgMode === 'url' && config.bgImage.startsWith('https://')
+        ? config.bgImage
+        : '',
+    );
+    setTab(
+      config.bgMode === 'upload'
+        ? 'upload'
+        : config.bgMode === 'url'
+          ? 'url'
+          : 'preset',
+    );
+  }, [open, config]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, busy, onClose]);
+
+  if (!open) return null;
+
+  const queryText = search.trim().toLowerCase();
+  const filteredPresets = GAME_BACKGROUNDS.filter((preset) => {
+    if (category !== 'all' && preset.category !== category) return false;
+    if (!queryText) return true;
+    return (
+      preset.title.toLowerCase().includes(queryText) ||
+      preset.subtitle.toLowerCase().includes(queryText)
+    );
+  });
+
+  const activePreset =
+    bgMode === 'preset' && presetId
+      ? GAME_BACKGROUNDS.find((p) => p.id === presetId) ?? null
+      : null;
+
+  const handleSelectPreset = (preset: BackgroundPreset) => {
+    setError(null);
+    setBgMode('preset');
+    setPresetId(preset.id);
+    setBgImage(preset.imageUrl ?? '');
+    setBgOverlay(Math.max(20, Math.min(90, preset.defaultOverlay)));
+  };
+
+  const handleUploadFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const compressed = await compressHomeWallpaper(file);
+      setBgMode('upload');
+      setPresetId('');
+      setBgImage(compressed);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Não foi possível carregar a foto.',
+      );
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleApplyUrl = () => {
+    setError(null);
+    const trimmed = urlDraft.trim();
+    if (!trimmed.startsWith('https://') || trimmed.length > 1000) {
+      setError('Cole um link válido começando com https:// (até 1000 caracteres).');
+      return;
+    }
+    const safe = safeHomeBgImageUrl(trimmed);
+    if (!safe) {
+      setError('Link inválido. Remova espaços do endereço da imagem.');
+      return;
+    }
+    setBgMode('url');
+    setPresetId('');
+    setBgImage(safe);
+  };
+
+  const handlePublish = async () => {
+    setError(null);
+    if (bgMode === 'url' && !safeHomeBgImageUrl(bgImage)) {
+      setError('Aplique um link https:// válido antes de publicar.');
+      return;
+    }
+    if (bgMode === 'upload' && !bgImage.startsWith('data:image/')) {
+      setError('Selecione uma foto do aparelho antes de publicar.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateHomeConfig({
+        bgMode,
+        presetId,
+        bgImage,
+        bgOverlay,
+        updatedByName: adminDisplayName,
+      });
+      onNotify?.('Fundo da tela inicial atualizado para todos os jogadores!');
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível publicar o fundo inicial.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReset = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      await resetHomeConfig(adminDisplayName);
+      onNotify?.('Fundo padrão restaurado para todos!');
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Erro ao restaurar padrão.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="animate-fade-in fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 backdrop-blur-sm"
+      style={{ backgroundColor: 'rgba(0,0,0,0.68)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="home-bg-modal-title"
+      onClick={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <div
+        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border shadow-2xl"
+        style={{
+          backgroundColor: 'var(--bg-card)',
+          borderColor: 'var(--border-color)',
+          color: 'var(--text-primary)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="flex items-center justify-between gap-3 px-5 py-4 border-b"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300 border border-amber-400/30">
+              <ShieldCheck className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 id="home-bg-modal-title" className="text-base font-bold leading-tight">
+                Editar Início — Atualização Global
+              </h2>
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Todos os jogadores verão este fundo ao vivo na tela inicial.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-color)',
+              color: 'var(--text-secondary)',
+            }}
+            aria-label="Fechar"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {/* Live Preview */}
+          <div
+            className="relative h-36 rounded-2xl overflow-hidden border"
+            style={{ borderColor: 'var(--border-color)' }}
+          >
+            {bgMode === 'preset' && activePreset ? (
+              activePreset.imageUrl ? (
+                <img
+                  src={activePreset.imageUrl}
+                  alt={activePreset.title}
+                  className="h-full w-full object-cover"
+                  style={
+                    activePreset.imageFilter
+                      ? { filter: activePreset.imageFilter }
+                      : undefined
+                  }
+                />
+              ) : activePreset.sceneBackdrop ? (
+                <WallpaperSceneArt
+                  backdrop={activePreset.sceneBackdrop}
+                  className="h-full w-full"
+                />
+              ) : null
+            ) : bgImage ? (
+              <img
+                src={bgImage}
+                alt="Prévia do fundo inicial"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div
+                className="h-full w-full flex items-center justify-center text-xs"
+                style={{
+                  background:
+                    'radial-gradient(circle at 30% 25%, rgba(245,158,11,0.25), rgba(17,19,26,0.96) 72%)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Fundo padrão do app
+              </div>
+            )}
+            <div
+              className="absolute inset-0 flex items-end justify-between p-3.5"
+              style={{
+                backgroundColor: `rgba(8, 10, 14, ${bgOverlay / 100})`,
+              }}
+            >
+              <div>
+                <p className="text-[10px] uppercase tracking-wider font-semibold text-amber-300 flex items-center gap-1">
+                  <Globe className="h-3 w-3" />
+                  Prévia Global
+                </p>
+                <p className="text-sm font-bold text-white">
+                  {activePreset
+                    ? activePreset.title
+                    : bgMode === 'upload'
+                      ? 'Foto enviada do aparelho'
+                      : bgMode === 'url'
+                        ? 'Imagem por link da web'
+                        : 'Padrão do sistema'}
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-zinc-200 bg-black/50 rounded-lg px-2 py-1">
+                Escuro: {bgOverlay}%
+              </span>
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+              {error}
+            </div>
+          )}
+
+          {/* Source tabs */}
+          <div
+            className="grid grid-cols-3 gap-1.5 rounded-2xl p-1 border"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setTab('preset')}
+              className="flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold cursor-pointer"
+              style={
+                tab === 'preset'
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              Galeria do App
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('upload')}
+              className="flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold cursor-pointer"
+              style={
+                tab === 'upload'
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              Foto do Aparelho
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('url')}
+              className="flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold cursor-pointer"
+              style={
+                tab === 'url'
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              Link da Web
+            </button>
+          </div>
+
+          {tab === 'preset' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="flex items-center gap-2 rounded-xl border px-3 py-1.5 flex-1 min-w-[160px]"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-color)',
+                  }}
+                >
+                  <Search
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-secondary)' }}
+                  />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Buscar cenário..."
+                    className="w-full bg-transparent text-xs outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {BACKGROUND_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setCategory(cat.id)}
+                      className="rounded-xl border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      style={
+                        category === cat.id
+                          ? {
+                              backgroundColor: 'var(--accent)',
+                              borderColor: 'var(--accent)',
+                              color: 'var(--accent-fg)',
+                            }
+                          : {
+                              backgroundColor: 'var(--bg-elevated)',
+                              borderColor: 'var(--border-color)',
+                              color: 'var(--text-secondary)',
+                            }
+                      }
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
+                {filteredPresets.map((preset) => {
+                  const selected = bgMode === 'preset' && presetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectPreset(preset)}
+                      className="group relative h-24 rounded-2xl overflow-hidden border text-left cursor-pointer transition-transform active:scale-[0.98]"
+                      style={{
+                        borderColor: selected
+                          ? 'var(--accent)'
+                          : 'var(--border-color)',
+                        boxShadow: selected ? '0 0 0 2px var(--accent-soft)' : undefined,
+                      }}
+                    >
+                      {preset.imageUrl ? (
+                        <img
+                          src={preset.imageUrl}
+                          alt={preset.title}
+                          className="h-full w-full object-cover"
+                          style={
+                            preset.imageFilter ? { filter: preset.imageFilter } : undefined
+                          }
+                        />
+                      ) : preset.sceneBackdrop ? (
+                        <WallpaperSceneArt
+                          backdrop={preset.sceneBackdrop}
+                          className="h-full w-full"
+                        />
+                      ) : null}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent p-2 flex flex-col justify-end">
+                        <p className="text-[11px] font-bold text-white leading-tight truncate">
+                          {preset.title}
+                        </p>
+                      </div>
+                      {selected && (
+                        <span
+                          className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full"
+                          style={{
+                            backgroundColor: 'var(--accent)',
+                            color: 'var(--accent-fg)',
+                          }}
+                        >
+                          <Check className="h-3 w-3" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {tab === 'upload' && (
+            <div
+              className="rounded-2xl border p-4 text-center space-y-2.5"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Envie uma imagem do seu celular ou PC. Ela será otimizada automaticamente para carregar rápido em todos os aparelhos.
+              </p>
+              <label
+                className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-fg)',
+                }}
+              >
+                <ImagePlus className="h-4 w-4" />
+                {busy ? 'Processando...' : 'Escolher Foto do Aparelho'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void handleUploadFile(e)}
+                  disabled={busy}
+                />
+              </label>
+            </div>
+          )}
+
+          {tab === 'url' && (
+            <div
+              className="rounded-2xl border p-4 space-y-2.5"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-color)',
+              }}
+            >
+              <label className="block text-xs font-semibold">
+                Endereço HTTPS da imagem
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={urlDraft}
+                  onChange={(e) => setUrlDraft(e.target.value)}
+                  placeholder="https://exemplo.com/imagem.jpg"
+                  className="flex-1 rounded-xl border px-3 py-2 text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyUrl}
+                  className="rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  Aplicar
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Overlay opacity */}
+          <div
+            className="rounded-2xl border p-3.5 space-y-2"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span>Escurecimento de contraste do texto</span>
+              <span className="font-mono tabular-nums">{bgOverlay}%</span>
+            </div>
+            <input
+              type="range"
+              min={20}
+              max={90}
+              value={bgOverlay}
+              onChange={(e) => setBgOverlay(Number(e.target.value))}
+              className="w-full accent-amber-400 cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleReset()}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-color)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Restaurar padrão
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handlePublish()}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 rounded-xl px-5 py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <Save className="h-4 w-4" />
+              {busy ? 'Publicando...' : 'Publicar para todos'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

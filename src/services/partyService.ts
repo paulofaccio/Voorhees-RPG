@@ -1,0 +1,2825 @@
+import {
+  Timestamp,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  OperationType,
+  auth,
+  db,
+  handleFirestoreError,
+  isGlobalAdminUser,
+} from '../firebase';
+import {
+  CharacterAttribute,
+  CharacterCondition,
+  CharacterState,
+  InventoryItem,
+  ItemVisualType,
+  RpgIconId,
+  SpellItem,
+  ThemeId,
+  VALID_ICON_IDS,
+  clamp,
+  clampWeight,
+  isValidHexColor,
+} from '../types/character';
+
+export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
+export type LobbyEventKind = '' | 'damage' | 'heal' | 'shield' | 'levelup';
+
+export interface LivePartyDoc {
+  partyId: string;
+  ownerId: string;
+  ownerName: string;
+  partyName: string;
+  characterName: string;
+  level?: number;
+  themeId: ThemeId;
+  customAccent: string;
+  condition: CharacterCondition;
+  possessionLevel: number;
+  hpCurrent: number;
+  hpMax: number;
+  shield?: number;
+  manaCurrent: number;
+  manaMax: number;
+  staminaCurrent: number;
+  staminaMax: number;
+  hungerCurrent: number;
+  hungerMax: number;
+  thirstCurrent: number;
+  thirstMax: number;
+  maxWeight: number;
+  notes: string;
+  showMana?: boolean;
+  showHunger?: boolean;
+  showThirst?: boolean;
+  bgImage?: string;
+  bgOverlay?: number;
+  avatarType?: ItemVisualType;
+  avatarIcon?: RpgIconId;
+  avatarPhotoUrl?: string;
+  diceActivePlayerId?: string;
+  diceActivePlayerName?: string;
+  diceStatus?: DiceTurnStatus;
+  diceLastExpression?: string;
+  diceLastTotal?: number;
+  diceLastBreakdown?: string;
+  diceLastBy?: string;
+  diceLastFlag?: '' | 'crit' | 'fail';
+  diceLastSeq?: number;
+  ambientRain?: boolean;
+  ambientWind?: boolean;
+  ambientFire?: boolean;
+  ambientOcean?: boolean;
+  ambientCrickets?: boolean;
+  ambientCave?: boolean;
+  ambientStorm?: boolean;
+  ambientDrone?: boolean;
+  ambientMusic?: string;
+  screenEffect?: string;
+  lobbyOpen?: boolean;
+  lobbyClosedSeq?: number;
+  sfxId?: string;
+  sfxSeq?: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type NotificationKind = 'event' | 'session' | 'alert' | 'message';
+
+export interface PartyNotificationDoc {
+  id: string;
+  partyId: string;
+  ownerId: string;
+  authorName: string;
+  kind: NotificationKind;
+  title: string;
+  message: string;
+  eventDate: string;
+  imageUrl?: string;
+  createdAt?: Timestamp;
+}
+
+export interface GlobalNotificationDoc {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  kind: NotificationKind;
+  title: string;
+  message: string;
+  eventDate: string;
+  imageUrl: string;
+  createdAt?: Timestamp;
+}
+
+export interface UserPresenceProfile {
+  uid: string;
+  displayName: string;
+  friendCode: string;
+  isOnline: boolean;
+  statusText: string;
+  avatarPhotoUrl?: string;
+  bio?: string;
+  lastSeen?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type HomeBgMode = 'default' | 'preset' | 'upload' | 'url';
+
+export interface HomeConfigDoc {
+  bgMode: HomeBgMode;
+  presetId: string;
+  bgImage: string;
+  bgOverlay: number;
+  updatedByName: string;
+  updatedAt?: Timestamp;
+}
+
+export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
+  bgMode: 'default',
+  presetId: '',
+  bgImage: '',
+  bgOverlay: 42,
+  updatedByName: 'Admin',
+};
+
+export type FriendRequestStatus = 'pending' | 'accepted';
+
+export interface FriendRequestDoc {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  fromCode: string;
+  toUid: string;
+  toName: string;
+  status: FriendRequestStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type ChatKind = 'dm' | 'npc';
+
+export interface PartyChatDoc {
+  id: string;
+  partyId: string;
+  ownerId: string;
+  kind: ChatKind;
+  participantIds: string[];
+  participantAId: string;
+  participantAName: string;
+  participantBId: string;
+  participantBName: string;
+  npcName: string;
+  npcIcon: RpgIconId;
+  npcPhotoUrl: string;
+  isLocked: boolean;
+  lastMessageText: string;
+  lastMessageSenderName: string;
+  lastMessageAt?: Timestamp;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ChatMessageDoc {
+  id: string;
+  chatId: string;
+  senderUid: string;
+  senderName: string;
+  senderIcon: string;
+  senderPhotoUrl: string;
+  isNpc: boolean;
+  text: string;
+  createdAt?: Timestamp;
+}
+
+export interface LiveViewer {
+  viewerId: string;
+  displayName: string;
+  seatNumber?: number;
+  joinedAt?: Timestamp;
+}
+
+export interface LiveLobbyCharacter {
+  id: string;
+  ownerId: string;
+  name: string;
+  level: number;
+  condition: CharacterCondition;
+  possessionLevel: number;
+  hpCurrent: number;
+  hpMax: number;
+  shield: number;
+  manaCurrent: number;
+  manaMax: number;
+  showMana: boolean;
+  staminaCurrent: number;
+  staminaMax: number;
+  hungerCurrent: number;
+  hungerMax: number;
+  showHunger: boolean;
+  thirstCurrent: number;
+  thirstMax: number;
+  showThirst: boolean;
+  avatarType: ItemVisualType;
+  avatarIcon: RpgIconId;
+  avatarPhotoUrl: string;
+  assignedPlayerId: string;
+  assignedPlayerName: string;
+  money?: number;
+  fame?: number;
+  lastEventKind: LobbyEventKind;
+  lastEventDelta: number;
+  lastEventSeq: number;
+  sortOrder: number;
+  updatedAt?: Timestamp;
+}
+
+export interface LobbyRosterEntry {
+  id: string;
+  character: CharacterState;
+  assignedPlayerId: string;
+  assignedPlayerName: string;
+  lastEventKind: LobbyEventKind;
+  lastEventDelta: number;
+  lastEventSeq: number;
+}
+
+const VALID_THEME_IDS: ThemeId[] = [
+  'dark',
+  'medieval',
+  'gothic',
+  'school',
+  'slasher',
+];
+const VALID_CONDITIONS: CharacterCondition[] = [
+  'alive',
+  'dead',
+  'stunned',
+  'possessed',
+  'celestial',
+];
+
+export function sanitizeRemoteId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  return cleaned || `id-${Date.now()}`;
+}
+
+export function generatePartyCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789abcdefghjkmnpqrstuvwxyz';
+  let result = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint8Array(10);
+    crypto.getRandomValues(arr);
+    for (let i = 0; i < arr.length; i += 1) {
+      result += chars[arr[i] % chars.length];
+    }
+  } else {
+    for (let i = 0; i < 10; i += 1) {
+      result += chars[Math.floor(Math.random() * chars.length)];
+    }
+  }
+  return result;
+}
+
+export function isValidPartyCode(code: string): boolean {
+  return (
+    code.length >= 4 &&
+    code.length <= 64 &&
+    /^[a-zA-Z0-9_-]+$/.test(code)
+  );
+}
+
+export function buildLivePartyInviteLink(partyId: string): string {
+  const base = window.location.href.split('#')[0];
+  return `${base}#party=${encodeURIComponent(partyId)}`;
+}
+
+export function parseLivePartyIdFromHash(): string | null {
+  try {
+    const hash = window.location.hash;
+    if (!hash || !hash.startsWith('#party=')) return null;
+    const raw = decodeURIComponent(hash.slice('#party='.length)).trim();
+    return isValidPartyCode(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeOwnerName(rawName: string | null | undefined): string {
+  const trimmed = (rawName ?? '').trim().slice(0, 80);
+  return trimmed || 'Mestre';
+}
+
+function safePhotoUrl(url: string | null): string {
+  if (!url) return '';
+  if (
+    url.startsWith('/src/assets/images/') &&
+    url.length <= 200 &&
+    /^\/src\/assets\/images\/[a-zA-Z0-9_\-.]+$/.test(url)
+  ) {
+    return url;
+  }
+  return '';
+}
+
+function buildPartyScalarFields(
+  character: CharacterState,
+  partyName: string,
+  ownerName: string | null | undefined,
+) {
+  const hpMax = clamp(character.hp.max, 1, 9999);
+  const manaMax = clamp(character.mana.max, 1, 9999);
+  const staminaMax = clamp(character.stamina.max, 1, 9999);
+  const hungerMax = clamp(character.hunger.max, 1, 999);
+  const thirstMax = clamp(character.thirst.max, 1, 999);
+
+  return {
+    ownerName: safeOwnerName(ownerName),
+    partyName: (partyName.trim() || 'Grupo de RPG').slice(0, 60),
+    characterName: character.name.slice(0, 60),
+    level: clamp(character.level ?? 1, 1, 999),
+    themeId: VALID_THEME_IDS.includes(character.theme.id)
+      ? character.theme.id
+      : 'dark',
+    customAccent:
+      character.theme.customAccent &&
+      isValidHexColor(character.theme.customAccent)
+        ? character.theme.customAccent
+        : '',
+    condition: VALID_CONDITIONS.includes(character.condition)
+      ? character.condition
+      : 'alive',
+    possessionLevel: clamp(character.possessionLevel, 0, 5),
+    hpCurrent: clamp(character.hp.current, 0, hpMax),
+    hpMax,
+    shield: clamp(character.shield ?? 0, 0, 9999),
+    manaCurrent: clamp(character.mana.current, 0, manaMax),
+    manaMax,
+    staminaCurrent: clamp(character.stamina.current, 0, staminaMax),
+    staminaMax,
+    hungerCurrent: clamp(character.hunger.current, 0, hungerMax),
+    hungerMax,
+    thirstCurrent: clamp(character.thirst.current, 0, thirstMax),
+    thirstMax,
+    maxWeight: clampWeight(character.inventory.maxWeight, 1, 9999),
+    notes: character.notes.slice(0, 5000),
+    showMana: character.enabledStats?.mana !== false,
+    showHunger: character.enabledStats?.hunger !== false,
+    showThirst: character.enabledStats?.thirst !== false,
+    bgImage: safePhotoUrl(character.theme?.backgroundImage ?? null),
+    bgOverlay: clamp(character.theme?.backgroundOverlay ?? 72, 30, 95),
+    avatarType:
+      character.avatar?.visualType === 'photo' &&
+      safePhotoUrl(character.avatar?.photoDataUrl ?? null)
+        ? 'photo'
+        : 'icon',
+    avatarIcon: VALID_ICON_IDS.includes(character.avatar?.icon ?? 'crown')
+      ? (character.avatar?.icon ?? 'crown')
+      : 'crown',
+    avatarPhotoUrl: safePhotoUrl(character.avatar?.photoDataUrl ?? null),
+  };
+}
+
+function buildRemoteItemFields(item: InventoryItem, ownerId: string) {
+  const safePhoto = safePhotoUrl(item.photoDataUrl);
+  const visualType: ItemVisualType =
+    item.visualType === 'photo' && safePhoto ? 'photo' : 'icon';
+  const icon: RpgIconId = VALID_ICON_IDS.includes(item.icon)
+    ? item.icon
+    : 'backpack';
+
+  return {
+    id: sanitizeRemoteId(item.id),
+    ownerId: sanitizeRemoteId(ownerId),
+    name: (item.name.trim() || 'Item').slice(0, 60),
+    quantity: clamp(item.quantity, 1, 999),
+    weight: clampWeight(item.weight, 0, 9999),
+    description: item.description.slice(0, 300),
+    visualType,
+    icon,
+    photoUrl: visualType === 'photo' ? safePhoto : '',
+  };
+}
+
+function buildRemoteSpellFields(spell: SpellItem, ownerId: string) {
+  const safePhoto = safePhotoUrl(spell.photoDataUrl);
+  const visualType: ItemVisualType =
+    spell.visualType === 'photo' && safePhoto ? 'photo' : 'icon';
+  const icon: RpgIconId = VALID_ICON_IDS.includes(spell.icon)
+    ? spell.icon
+    : 'wand';
+
+  return {
+    id: sanitizeRemoteId(spell.id),
+    ownerId: sanitizeRemoteId(ownerId),
+    name: (spell.name.trim() || 'Magia').slice(0, 60),
+    manaCost: clamp(spell.manaCost, 0, 999),
+    description: spell.description.slice(0, 300),
+    visualType,
+    icon,
+    photoUrl: visualType === 'photo' ? safePhoto : '',
+  };
+}
+
+function buildRemoteAttributeFields(attr: CharacterAttribute, ownerId: string) {
+  return {
+    id: sanitizeRemoteId(attr.id),
+    ownerId: sanitizeRemoteId(ownerId),
+    name: (attr.name.trim() || 'Atributo').slice(0, 40),
+    value: clamp(attr.value, -999, 9999),
+  };
+}
+
+function buildRemoteLobbyCharacterFields(
+  entry: LobbyRosterEntry,
+  sortOrder: number,
+  ownerId: string,
+) {
+  const c = entry.character;
+  const hpMax = clamp(c.hp.max, 1, 9999);
+  const manaMax = clamp(c.mana.max, 1, 9999);
+  const staminaMax = clamp(c.stamina.max, 1, 9999);
+  const hungerMax = clamp(c.hunger.max, 1, 999);
+  const thirstMax = clamp(c.thirst.max, 1, 999);
+  const safeAvatarPhoto = safePhotoUrl(c.avatar?.photoDataUrl ?? null);
+  const avatarType: ItemVisualType =
+    c.avatar?.visualType === 'photo' && safeAvatarPhoto ? 'photo' : 'icon';
+  const avatarIcon: RpgIconId = VALID_ICON_IDS.includes(
+    c.avatar?.icon ?? 'crown',
+  )
+    ? (c.avatar?.icon ?? 'crown')
+    : 'crown';
+  const safePlayerId = entry.assignedPlayerId
+    ? sanitizeRemoteId(entry.assignedPlayerId)
+    : '';
+  const validEvents: LobbyEventKind[] = [
+    '',
+    'damage',
+    'heal',
+    'shield',
+    'levelup',
+  ];
+
+  return {
+    id: sanitizeRemoteId(entry.id),
+    ownerId: sanitizeRemoteId(ownerId),
+    name: c.name.slice(0, 60),
+    level: clamp(c.level ?? 1, 1, 999),
+    condition: VALID_CONDITIONS.includes(c.condition) ? c.condition : 'alive',
+    possessionLevel: clamp(c.possessionLevel, 0, 5),
+    hpCurrent: clamp(c.hp.current, 0, hpMax),
+    hpMax,
+    shield: clamp(c.shield ?? 0, 0, 9999),
+    manaCurrent: clamp(c.mana.current, 0, manaMax),
+    manaMax,
+    showMana: c.enabledStats?.mana !== false,
+    staminaCurrent: clamp(c.stamina.current, 0, staminaMax),
+    staminaMax,
+    hungerCurrent: clamp(c.hunger.current, 0, hungerMax),
+    hungerMax,
+    showHunger: c.enabledStats?.hunger !== false,
+    thirstCurrent: clamp(c.thirst.current, 0, thirstMax),
+    thirstMax,
+    showThirst: c.enabledStats?.thirst !== false,
+    avatarType,
+    avatarIcon,
+    avatarPhotoUrl: avatarType === 'photo' ? safeAvatarPhoto : '',
+    assignedPlayerId: safePlayerId,
+    assignedPlayerName: (entry.assignedPlayerName ?? '').trim().slice(0, 80),
+    money: clamp(c.money ?? 0, -999999, 999999),
+    fame: clamp(c.fame ?? 0, -999999, 999999),
+    lastEventKind: validEvents.includes(entry.lastEventKind)
+      ? entry.lastEventKind
+      : '',
+    lastEventDelta: clamp(entry.lastEventDelta ?? 0, -9999, 9999),
+    lastEventSeq: clamp(entry.lastEventSeq ?? 0, 0, 1000000),
+    sortOrder: clamp(sortOrder, 0, 11),
+  };
+}
+
+export async function createLiveParty(
+  partyName: string,
+  character: CharacterState,
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Entre na sua conta para criar um grupo ao vivo.');
+
+  const partyId = generatePartyCode();
+  const partyPath = `parties/${partyId}`;
+  const scalar = buildPartyScalarFields(
+    character,
+    partyName,
+    user.displayName,
+  );
+
+  try {
+    await setDoc(doc(db, 'parties', partyId), {
+      partyId,
+      ownerId: user.uid,
+      ...scalar,
+      diceActivePlayerId: '',
+      diceActivePlayerName: '',
+      diceStatus: 'idle',
+      diceLastExpression: '',
+      diceLastTotal: 0,
+      diceLastBreakdown: '',
+      diceLastBy: '',
+      diceLastFlag: '',
+      diceLastSeq: 0,
+      ambientMusic: '',
+      screenEffect: '',
+      lobbyOpen: true,
+      lobbyClosedSeq: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, partyPath);
+  }
+
+  // Push existing items, spells & attributes in a single batch (bounded)
+  const itemsToPush = character.inventory.items.slice(0, 100);
+  const spellsToPush = character.spells.slice(0, 100);
+  const attrsToPush = (character.attributes ?? []).slice(0, 50);
+  if (
+    itemsToPush.length > 0 ||
+    spellsToPush.length > 0 ||
+    attrsToPush.length > 0
+  ) {
+    const batch = writeBatch(db);
+    for (const item of itemsToPush) {
+      const payload = buildRemoteItemFields(item, user.uid);
+      batch.set(doc(db, 'parties', partyId, 'items', payload.id), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const spell of spellsToPush) {
+      const payload = buildRemoteSpellFields(spell, user.uid);
+      batch.set(doc(db, 'parties', partyId, 'spells', payload.id), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const attr of attrsToPush) {
+      const payload = buildRemoteAttributeFields(attr, user.uid);
+      batch.set(doc(db, 'parties', partyId, 'attributes', payload.id), {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `${partyPath}/batch`);
+    }
+  }
+
+  return partyId;
+}
+
+export async function syncPartyScalars(
+  partyId: string,
+  partyName: string,
+  character: CharacterState,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const partyPath = `parties/${partyId}`;
+  const scalar = buildPartyScalarFields(
+    character,
+    partyName,
+    user.displayName,
+  );
+
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      ...scalar,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, partyPath);
+  }
+}
+
+export async function upsertRemoteItem(
+  partyId: string,
+  item: InventoryItem,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const payload = buildRemoteItemFields(item, user.uid);
+  const itemPath = `parties/${partyId}/items/${payload.id}`;
+  const ref = doc(db, 'parties', partyId, 'items', payload.id);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: payload.name,
+        quantity: payload.quantity,
+        weight: payload.weight,
+        description: payload.description,
+        visualType: payload.visualType,
+        icon: payload.icon,
+        photoUrl: payload.photoUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, itemPath);
+  }
+}
+
+export async function deleteRemoteItem(
+  partyId: string,
+  itemId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeId = sanitizeRemoteId(itemId);
+  const itemPath = `parties/${partyId}/items/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'items', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, itemPath);
+  }
+}
+
+export async function upsertRemoteSpell(
+  partyId: string,
+  spell: SpellItem,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const payload = buildRemoteSpellFields(spell, user.uid);
+  const spellPath = `parties/${partyId}/spells/${payload.id}`;
+  const ref = doc(db, 'parties', partyId, 'spells', payload.id);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: payload.name,
+        manaCost: payload.manaCost,
+        description: payload.description,
+        visualType: payload.visualType,
+        icon: payload.icon,
+        photoUrl: payload.photoUrl,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, spellPath);
+  }
+}
+
+export async function deleteRemoteSpell(
+  partyId: string,
+  spellId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeId = sanitizeRemoteId(spellId);
+  const spellPath = `parties/${partyId}/spells/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'spells', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, spellPath);
+  }
+}
+
+export async function upsertRemoteAttribute(
+  partyId: string,
+  attr: CharacterAttribute,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const payload = buildRemoteAttributeFields(attr, user.uid);
+  const attrPath = `parties/${partyId}/attributes/${payload.id}`;
+  const ref = doc(db, 'parties', partyId, 'attributes', payload.id);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: payload.name,
+        value: payload.value,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, attrPath);
+  }
+}
+
+export async function deleteRemoteAttribute(
+  partyId: string,
+  attrId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeId = sanitizeRemoteId(attrId);
+  const attrPath = `parties/${partyId}/attributes/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'attributes', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, attrPath);
+  }
+}
+
+export async function upsertRemoteLobbyCharacter(
+  partyId: string,
+  entry: LobbyRosterEntry,
+  sortOrder: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const payload = buildRemoteLobbyCharacterFields(entry, sortOrder, user.uid);
+  const path = `parties/${partyId}/characters/${payload.id}`;
+  const ref = doc(db, 'parties', partyId, 'characters', payload.id);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const {
+        id: _id,
+        ownerId: _ownerId,
+        money: _money,
+        fame: _fame,
+        ...mutable
+      } = payload;
+      await updateDoc(ref, {
+        ...mutable,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const isAdmin = isGlobalAdminUser(user);
+      await setDoc(ref, {
+        ...payload,
+        money: isAdmin ? payload.money : 0,
+        fame: isAdmin ? payload.fame : 0,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateLobbyCharacterEconomy(
+  partyId: string,
+  charId: string,
+  money: number,
+  fame: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) return;
+  const safeId = sanitizeRemoteId(charId);
+  const path = `parties/${partyId}/characters/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId, 'characters', safeId), {
+      money: clamp(money, -999999, 999999),
+      fame: clamp(fame, -999999, 999999),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteRemoteLobbyCharacter(
+  partyId: string,
+  charId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeId = sanitizeRemoteId(charId);
+  const path = `parties/${partyId}/characters/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'characters', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function grantDiceTurn(
+  partyId: string,
+  playerUid: string,
+  playerName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeUid = sanitizeRemoteId(playerUid);
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      diceActivePlayerId: safeUid,
+      diceActivePlayerName: safeOwnerName(playerName),
+      diceStatus: 'allowed',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function endDiceTurn(partyId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      diceActivePlayerId: '',
+      diceActivePlayerName: '',
+      diceStatus: 'idle',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface TurnRollPayload {
+  expression: string;
+  total: number;
+  breakdown: string;
+  flag: '' | 'crit' | 'fail';
+}
+
+export async function submitTurnDiceRoll(
+  partyId: string,
+  roll: TurnRollPayload,
+  playerName: string,
+  currentSeq: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  const nextSeq = clamp((currentSeq ?? 0) + 1, 1, 1000000);
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      diceStatus: 'rolled',
+      diceLastExpression: roll.expression.slice(0, 60),
+      diceLastTotal: clamp(roll.total, -99999, 99999),
+      diceLastBreakdown: roll.breakdown.slice(0, 240),
+      diceLastBy: safeOwnerName(playerName),
+      diceLastFlag: roll.flag,
+      diceLastSeq: nextSeq,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function broadcastOwnerDiceRoll(
+  partyId: string,
+  roll: TurnRollPayload,
+  ownerName: string,
+  currentSeq: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  const nextSeq = clamp((currentSeq ?? 0) + 1, 1, 1000000);
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      diceLastExpression: roll.expression.slice(0, 60),
+      diceLastTotal: clamp(roll.total, -99999, 99999),
+      diceLastBreakdown: roll.breakdown.slice(0, 240),
+      diceLastBy: safeOwnerName(ownerName),
+      diceLastFlag: roll.flag,
+      diceLastSeq: nextSeq,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchMyParties(ownerId: string): Promise<LivePartyDoc[]> {
+  const path = 'parties';
+  try {
+    const q = query(
+      collection(db, path),
+      where('ownerId', '==', ownerId),
+      limit(20),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as LivePartyDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteLiveParty(partyId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const partyPath = `parties/${partyId}`;
+  try {
+    const [itemsSnap, spellsSnap, attrsSnap, viewersSnap, seatsSnap, charsSnap] =
+      await Promise.all([
+        getDocs(query(collection(db, 'parties', partyId, 'items'), limit(100))),
+        getDocs(query(collection(db, 'parties', partyId, 'spells'), limit(100))),
+        getDocs(
+          query(collection(db, 'parties', partyId, 'attributes'), limit(100)),
+        ),
+        getDocs(query(collection(db, 'parties', partyId, 'viewers'), limit(20))),
+        getDocs(query(collection(db, 'parties', partyId, 'seats'), limit(20))),
+        getDocs(
+          query(collection(db, 'parties', partyId, 'characters'), limit(20)),
+        ),
+      ]);
+    const batch = writeBatch(db);
+    itemsSnap.forEach((d) => batch.delete(d.ref));
+    spellsSnap.forEach((d) => batch.delete(d.ref));
+    attrsSnap.forEach((d) => batch.delete(d.ref));
+    viewersSnap.forEach((d) => batch.delete(d.ref));
+    seatsSnap.forEach((d) => batch.delete(d.ref));
+    charsSnap.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(db, 'parties', partyId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, partyPath);
+  }
+}
+
+export async function registerAsViewer(partyId: string): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) {
+    throw new Error('Entre na sua conta para confirmar presença no lobby.');
+  }
+  const viewerPath = `parties/${partyId}/viewers/${user.uid}`;
+  try {
+    // If already joined, return existing seat number
+    const existingViewerSnap = await getDoc(
+      doc(db, 'parties', partyId, 'viewers', user.uid),
+    );
+    if (existingViewerSnap.exists()) {
+      const existingData = existingViewerSnap.data() as LiveViewer;
+      return existingData.seatNumber ?? 1;
+    }
+
+    // Reserve first available seat 1..12 atomically
+    const seatsSnap = await getDocs(
+      query(collection(db, 'parties', partyId, 'seats'), limit(20)),
+    );
+    const taken = new Set<number>();
+    seatsSnap.forEach((d) => {
+      const n = parseInt(d.id, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 12) taken.add(n);
+    });
+
+    let freeSeat = 0;
+    for (let s = 1; s <= 12; s += 1) {
+      if (!taken.has(s)) {
+        freeSeat = s;
+        break;
+      }
+    }
+
+    if (freeSeat === 0) {
+      throw new Error('O lobby já atingiu o limite máximo de 12 jogadores.');
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'parties', partyId, 'seats', String(freeSeat)), {
+      seatNumber: freeSeat,
+      viewerId: user.uid,
+      joinedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'parties', partyId, 'viewers', user.uid), {
+      viewerId: user.uid,
+      displayName: safeOwnerName(user.displayName || `Jogador ${freeSeat}`),
+      seatNumber: freeSeat,
+      joinedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return freeSeat;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message.includes('limite máximo de 12')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.CREATE, viewerPath);
+  }
+}
+
+export async function removePartyViewer(
+  partyId: string,
+  viewerUid: string,
+  seatNumber?: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeUid = sanitizeRemoteId(viewerUid);
+  const viewerPath = `parties/${partyId}/viewers/${safeUid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'parties', partyId, 'viewers', safeUid));
+    if (seatNumber && seatNumber >= 1 && seatNumber <= 12) {
+      batch.delete(doc(db, 'parties', partyId, 'seats', String(seatNumber)));
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, viewerPath);
+  }
+}
+
+export function subscribeToLiveParty(
+  partyId: string,
+  callbacks: {
+    onParty: (party: LivePartyDoc | null) => void;
+    onItems: (items: InventoryItem[]) => void;
+    onSpells: (spells: SpellItem[]) => void;
+    onAttributes?: (attrs: CharacterAttribute[]) => void;
+    onCharacters?: (chars: LiveLobbyCharacter[]) => void;
+    onError: (err: unknown) => void;
+  },
+) {
+  const partyPath = `parties/${partyId}`;
+  const itemsPath = `parties/${partyId}/items`;
+  const spellsPath = `parties/${partyId}/spells`;
+  const attrsPath = `parties/${partyId}/attributes`;
+  const charsPath = `parties/${partyId}/characters`;
+
+  const unsubParty = onSnapshot(
+    doc(db, 'parties', partyId),
+    (snap) => {
+      if (!snap.exists()) {
+        callbacks.onParty(null);
+        return;
+      }
+      callbacks.onParty(snap.data() as LivePartyDoc);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, partyPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    },
+  );
+
+  const unsubItems = onSnapshot(
+    query(collection(db, 'parties', partyId, 'items'), limit(100)),
+    (snap) => {
+      const items: InventoryItem[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const photoUrl =
+          typeof data.photoUrl === 'string' &&
+          data.photoUrl.startsWith('/src/assets/images/')
+            ? data.photoUrl
+            : null;
+        return {
+          id: typeof data.id === 'string' ? data.id : d.id,
+          name: typeof data.name === 'string' ? data.name : 'Item',
+          quantity: typeof data.quantity === 'number' ? data.quantity : 1,
+          weight: typeof data.weight === 'number' ? data.weight : 0,
+          description:
+            typeof data.description === 'string' ? data.description : '',
+          visualType:
+            data.visualType === 'photo' && photoUrl ? 'photo' : 'icon',
+          icon:
+            typeof data.icon === 'string' &&
+            VALID_ICON_IDS.includes(data.icon as RpgIconId)
+              ? (data.icon as RpgIconId)
+              : 'backpack',
+          photoDataUrl: photoUrl,
+        };
+      });
+      callbacks.onItems(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, itemsPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    },
+  );
+
+  const unsubSpells = onSnapshot(
+    query(collection(db, 'parties', partyId, 'spells'), limit(100)),
+    (snap) => {
+      const spells: SpellItem[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const photoUrl =
+          typeof data.photoUrl === 'string' &&
+          data.photoUrl.startsWith('/src/assets/images/')
+            ? data.photoUrl
+            : null;
+        return {
+          id: typeof data.id === 'string' ? data.id : d.id,
+          name: typeof data.name === 'string' ? data.name : 'Magia',
+          manaCost: typeof data.manaCost === 'number' ? data.manaCost : 0,
+          description:
+            typeof data.description === 'string' ? data.description : '',
+          visualType:
+            data.visualType === 'photo' && photoUrl ? 'photo' : 'icon',
+          icon:
+            typeof data.icon === 'string' &&
+            VALID_ICON_IDS.includes(data.icon as RpgIconId)
+              ? (data.icon as RpgIconId)
+              : 'wand',
+          photoDataUrl: photoUrl,
+        };
+      });
+      callbacks.onSpells(spells);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, spellsPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    },
+  );
+
+  const unsubAttrs = onSnapshot(
+    query(collection(db, 'parties', partyId, 'attributes'), limit(50)),
+    (snap) => {
+      const attrs: CharacterAttribute[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          id: typeof data.id === 'string' ? data.id : d.id,
+          name: typeof data.name === 'string' ? data.name : 'Atributo',
+          value: typeof data.value === 'number' ? data.value : 0,
+        };
+      });
+      callbacks.onAttributes?.(attrs);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, attrsPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    },
+  );
+
+  const unsubChars = onSnapshot(
+    query(collection(db, 'parties', partyId, 'characters'), limit(12)),
+    (snap) => {
+      const chars: LiveLobbyCharacter[] = snap.docs
+        .map((d) => d.data() as LiveLobbyCharacter)
+        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      callbacks.onCharacters?.(chars);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, charsPath);
+      } catch (wrapped) {
+        callbacks.onError(wrapped);
+      }
+    },
+  );
+
+  return () => {
+    unsubParty();
+    unsubItems();
+    unsubSpells();
+    unsubAttrs();
+    unsubChars();
+  };
+}
+
+export function subscribeToPartyViewers(
+  partyId: string,
+  onViewers: (viewers: LiveViewer[]) => void,
+  onError: (err: unknown) => void,
+) {
+  const viewersPath = `parties/${partyId}/viewers`;
+  return onSnapshot(
+    query(collection(db, 'parties', partyId, 'viewers'), limit(12)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as LiveViewer)
+        .sort((a, b) => (a.seatNumber ?? 99) - (b.seatNumber ?? 99));
+      onViewers(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, viewersPath);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+export function livePartyToCharacterState(
+  party: LivePartyDoc,
+  items: InventoryItem[],
+  spells: SpellItem[],
+  attributes: CharacterAttribute[] = [],
+): CharacterState {
+  return {
+    name: party.characterName || 'Personagem',
+    level: clamp(party.level ?? 1, 1, 999),
+    avatar: {
+      visualType:
+        party.avatarType === 'photo' &&
+        safePhotoUrl(party.avatarPhotoUrl ?? null)
+          ? 'photo'
+          : 'icon',
+      icon:
+        party.avatarIcon && VALID_ICON_IDS.includes(party.avatarIcon)
+          ? party.avatarIcon
+          : 'crown',
+      photoDataUrl: safePhotoUrl(party.avatarPhotoUrl ?? null) || null,
+    },
+    theme: {
+      id: VALID_THEME_IDS.includes(party.themeId) ? party.themeId : 'dark',
+      customAccent:
+        party.customAccent && isValidHexColor(party.customAccent)
+          ? party.customAccent
+          : null,
+      backgroundImage: safePhotoUrl(party.bgImage ?? null) || null,
+      backgroundOverlay: clamp(party.bgOverlay ?? 72, 30, 95),
+    },
+    enabledStats: {
+      mana: party.showMana !== false,
+      hunger: party.showHunger !== false,
+      thirst: party.showThirst !== false,
+    },
+    condition: VALID_CONDITIONS.includes(party.condition)
+      ? party.condition
+      : 'alive',
+    possessionLevel: clamp(party.possessionLevel, 0, 5),
+    attributes,
+    hp: {
+      current: clamp(party.hpCurrent, 0, Math.max(1, party.hpMax)),
+      max: clamp(party.hpMax, 1, 9999),
+    },
+    shield: clamp(party.shield ?? 0, 0, 9999),
+    mana: {
+      current: clamp(party.manaCurrent, 0, Math.max(1, party.manaMax)),
+      max: clamp(party.manaMax, 1, 9999),
+    },
+    stamina: {
+      current: clamp(party.staminaCurrent, 0, Math.max(1, party.staminaMax)),
+      max: clamp(party.staminaMax, 1, 9999),
+    },
+    hunger: {
+      current: clamp(party.hungerCurrent, 0, Math.max(1, party.hungerMax)),
+      max: clamp(party.hungerMax, 1, 999),
+    },
+    thirst: {
+      current: clamp(party.thirstCurrent, 0, Math.max(1, party.thirstMax)),
+      max: clamp(party.thirstMax, 1, 999),
+    },
+    inventory: {
+      items,
+      maxWeight: clampWeight(party.maxWeight, 1, 9999),
+    },
+    spells,
+    notes: party.notes ?? '',
+  };
+}
+
+// ============================================================================
+// Live Lobby Soundboard (GM -> All Players)
+// ============================================================================
+
+export async function updateLobbyAmbient(
+  partyId: string,
+  patch: Partial<{
+    ambientRain: boolean;
+    ambientWind: boolean;
+    ambientFire: boolean;
+    ambientOcean: boolean;
+    ambientCrickets: boolean;
+    ambientCave: boolean;
+    ambientStorm: boolean;
+    ambientDrone: boolean;
+  }>,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function triggerLobbySfx(
+  partyId: string,
+  sfxId: string,
+  prevSeq: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      sfxId: sfxId.slice(0, 32),
+      sfxSeq: Math.min(1000000, Math.max(0, Math.round(prevSeq) + 1)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// Private Player-to-Player Chats & GM NPC Roleplay Profiles
+// ============================================================================
+
+function generateChatId(prefix: string): string {
+  const rnd =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 14)
+      : Math.random().toString(36).slice(2, 12);
+  return sanitizeRemoteId(`${prefix}-${Date.now().toString(36)}-${rnd}`);
+}
+
+export async function createPartyChat(
+  partyId: string,
+  ownerId: string,
+  params: {
+    kind: ChatKind;
+    participantAId: string;
+    participantAName: string;
+    participantBId: string;
+    participantBName: string;
+    npcName?: string;
+    npcIcon?: RpgIconId;
+    npcPhotoUrl?: string | null;
+    isLocked?: boolean;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) {
+    throw new Error('Entre na sua conta para iniciar uma conversa.');
+  }
+  const chatId = generateChatId(params.kind === 'npc' ? 'npc' : 'dm');
+  const path = `parties/${partyId}/chats/${chatId}`;
+  const cleanA = sanitizeRemoteId(params.participantAId);
+  const cleanB = sanitizeRemoteId(params.participantBId);
+  const cleanOwner = sanitizeRemoteId(ownerId);
+  const isOwner = user.uid === cleanOwner;
+
+  try {
+    await setDoc(doc(db, 'parties', partyId, 'chats', chatId), {
+      id: chatId,
+      partyId,
+      ownerId: cleanOwner,
+      kind: params.kind,
+      participantIds: [cleanA, cleanB],
+      participantAId: cleanA,
+      participantAName: (params.participantAName.trim() || 'Jogador').slice(0, 80),
+      participantBId: cleanB,
+      participantBName: (params.participantBName.trim() || 'Jogador').slice(0, 80),
+      npcName: params.kind === 'npc' ? (params.npcName?.trim() || 'Desconhecido').slice(0, 60) : '',
+      npcIcon: params.kind === 'npc' ? (params.npcIcon || 'ghost') : '',
+      npcPhotoUrl: params.kind === 'npc' ? safePhotoUrl(params.npcPhotoUrl ?? null) : '',
+      isLocked: isOwner ? Boolean(params.isLocked) : false,
+      lastMessageText: '',
+      lastMessageSenderName: '',
+      lastMessageAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return chatId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePartyChatSettings(
+  partyId: string,
+  chatId: string,
+  patch: Partial<{
+    isLocked: boolean;
+    npcName: string;
+    npcIcon: RpgIconId;
+    npcPhotoUrl: string | null;
+  }>,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeChatId = sanitizeRemoteId(chatId);
+  const path = `parties/${partyId}/chats/${safeChatId}`;
+  const payload: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof patch.isLocked === 'boolean') payload.isLocked = patch.isLocked;
+  if (typeof patch.npcName === 'string') {
+    payload.npcName = (patch.npcName.trim() || 'Desconhecido').slice(0, 60);
+  }
+  if (typeof patch.npcIcon === 'string') payload.npcIcon = patch.npcIcon.slice(0, 32);
+  if (patch.npcPhotoUrl !== undefined) {
+    payload.npcPhotoUrl = safePhotoUrl(patch.npcPhotoUrl);
+  }
+  try {
+    await updateDoc(doc(db, 'parties', partyId, 'chats', safeChatId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePartyChat(
+  partyId: string,
+  chatId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeChatId = sanitizeRemoteId(chatId);
+  const path = `parties/${partyId}/chats/${safeChatId}`;
+  try {
+    // Delete recent messages inside chat first (best effort for owner)
+    const msgSnap = await getDocs(
+      query(collection(db, 'parties', partyId, 'chats', safeChatId, 'messages'), limit(100)),
+    ).catch(() => null);
+    if (msgSnap && msgSnap.docs.length > 0 && msgSnap.docs.length <= 400) {
+      const batch = writeBatch(db);
+      msgSnap.docs.forEach((d) => batch.delete(d.ref));
+      batch.delete(doc(db, 'parties', partyId, 'chats', safeChatId));
+      await batch.commit();
+      return;
+    }
+    await deleteDoc(doc(db, 'parties', partyId, 'chats', safeChatId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function sendChatMessage(
+  partyId: string,
+  chat: PartyChatDoc,
+  text: string,
+  senderDisplayName: string,
+  sendAsNpc: boolean,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const cleanText = text.trim().slice(0, 1000);
+  if (!cleanText) return;
+
+  const safeChatId = sanitizeRemoteId(chat.id);
+  const msgId = generateChatId('msg');
+  const path = `parties/${partyId}/chats/${safeChatId}/messages/${msgId}`;
+  const isOwner = user.uid === chat.ownerId;
+  const useNpc = isOwner && sendAsNpc && chat.kind === 'npc';
+
+  const senderName = (
+    useNpc
+      ? chat.npcName || 'Desconhecido'
+      : senderDisplayName.trim() || user.displayName || 'Jogador'
+  ).slice(0, 80);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'parties', partyId, 'chats', safeChatId, 'messages', msgId),
+      {
+        id: msgId,
+        chatId: safeChatId,
+        senderUid: user.uid,
+        senderName,
+        senderIcon: useNpc ? chat.npcIcon || 'ghost' : '',
+        senderPhotoUrl: useNpc ? safePhotoUrl(chat.npcPhotoUrl) : '',
+        isNpc: useNpc,
+        text: cleanText,
+        createdAt: serverTimestamp(),
+      },
+    );
+    batch.update(doc(db, 'parties', partyId, 'chats', safeChatId), {
+      lastMessageText: cleanText.slice(0, 160),
+      lastMessageSenderName: senderName,
+      lastMessageAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeToPartyChats(
+  partyId: string,
+  userId: string,
+  isOwner: boolean,
+  onChats: (chats: PartyChatDoc[]) => void,
+  onError: (err: unknown) => void,
+) {
+  const chatsPath = `parties/${partyId}/chats`;
+  const q = isOwner
+    ? query(
+        collection(db, 'parties', partyId, 'chats'),
+        where('ownerId', '==', userId),
+        limit(50),
+      )
+    : query(
+        collection(db, 'parties', partyId, 'chats'),
+        where('participantIds', 'array-contains', userId),
+        limit(50),
+      );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PartyChatDoc)
+        .sort((a, b) => {
+          const at = a.lastMessageAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.lastMessageAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onChats(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, chatsPath);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+export function subscribeToChatMessages(
+  partyId: string,
+  chatId: string,
+  onMessages: (messages: ChatMessageDoc[]) => void,
+  onError: (err: unknown) => void,
+) {
+  const safeChatId = sanitizeRemoteId(chatId);
+  const path = `parties/${partyId}/chats/${safeChatId}/messages`;
+  return onSnapshot(
+    query(collection(db, 'parties', partyId, 'chats', safeChatId, 'messages'), limit(150)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ChatMessageDoc)
+        .sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return at - bt;
+        });
+      onMessages(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+// ============================================================================
+// Live Music & Screen Visual Effects (GM -> All Players)
+// ============================================================================
+
+export async function updateLobbyMusic(
+  partyId: string,
+  track: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      ambientMusic: track.slice(0, 32),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateLobbyScreenEffect(
+  partyId: string,
+  effect: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      screenEffect: effect.slice(0, 32),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// Saved Parties Discovery & Close / Reopen Lobby Session
+// ============================================================================
+
+export async function findMyOwnedParties(ownerUid: string): Promise<LivePartyDoc[]> {
+  if (!ownerUid) return [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'parties'), where('ownerId', '==', ownerUid), limit(5)),
+    );
+    return snap.docs
+      .map((d) => d.data() as LivePartyDoc)
+      .sort((a, b) => {
+        const at = a.updatedAt?.toMillis?.() ?? 0;
+        const bt = b.updatedAt?.toMillis?.() ?? 0;
+        return bt - at;
+      });
+  } catch {
+    return [];
+  }
+}
+
+export async function closeLobbySession(
+  partyId: string,
+  prevClosedSeq: number,
+  partyName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    const [viewersSnap, seatsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'parties', partyId, 'viewers'), limit(24))),
+      getDocs(query(collection(db, 'parties', partyId, 'seats'), limit(24))),
+    ]);
+    const batch = writeBatch(db);
+    viewersSnap.docs.forEach((d) => batch.delete(d.ref));
+    seatsSnap.docs.forEach((d) => batch.delete(d.ref));
+    batch.update(doc(db, 'parties', partyId), {
+      lobbyOpen: false,
+      lobbyClosedSeq: Math.min(1000000, Math.max(0, Math.round(prevClosedSeq) + 1)),
+      diceActivePlayerId: '',
+      diceActivePlayerName: '',
+      diceStatus: 'idle',
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+
+    await createPartyNotification(partyId, {
+      title: 'Sessão encerrada',
+      message: `O lobby "${partyName.slice(0, 50)}" foi encerrado por hoje, mas continua salvo com todos os personagens e chats para a próxima sessão!`,
+      kind: 'session',
+      eventDate: '',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function reopenLobbySession(
+  partyId: string,
+  partyName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      lobbyOpen: true,
+      updatedAt: serverTimestamp(),
+    });
+    await createPartyNotification(partyId, {
+      title: 'Sessão aberta!',
+      message: `O lobby "${partyName.slice(0, 50)}" foi reaberto pelo Mestre. Você já pode entrar novamente!`,
+      kind: 'session',
+      eventDate: 'Agora',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// Notifications & Events Bell
+// ============================================================================
+
+export function safeNotificationImageUrl(url?: string | null): string {
+  if (!url) return '';
+  if (
+    url.startsWith('/src/assets/images/') &&
+    url.length <= 200 &&
+    /^\/src\/assets\/images\/[a-zA-Z0-9_\-.]+$/.test(url)
+  ) {
+    return url;
+  }
+  if (
+    url.length <= 220000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url)
+  ) {
+    return url;
+  }
+  return '';
+}
+
+export async function createPartyNotification(
+  partyId: string,
+  payload: {
+    title: string;
+    message: string;
+    kind: NotificationKind;
+    eventDate: string;
+    imageUrl?: string;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) {
+    throw new Error('Entre na sua conta para criar notificações.');
+  }
+  const notifId = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `parties/${partyId}/notifications/${notifId}`;
+  try {
+    await setDoc(doc(db, 'parties', partyId, 'notifications', notifId), {
+      id: notifId,
+      partyId,
+      ownerId: user.uid,
+      authorName: (user.displayName || 'Mestre').slice(0, 80),
+      kind: payload.kind,
+      title: payload.title.trim().slice(0, 80),
+      message: payload.message.trim().slice(0, 400),
+      eventDate: payload.eventDate.trim().slice(0, 60),
+      imageUrl: safeNotificationImageUrl(payload.imageUrl),
+      createdAt: serverTimestamp(),
+    });
+    return notifId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePartyNotification(
+  partyId: string,
+  notifId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeId = sanitizeRemoteId(notifId);
+  const path = `parties/${partyId}/notifications/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'notifications', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToPartyNotifications(
+  partyId: string,
+  onList: (items: PartyNotificationDoc[]) => void,
+  onError: (err: unknown) => void,
+) {
+  const path = `parties/${partyId}/notifications`;
+  return onSnapshot(
+    query(collection(db, 'parties', partyId, 'notifications'), limit(40)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PartyNotificationDoc)
+        .sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onList(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+export async function createGlobalNotification(payload: {
+  title: string;
+  message: string;
+  kind: NotificationKind;
+  eventDate: string;
+  imageUrl?: string;
+}): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Entre na sua conta para enviar notificações para todos.');
+  }
+  const notifId = `gntf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `appNotifications/${notifId}`;
+  try {
+    await setDoc(doc(db, 'appNotifications', notifId), {
+      id: notifId,
+      authorUid: user.uid,
+      authorName: (user.displayName || 'Jogador').slice(0, 80),
+      kind: payload.kind,
+      title: payload.title.trim().slice(0, 80),
+      message: payload.message.trim().slice(0, 400),
+      eventDate: payload.eventDate.trim().slice(0, 60),
+      imageUrl: safeNotificationImageUrl(payload.imageUrl),
+      createdAt: serverTimestamp(),
+    });
+    return notifId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteGlobalNotification(notifId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeId = sanitizeRemoteId(notifId);
+  const path = `appNotifications/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'appNotifications', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToGlobalNotifications(
+  onList: (items: GlobalNotificationDoc[]) => void,
+  onError: (err: unknown) => void,
+) {
+  const path = 'appNotifications';
+  return onSnapshot(
+    query(collection(db, 'appNotifications'), limit(40)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as GlobalNotificationDoc)
+        .sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onList(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+// ============================================================================
+// Friends System & Live Online Presence
+// ============================================================================
+
+export function getFriendCodeForUid(uid: string): string {
+  // Deterministic 8-char uppercase alphanumeric code from UID
+  let hash = 2166136261;
+  for (let i = 0; i < uid.length; i += 1) {
+    hash ^= uid.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const partA = Math.abs(hash).toString(36).toUpperCase().padStart(4, '0').slice(0, 4);
+  const partB = uid.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4).padEnd(4, 'X');
+  return `${partA}${partB}`.slice(0, 8);
+}
+
+export function safeProfilePhotoUrl(url?: string | null): string {
+  return safeNotificationImageUrl(url);
+}
+
+export function safeHomeBgImageUrl(url?: string | null): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (
+    trimmed.startsWith('/src/assets/images/') &&
+    trimmed.length <= 200 &&
+    /^\/src\/assets\/images\/[a-zA-Z0-9_\-.]+$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  if (
+    trimmed.length <= 1000 &&
+    /^https:\/\/[^\s]+$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  if (
+    trimmed.length <= 380000 &&
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function subscribeToHomeConfig(
+  onConfig: (config: HomeConfigDoc) => void,
+  onError?: (err: unknown) => void,
+) {
+  const path = 'appConfig/home';
+  return onSnapshot(
+    doc(db, 'appConfig', 'home'),
+    (snap) => {
+      if (!snap.exists()) {
+        onConfig(DEFAULT_HOME_CONFIG);
+        return;
+      }
+      const data = snap.data() as Partial<HomeConfigDoc>;
+      const validModes: HomeBgMode[] = ['default', 'preset', 'upload', 'url'];
+      const bgMode: HomeBgMode =
+        data.bgMode && validModes.includes(data.bgMode) ? data.bgMode : 'default';
+      onConfig({
+        bgMode,
+        presetId: typeof data.presetId === 'string' ? data.presetId.slice(0, 64) : '',
+        bgImage: safeHomeBgImageUrl(data.bgImage),
+        bgOverlay: clamp(data.bgOverlay ?? 42, 20, 90),
+        updatedByName:
+          typeof data.updatedByName === 'string' && data.updatedByName.trim()
+            ? data.updatedByName.slice(0, 80)
+            : 'Admin',
+        updatedAt: data.updatedAt,
+      });
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function updateHomeConfig(payload: {
+  bgMode: HomeBgMode;
+  presetId?: string;
+  bgImage?: string;
+  bgOverlay: number;
+  updatedByName?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode editar o fundo da tela inicial.');
+  }
+  const path = 'appConfig/home';
+  try {
+    await setDoc(doc(db, 'appConfig', 'home'), {
+      bgMode: payload.bgMode,
+      presetId: (payload.presetId ?? '').trim().slice(0, 64),
+      bgImage: safeHomeBgImageUrl(payload.bgImage),
+      bgOverlay: clamp(payload.bgOverlay, 20, 90),
+      updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function resetHomeConfig(updatedByName?: string): Promise<void> {
+  return updateHomeConfig({
+    bgMode: 'default',
+    presetId: '',
+    bgImage: '',
+    bgOverlay: 42,
+    updatedByName,
+  });
+}
+
+export function subscribeToMyUserProfile(
+  uid: string,
+  onProfile: (profile: UserPresenceProfile | null) => void,
+) {
+  if (!uid) {
+    onProfile(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      onProfile(snap.exists() ? (snap.data() as UserPresenceProfile) : null);
+    },
+    () => onProfile(null),
+  );
+}
+
+export async function upsertMyPresence(
+  displayName: string,
+  isOnline: boolean,
+  statusText: string,
+  profilePatch?: { avatarPhotoUrl?: string; bio?: string },
+): Promise<string | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  const code = getFriendCodeForUid(user.uid);
+  const safeName = (displayName || user.displayName || 'Jogador').trim().slice(0, 60) || 'Jogador';
+  const safeStatus = statusText.trim().slice(0, 80) || (isOnline ? 'Online' : 'Offline');
+  try {
+    let existingPhoto = '';
+    let existingBio = '';
+    if (
+      profilePatch?.avatarPhotoUrl === undefined ||
+      profilePatch?.bio === undefined
+    ) {
+      const existingSnap = await getDoc(doc(db, 'users', user.uid)).catch(() => null);
+      if (existingSnap?.exists()) {
+        const data = existingSnap.data() as Partial<UserPresenceProfile>;
+        existingPhoto = safeProfilePhotoUrl(data.avatarPhotoUrl);
+        existingBio = typeof data.bio === 'string' ? data.bio.slice(0, 160) : '';
+      }
+    }
+    const finalPhoto =
+      profilePatch?.avatarPhotoUrl !== undefined
+        ? safeProfilePhotoUrl(profilePatch.avatarPhotoUrl)
+        : existingPhoto;
+    const finalBio =
+      profilePatch?.bio !== undefined
+        ? profilePatch.bio.trim().slice(0, 160)
+        : existingBio;
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', user.uid), {
+      uid: user.uid,
+      displayName: safeName,
+      friendCode: code,
+      isOnline,
+      statusText: safeStatus,
+      avatarPhotoUrl: finalPhoto,
+      bio: finalBio,
+      lastSeen: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'friendCodes', code), {
+      code,
+      uid: user.uid,
+      displayName: safeName,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return code;
+  } catch {
+    return code;
+  }
+}
+
+export async function sendFriendRequestByCode(
+  targetCodeRaw: string,
+  myDisplayName: string,
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Entre na sua conta para adicionar amigos.');
+  const code = targetCodeRaw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 4 || code.length > 10) {
+    throw new Error('Código de amigo inválido.');
+  }
+  const myCode = getFriendCodeForUid(user.uid);
+  if (code === myCode) {
+    throw new Error('Você não pode adicionar o próprio código.');
+  }
+
+  const codeSnap = await getDoc(doc(db, 'friendCodes', code));
+  if (!codeSnap.exists()) {
+    throw new Error('Nenhum jogador encontrado com esse código.');
+  }
+  const target = codeSnap.data() as { uid: string; displayName: string };
+  if (target.uid === user.uid) {
+    throw new Error('Esse já é o seu próprio perfil.');
+  }
+
+  const pairA = [user.uid, target.uid].sort();
+  const requestId = `${pairA[0]}__${pairA[1]}`.slice(0, 120);
+  const existingSnap = await getDoc(doc(db, 'friendRequests', requestId));
+  if (existingSnap.exists()) {
+    const data = existingSnap.data() as FriendRequestDoc;
+    if (data.status === 'accepted') {
+      throw new Error(`${target.displayName} já está na sua lista de amigos!`);
+    }
+    throw new Error('Já existe um pedido pendente com esse jogador.');
+  }
+
+  const path = `friendRequests/${requestId}`;
+  try {
+    await setDoc(doc(db, 'friendRequests', requestId), {
+      id: requestId,
+      fromUid: user.uid,
+      fromName: (myDisplayName || user.displayName || 'Jogador').trim().slice(0, 60),
+      fromCode: myCode,
+      toUid: target.uid,
+      toName: (target.displayName || 'Jogador').trim().slice(0, 60),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return target.displayName;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function acceptFriendRequest(requestId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeId = sanitizeRemoteId(requestId);
+  const path = `friendRequests/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'friendRequests', safeId), {
+      status: 'accepted',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFriendRequest(requestId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeId = sanitizeRemoteId(requestId);
+  const path = `friendRequests/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'friendRequests', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToMyFriendRequests(
+  uid: string,
+  onUpdate: (list: FriendRequestDoc[]) => void,
+) {
+  let sent: FriendRequestDoc[] = [];
+  let received: FriendRequestDoc[] = [];
+  const merge = () => {
+    const map = new Map<string, FriendRequestDoc>();
+    [...sent, ...received].forEach((r) => map.set(r.id, r));
+    onUpdate(Array.from(map.values()));
+  };
+  const unsub1 = onSnapshot(
+    query(collection(db, 'friendRequests'), where('fromUid', '==', uid), limit(50)),
+    (snap) => {
+      sent = snap.docs.map((d) => d.data() as FriendRequestDoc);
+      merge();
+    },
+    () => {},
+  );
+  const unsub2 = onSnapshot(
+    query(collection(db, 'friendRequests'), where('toUid', '==', uid), limit(50)),
+    (snap) => {
+      received = snap.docs.map((d) => d.data() as FriendRequestDoc);
+      merge();
+    },
+    () => {},
+  );
+  return () => {
+    unsub1();
+    unsub2();
+  };
+}
+
+export function subscribeToFriendProfile(
+  friendUid: string,
+  onUpdate: (profile: UserPresenceProfile | null) => void,
+) {
+  if (!friendUid) return () => {};
+  return onSnapshot(
+    doc(db, 'users', friendUid),
+    (snap) => {
+      onUpdate(snap.exists() ? (snap.data() as UserPresenceProfile) : null);
+    },
+    () => onUpdate(null),
+  );
+}
+
+// ============================================================================
+// External Direct Friend Chats (Works without any Lobby/Group)
+// ============================================================================
+
+export interface DirectChatDoc {
+  id: string;
+  participantIds: string[];
+  participantAId: string;
+  participantAName: string;
+  participantBId: string;
+  participantBName: string;
+  lastMessageText: string;
+  lastMessageSenderName: string;
+  lastMessageAt?: Timestamp;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function getDirectChatId(uidA: string, uidB: string): string {
+  const pair = [sanitizeRemoteId(uidA), sanitizeRemoteId(uidB)].sort();
+  return `${pair[0]}__${pair[1]}`.slice(0, 120);
+}
+
+export async function getOrCreateDirectChat(
+  otherUid: string,
+  otherName: string,
+  myDisplayName: string,
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Entre na sua conta para iniciar um chat.');
+  const cleanOther = sanitizeRemoteId(otherUid);
+  if (cleanOther === user.uid) {
+    throw new Error('Selecione outro jogador para conversar.');
+  }
+  const chatId = getDirectChatId(user.uid, cleanOther);
+  const path = `directChats/${chatId}`;
+  const ref = doc(db, 'directChats', chatId);
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      return chatId;
+    }
+    const pair = [user.uid, cleanOther].sort();
+    const isMeA = pair[0] === user.uid;
+    const mySafeName = (myDisplayName || user.displayName || 'Jogador').trim().slice(0, 80) || 'Jogador';
+    const otherSafeName = (otherName || 'Amigo').trim().slice(0, 80) || 'Amigo';
+    await setDoc(ref, {
+      id: chatId,
+      participantIds: pair,
+      participantAId: pair[0],
+      participantAName: isMeA ? mySafeName : otherSafeName,
+      participantBId: pair[1],
+      participantBName: isMeA ? otherSafeName : mySafeName,
+      lastMessageText: '',
+      lastMessageSenderName: '',
+      lastMessageAt: serverTimestamp(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return chatId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function sendDirectMessage(
+  chatId: string,
+  text: string,
+  senderDisplayName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const cleanText = text.trim().slice(0, 1000);
+  if (!cleanText) return;
+  const safeChatId = sanitizeRemoteId(chatId);
+  const msgId = generateChatId('dmsg');
+  const path = `directChats/${safeChatId}/messages/${msgId}`;
+  const senderName = (senderDisplayName.trim() || user.displayName || 'Jogador').slice(0, 80);
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, 'directChats', safeChatId, 'messages', msgId),
+      {
+        id: msgId,
+        chatId: safeChatId,
+        senderUid: user.uid,
+        senderName,
+        senderIcon: '',
+        senderPhotoUrl: '',
+        isNpc: false,
+        text: cleanText,
+        createdAt: serverTimestamp(),
+      },
+    );
+    batch.update(doc(db, 'directChats', safeChatId), {
+      lastMessageText: cleanText.slice(0, 160),
+      lastMessageSenderName: senderName,
+      lastMessageAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteDirectChat(chatId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeChatId = sanitizeRemoteId(chatId);
+  const path = `directChats/${safeChatId}`;
+  try {
+    const msgSnap = await getDocs(
+      query(collection(db, 'directChats', safeChatId, 'messages'), limit(100)),
+    ).catch(() => null);
+    if (msgSnap && msgSnap.docs.length > 0 && msgSnap.docs.length <= 400) {
+      const batch = writeBatch(db);
+      msgSnap.docs.forEach((d) => batch.delete(d.ref));
+      batch.delete(doc(db, 'directChats', safeChatId));
+      await batch.commit();
+      return;
+    }
+    await deleteDoc(doc(db, 'directChats', safeChatId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToMyDirectChats(
+  uid: string,
+  onChats: (chats: DirectChatDoc[]) => void,
+  onError: (err: unknown) => void,
+) {
+  if (!uid) {
+    onChats([]);
+    return () => {};
+  }
+  const path = 'directChats';
+  return onSnapshot(
+    query(
+      collection(db, 'directChats'),
+      where('participantIds', 'array-contains', uid),
+      limit(50),
+    ),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as DirectChatDoc)
+        .sort((a, b) => {
+          const at = a.lastMessageAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.lastMessageAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onChats(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+export function subscribeToDirectMessages(
+  chatId: string,
+  onMessages: (messages: ChatMessageDoc[]) => void,
+  onError: (err: unknown) => void,
+) {
+  const safeChatId = sanitizeRemoteId(chatId);
+  const path = `directChats/${safeChatId}/messages`;
+  return onSnapshot(
+    query(collection(db, 'directChats', safeChatId, 'messages'), limit(150)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ChatMessageDoc)
+        .sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return at - bt;
+        });
+      onMessages(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped);
+      }
+    },
+  );
+}
+
+// ============================================================================
+// Live 2-Second Skill Check System (Admin-Only Trigger + Lobby Results)
+// ============================================================================
+
+export type SkillCheckFormat = 'needle' | 'tap' | 'shrink';
+export type SkillCheckModeSetting = SkillCheckFormat | 'random';
+export type SkillCheckSpeed = 'normal' | 'fast' | 'extreme';
+
+export const SKILL_CHECK_SPEED_META: Record<
+  SkillCheckSpeed,
+  {
+    label: string;
+    shortLabel: string;
+    durationMs: number;
+    needleZoneDeg: number;
+    shrinkTolerance: number;
+    tapSizePx: number;
+  }
+> = {
+  normal: {
+    label: 'Normal (2s)',
+    shortLabel: '2s',
+    durationMs: 2000,
+    needleZoneDeg: 58,
+    shrinkTolerance: 13,
+    tapSizePx: 112,
+  },
+  fast: {
+    label: 'Rápida (1,2s)',
+    shortLabel: '1,2s',
+    durationMs: 1200,
+    needleZoneDeg: 38,
+    shrinkTolerance: 9,
+    tapSizePx: 88,
+  },
+  extreme: {
+    label: 'Extrema (0,8s)',
+    shortLabel: '0,8s',
+    durationMs: 800,
+    needleZoneDeg: 24,
+    shrinkTolerance: 6,
+    tapSizePx: 68,
+  },
+};
+
+export interface SkillCheckConfigDoc {
+  enabled: boolean;
+  mode: SkillCheckModeSetting;
+  activeMode: SkillCheckFormat;
+  targetUid: string;
+  targetUids: string[];
+  targetName: string;
+  speed: SkillCheckSpeed;
+  prompt: string;
+  seq: number;
+  updatedAt?: Timestamp;
+}
+
+export const DEFAULT_SKILL_CHECK_CONFIG: SkillCheckConfigDoc = {
+  enabled: false,
+  mode: 'needle',
+  activeMode: 'needle',
+  targetUid: '',
+  targetUids: [],
+  targetName: 'Todos os jogadores',
+  speed: 'normal',
+  prompt: 'Teste de Reflexo!',
+  seq: 0,
+};
+
+export interface SkillCheckResultDoc {
+  id: string;
+  partyId: string;
+  playerUid: string;
+  playerName: string;
+  seq: number;
+  mode: SkillCheckFormat;
+  speed?: SkillCheckSpeed;
+  passed: boolean;
+  reactionMs: number;
+  createdAt?: Timestamp;
+}
+
+const VALID_SKILL_FORMATS: SkillCheckFormat[] = ['needle', 'tap', 'shrink'];
+const VALID_SKILL_MODE_SETTINGS: SkillCheckModeSetting[] = ['needle', 'tap', 'shrink', 'random'];
+const VALID_SKILL_SPEEDS: SkillCheckSpeed[] = ['normal', 'fast', 'extreme'];
+
+function normalizeSkillCheckSpeed(speed?: unknown): SkillCheckSpeed {
+  return typeof speed === 'string' && VALID_SKILL_SPEEDS.includes(speed as SkillCheckSpeed)
+    ? (speed as SkillCheckSpeed)
+    : 'normal';
+}
+
+function sanitizeTargetUids(uids?: unknown[]): string[] {
+  if (!Array.isArray(uids)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of uids) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const clean = sanitizeRemoteId(trimmed);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+function resolveSkillCheckActiveMode(mode: SkillCheckModeSetting): SkillCheckFormat {
+  if (mode === 'random') {
+    return VALID_SKILL_FORMATS[Math.floor(Math.random() * VALID_SKILL_FORMATS.length)];
+  }
+  return VALID_SKILL_FORMATS.includes(mode) ? mode : 'needle';
+}
+
+export function subscribeToSkillCheckConfig(
+  partyId: string,
+  onConfig: (config: SkillCheckConfigDoc) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!isValidPartyCode(partyId)) {
+    onConfig(DEFAULT_SKILL_CHECK_CONFIG);
+    return () => {};
+  }
+  const path = `parties/${partyId}/skillCheck/config`;
+  return onSnapshot(
+    doc(db, 'parties', partyId, 'skillCheck', 'config'),
+    (snap) => {
+      if (!snap.exists()) {
+        onConfig(DEFAULT_SKILL_CHECK_CONFIG);
+        return;
+      }
+      const data = snap.data() as Partial<SkillCheckConfigDoc>;
+      const mode: SkillCheckModeSetting =
+        data.mode && VALID_SKILL_MODE_SETTINGS.includes(data.mode) ? data.mode : 'needle';
+      const activeMode: SkillCheckFormat =
+        data.activeMode && VALID_SKILL_FORMATS.includes(data.activeMode)
+          ? data.activeMode
+          : 'needle';
+      const rawList = Array.isArray(data.targetUids)
+        ? data.targetUids
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .map((id) => id.trim().slice(0, 128))
+            .slice(0, 12)
+        : [];
+      const singleFallback =
+        typeof data.targetUid === 'string' && data.targetUid.trim()
+          ? data.targetUid.trim().slice(0, 128)
+          : '';
+      const targetUids =
+        rawList.length > 0
+          ? rawList
+          : Array.isArray(data.targetUids)
+            ? []
+            : singleFallback
+              ? [singleFallback]
+              : [];
+      const targetUid = targetUids.length === 1 ? targetUids[0] : '';
+      onConfig({
+        enabled: Boolean(data.enabled),
+        mode,
+        activeMode,
+        targetUid,
+        targetUids,
+        targetName:
+          typeof data.targetName === 'string' && data.targetName.trim()
+            ? data.targetName.slice(0, 80)
+            : targetUids.length === 0
+              ? 'Todos os jogadores'
+              : targetUids.length === 1
+                ? '1 jogador'
+                : `${targetUids.length} jogadores`,
+        speed: normalizeSkillCheckSpeed(data.speed),
+        prompt:
+          typeof data.prompt === 'string'
+            ? data.prompt.slice(0, 60)
+            : DEFAULT_SKILL_CHECK_CONFIG.prompt,
+        seq: clamp(data.seq ?? 0, 0, 1000000),
+        updatedAt: data.updatedAt,
+      });
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function updateSkillCheckSettings(
+  partyId: string,
+  prevConfig: SkillCheckConfigDoc,
+  patch: Partial<{
+    enabled: boolean;
+    mode: SkillCheckModeSetting;
+    targetUid: string;
+    targetUids: string[];
+    targetName: string;
+    speed: SkillCheckSpeed;
+    prompt: string;
+  }>,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode configurar a Skill Check.');
+  }
+  if (!isValidPartyCode(partyId)) return;
+  const mode = patch.mode ?? prevConfig.mode ?? 'needle';
+  const activeMode =
+    mode === 'random'
+      ? prevConfig.activeMode || 'needle'
+      : VALID_SKILL_FORMATS.includes(mode)
+        ? mode
+        : 'needle';
+  const cleanTargetUids =
+    patch.targetUids !== undefined
+      ? sanitizeTargetUids(patch.targetUids)
+      : patch.targetUid !== undefined
+        ? patch.targetUid.trim()
+          ? sanitizeTargetUids([patch.targetUid])
+          : []
+        : prevConfig.targetUids && prevConfig.targetUids.length > 0
+          ? sanitizeTargetUids(prevConfig.targetUids)
+          : prevConfig.targetUid
+            ? sanitizeTargetUids([prevConfig.targetUid])
+            : [];
+  const cleanTargetUid = cleanTargetUids.length === 1 ? cleanTargetUids[0] : '';
+  const fallbackName =
+    cleanTargetUids.length === 0
+      ? 'Todos os jogadores'
+      : cleanTargetUids.length === 1
+        ? '1 jogador'
+        : `${cleanTargetUids.length} jogadores`;
+  const speed =
+    patch.speed !== undefined
+      ? normalizeSkillCheckSpeed(patch.speed)
+      : normalizeSkillCheckSpeed(prevConfig.speed);
+  const path = `parties/${partyId}/skillCheck/config`;
+  try {
+    await setDoc(doc(db, 'parties', partyId, 'skillCheck', 'config'), {
+      enabled: patch.enabled ?? prevConfig.enabled,
+      mode,
+      activeMode,
+      targetUid: cleanTargetUid,
+      targetUids: cleanTargetUids,
+      targetName: ((patch.targetName ?? prevConfig.targetName) || fallbackName)
+        .trim()
+        .slice(0, 80),
+      speed,
+      prompt: (patch.prompt ?? prevConfig.prompt ?? '').trim().slice(0, 60),
+      seq: clamp(prevConfig.seq ?? 0, 0, 1000000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function triggerLiveSkillCheck(
+  partyId: string,
+  prevConfig: SkillCheckConfigDoc,
+  overrides?: Partial<{
+    mode: SkillCheckModeSetting;
+    targetUid: string;
+    targetUids: string[];
+    targetName: string;
+    speed: SkillCheckSpeed;
+    prompt: string;
+  }>,
+): Promise<SkillCheckFormat> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode ativar a Skill Check.');
+  }
+  if (!isValidPartyCode(partyId)) {
+    throw new Error('Abra o lobby ao vivo antes de disparar para os jogadores.');
+  }
+  const mode = overrides?.mode ?? prevConfig.mode ?? 'needle';
+  const activeMode = resolveSkillCheckActiveMode(mode);
+  const cleanTargetUids =
+    overrides?.targetUids !== undefined
+      ? sanitizeTargetUids(overrides.targetUids)
+      : overrides?.targetUid !== undefined
+        ? overrides.targetUid.trim()
+          ? sanitizeTargetUids([overrides.targetUid])
+          : []
+        : prevConfig.targetUids && prevConfig.targetUids.length > 0
+          ? sanitizeTargetUids(prevConfig.targetUids)
+          : prevConfig.targetUid
+            ? sanitizeTargetUids([prevConfig.targetUid])
+            : [];
+  const cleanTargetUid = cleanTargetUids.length === 1 ? cleanTargetUids[0] : '';
+  const fallbackName =
+    cleanTargetUids.length === 0
+      ? 'Todos os jogadores'
+      : cleanTargetUids.length === 1
+        ? '1 jogador'
+        : `${cleanTargetUids.length} jogadores`;
+  const speed =
+    overrides?.speed !== undefined
+      ? normalizeSkillCheckSpeed(overrides.speed)
+      : normalizeSkillCheckSpeed(prevConfig.speed);
+  const nextSeq = clamp((prevConfig.seq ?? 0) + 1, 1, 1000000);
+  const path = `parties/${partyId}/skillCheck/config`;
+  try {
+    await setDoc(doc(db, 'parties', partyId, 'skillCheck', 'config'), {
+      enabled: true,
+      mode,
+      activeMode,
+      targetUid: cleanTargetUid,
+      targetUids: cleanTargetUids,
+      targetName: ((overrides?.targetName ?? prevConfig.targetName) || fallbackName)
+        .trim()
+        .slice(0, 80),
+      speed,
+      prompt: (overrides?.prompt ?? prevConfig.prompt ?? 'Teste de Reflexo!').trim().slice(0, 60),
+      seq: nextSeq,
+      updatedAt: serverTimestamp(),
+    });
+    return activeMode;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToSkillCheckResults(
+  partyId: string,
+  onResults: (results: SkillCheckResultDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!isValidPartyCode(partyId)) {
+    onResults([]);
+    return () => {};
+  }
+  const path = `parties/${partyId}/skillCheckResults`;
+  return onSnapshot(
+    query(collection(db, 'parties', partyId, 'skillCheckResults'), limit(30)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const raw = d.data() as SkillCheckResultDoc;
+          return {
+            ...raw,
+            speed: raw.speed ? normalizeSkillCheckSpeed(raw.speed) : undefined,
+          };
+        })
+        .sort((a, b) => {
+          if ((b.seq ?? 0) !== (a.seq ?? 0)) return (b.seq ?? 0) - (a.seq ?? 0);
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onResults(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function submitSkillCheckResult(
+  partyId: string,
+  payload: {
+    seq: number;
+    mode: SkillCheckFormat;
+    speed?: SkillCheckSpeed;
+    passed: boolean;
+    reactionMs: number;
+    playerName: string;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeSeq = clamp(payload.seq, 1, 1000000);
+  const resultId = sanitizeRemoteId(`${user.uid}_${safeSeq}`);
+  const path = `parties/${partyId}/skillCheckResults/${resultId}`;
+  try {
+    await setDoc(doc(db, 'parties', partyId, 'skillCheckResults', resultId), {
+      id: resultId,
+      partyId,
+      playerUid: user.uid,
+      playerName: (payload.playerName || user.displayName || 'Jogador').trim().slice(0, 80) || 'Jogador',
+      seq: safeSeq,
+      mode: VALID_SKILL_FORMATS.includes(payload.mode) ? payload.mode : 'needle',
+      speed: normalizeSkillCheckSpeed(payload.speed),
+      passed: Boolean(payload.passed),
+      reactionMs: clamp(Math.round(payload.reactionMs), 0, 2500),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+
+
+

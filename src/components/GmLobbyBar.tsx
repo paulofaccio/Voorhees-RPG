@@ -1,0 +1,786 @@
+import { useEffect, useState } from 'react';
+import {
+  Dices,
+  Eye,
+  Play,
+  Plus,
+  RotateCw,
+  Shield,
+  ShieldCheck,
+  Star,
+  StopCircle,
+  Trash2,
+  UserCheck,
+  Users,
+  Zap,
+} from 'lucide-react';
+import {
+  MAX_LOBBY_CHARACTERS,
+  MAX_LOBBY_PLAYERS,
+} from '../types/character';
+import {
+  DEFAULT_SKILL_CHECK_CONFIG,
+  DiceTurnStatus,
+  LiveViewer,
+  LobbyRosterEntry,
+  SKILL_CHECK_SPEED_META,
+  SkillCheckConfigDoc,
+  SkillCheckModeSetting,
+  SkillCheckSpeed,
+} from '../services/partyService';
+
+interface GmLobbyBarProps {
+  roster: LobbyRosterEntry[];
+  activeCharId: string;
+  viewers: LiveViewer[];
+  isLive: boolean;
+  isGlobalAdmin?: boolean;
+  skillCheckConfig?: SkillCheckConfigDoc;
+  diceActivePlayerId: string;
+  diceActivePlayerName: string;
+  diceStatus: DiceTurnStatus;
+  diceLastExpression: string;
+  diceLastTotal: number;
+  diceLastBy: string;
+  diceLastFlag: '' | 'crit' | 'fail';
+  onSelectCharacter: (id: string) => void;
+  onAddCharacter: () => void;
+  onRemoveCharacter: (id: string) => void;
+  onAssignPlayer: (charId: string, viewerId: string, viewerName: string) => void;
+  onGrantDiceTurn: (viewer: LiveViewer) => void;
+  onEndDiceTurn: () => void;
+  onUpdateSkillCheckConfig?: (
+    patch: Partial<{
+      enabled: boolean;
+      mode: SkillCheckModeSetting;
+      targetUid: string;
+      targetUids: string[];
+      targetName: string;
+      speed: SkillCheckSpeed;
+      prompt: string;
+    }>,
+  ) => Promise<void>;
+  onTriggerSkillCheck?: (
+    overrides?: Partial<{
+      mode: SkillCheckModeSetting;
+      targetUid: string;
+      targetUids: string[];
+      targetName: string;
+      speed: SkillCheckSpeed;
+      prompt: string;
+    }>,
+  ) => Promise<void>;
+  onTestSkillCheck?: (
+    mode: SkillCheckModeSetting,
+    prompt: string,
+    speed?: SkillCheckSpeed,
+  ) => void;
+  onOpenLobbyPreview: () => void;
+}
+
+export function GmLobbyBar({
+  roster,
+  activeCharId,
+  viewers,
+  isLive,
+  isGlobalAdmin = false,
+  skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
+  diceActivePlayerId,
+  diceActivePlayerName,
+  diceStatus,
+  diceLastExpression,
+  diceLastTotal,
+  diceLastBy,
+  diceLastFlag,
+  onSelectCharacter,
+  onAddCharacter,
+  onRemoveCharacter,
+  onAssignPlayer,
+  onGrantDiceTurn,
+  onEndDiceTurn,
+  onUpdateSkillCheckConfig,
+  onTriggerSkillCheck,
+  onTestSkillCheck,
+  onOpenLobbyPreview,
+}: GmLobbyBarProps) {
+  const [scPrompt, setScPrompt] = useState(skillCheckConfig.prompt);
+  const [scBusy, setScBusy] = useState(false);
+
+  useEffect(() => {
+    setScPrompt(skillCheckConfig.prompt);
+  }, [skillCheckConfig.prompt]);
+
+  return (
+    <section
+      aria-label="Mesa e controle de lobby"
+      className="theme-card p-4 sm:p-5 space-y-4"
+    >
+      {/* Roster header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Users
+            className="h-4 w-4 shrink-0"
+            style={{ color: 'var(--theme-accent-text)' }}
+            aria-hidden="true"
+          />
+          <h2 className="theme-heading text-sm font-bold">
+            Personagens no Lobby ({roster.length}/{MAX_LOBBY_CHARACTERS})
+          </h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenLobbyPreview}
+            className="touch-btn theme-btn-ghost flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            Ver lobby
+          </button>
+
+          <button
+            type="button"
+            onClick={onAddCharacter}
+            disabled={roster.length >= MAX_LOBBY_CHARACTERS}
+            className="touch-btn theme-btn-primary flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Novo personagem
+          </button>
+        </div>
+      </div>
+
+      {/* Horizontal / Grid Character Selector */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        {roster.map((entry) => {
+          const isSelected = entry.id === activeCharId;
+          const c = entry.character;
+          const assignedViewer = entry.assignedPlayerId
+            ? viewers.find((v) => v.viewerId === entry.assignedPlayerId)
+            : undefined;
+          const isCharTurn =
+            Boolean(entry.assignedPlayerId) &&
+            diceActivePlayerId === entry.assignedPlayerId;
+          const charWaitingRoll = isCharTurn && diceStatus === 'allowed';
+          const charHasRolled = isCharTurn && diceStatus === 'rolled';
+
+          return (
+            <div
+              key={entry.id}
+              className="theme-card-inset relative flex flex-col gap-2 p-3 transition-colors"
+              style={
+                isCharTurn
+                  ? {
+                      borderColor: 'rgba(245, 158, 11, 0.75)',
+                      backgroundColor: isSelected
+                        ? 'var(--theme-accent-soft)'
+                        : undefined,
+                    }
+                  : isSelected
+                    ? {
+                        borderColor: 'var(--theme-accent)',
+                        backgroundColor: 'var(--theme-accent-soft)',
+                      }
+                    : undefined
+              }
+            >
+              <div className="flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectCharacter(entry.id)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <p
+                    className="text-xs font-bold truncate"
+                    style={{ color: 'var(--theme-text)' }}
+                  >
+                    {c.name || 'Personagem'}
+                  </p>
+                  <div
+                    className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] tabular-nums"
+                    style={{ color: 'var(--theme-text-muted)' }}
+                  >
+                    <span className="inline-flex items-center gap-0.5">
+                      <Star className="h-3 w-3" aria-hidden="true" />
+                      Nv. {c.level ?? 1}
+                    </span>
+                    <span>
+                      {c.hp.current}/{c.hp.max}
+                    </span>
+                    {(c.shield ?? 0) > 0 && (
+                      <span className="inline-flex items-center gap-0.5 text-sky-400">
+                        <Shield className="h-3 w-3" aria-hidden="true" />
+                        +{c.shield}
+                      </span>
+                    )}
+                  </div>
+                </button>
+
+                {roster.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveCharacter(entry.id)}
+                    title={`Remover ${c.name || 'personagem'}`}
+                    aria-label={`Remover ${c.name || 'personagem'}`}
+                    className="touch-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] opacity-65 hover:opacity-100"
+                    style={{ color: 'var(--theme-text-muted)' }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {/* Per-character player assignment & direct dice button */}
+              {isLive && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-1.5 border-t pt-2"
+                  style={{ borderColor: 'var(--theme-divider)' }}
+                >
+                  <select
+                    aria-label={`Atribuir jogador para ${c.name || 'personagem'}`}
+                    value={entry.assignedPlayerId}
+                    onChange={(e) => {
+                      const uid = e.target.value;
+                      const match = viewers.find((v) => v.viewerId === uid);
+                      onAssignPlayer(
+                        entry.id,
+                        uid,
+                        match?.displayName ?? '',
+                      );
+                    }}
+                    className="theme-input h-8 min-w-0 flex-1 px-2 text-[11px]"
+                  >
+                    <option value="">Sem jogador</option>
+                    {viewers.map((v) => (
+                      <option key={v.viewerId} value={v.viewerId}>
+                        #{v.seatNumber ?? '?'} {v.displayName}
+                      </option>
+                    ))}
+                  </select>
+
+                  {assignedViewer && !isCharTurn && (
+                    <button
+                      type="button"
+                      onClick={() => onGrantDiceTurn(assignedViewer)}
+                      title={`Liberar dado para ${assignedViewer.displayName}`}
+                      className="touch-btn theme-btn-primary flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-semibold whitespace-nowrap"
+                    >
+                      <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                      Dado
+                    </button>
+                  )}
+
+                  {assignedViewer && charWaitingRoll && (
+                    <button
+                      type="button"
+                      onClick={onEndDiceTurn}
+                      title="Encerrar turno"
+                      className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2 text-[11px] font-semibold whitespace-nowrap"
+                    >
+                      <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      Encerrar
+                    </button>
+                  )}
+
+                  {assignedViewer && charHasRolled && (
+                    <button
+                      type="button"
+                      onClick={() => onGrantDiceTurn(assignedViewer)}
+                      title={`Liberar dado novamente para ${assignedViewer.displayName}`}
+                      className="touch-btn flex h-8 shrink-0 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[11px] font-bold text-zinc-950 whitespace-nowrap"
+                    >
+                      <RotateCw className="h-3 w-3" aria-hidden="true" />
+                      De novo
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Hint when players haven't joined yet */}
+      {isLive && viewers.length === 0 && (
+        <div
+          className="flex items-center gap-2 border-t pt-2.5 text-[11px]"
+          style={{ borderColor: 'var(--theme-divider)', color: 'var(--theme-text-subtle)' }}
+        >
+          <UserCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            Assim que seus amigos entrarem no link do lobby, você poderá atribuir cada personagem a um jogador e liberar o dado direto no card dele.
+          </span>
+        </div>
+      )}
+
+      {/* Turn-based Dice Permission Controls */}
+      {isLive && (
+        <div
+          className="border-t pt-3 space-y-2.5"
+          style={{ borderColor: 'var(--theme-divider)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Dices
+                className="h-4 w-4 shrink-0"
+                style={{ color: 'var(--theme-accent-text)' }}
+                aria-hidden="true"
+              />
+              <span style={{ color: 'var(--theme-text-secondary)' }}>
+                Permissão de dados ({viewers.length}/{MAX_LOBBY_PLAYERS} jogadores)
+              </span>
+            </div>
+
+            {diceLastExpression && (
+              <span
+                className="font-mono text-xs tabular-nums"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
+                Último: <strong>{diceLastBy}</strong> · {diceLastExpression} ={' '}
+                <strong
+                  style={{
+                    color:
+                      diceLastFlag === 'crit'
+                        ? '#10b981'
+                        : diceLastFlag === 'fail'
+                          ? '#ef4444'
+                          : 'var(--theme-text)',
+                  }}
+                >
+                  {diceLastTotal}
+                </strong>
+              </span>
+            )}
+          </div>
+
+          {viewers.length === 0 ? (
+            <p className="text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
+              Quando os jogadores entrarem no lobby pelo link de convite, você poderá liberar o dado para cada um aqui.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {viewers.map((v) => {
+                const isTurn = diceActivePlayerId === v.viewerId;
+                const isWaitingRoll = isTurn && diceStatus === 'allowed';
+                const hasRolled = isTurn && diceStatus === 'rolled';
+
+                return (
+                  <div
+                    key={v.viewerId}
+                    className="theme-card-inset flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                    style={
+                      isTurn
+                        ? { borderColor: 'rgba(245, 158, 11, 0.7)' }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold"
+                        style={{
+                          backgroundColor: isTurn
+                            ? '#f59e0b'
+                            : 'var(--theme-accent-soft)',
+                          color: isTurn ? '#111827' : 'var(--theme-accent-text)',
+                        }}
+                      >
+                        {v.seatNumber ?? '?'}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate" style={{ color: 'var(--theme-text)' }}>
+                          {v.displayName}
+                        </p>
+                        <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                          {isWaitingRoll
+                            ? 'Pode rolar agora'
+                            : hasRolled
+                              ? `Já rolou · aguarda você`
+                              : 'Aguardando liberação'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!isTurn && (
+                        <button
+                          type="button"
+                          onClick={() => onGrantDiceTurn(v)}
+                          className="touch-btn theme-btn-primary flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                          Liberar dado
+                        </button>
+                      )}
+
+                      {isWaitingRoll && (
+                        <button
+                          type="button"
+                          onClick={onEndDiceTurn}
+                          className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                          Encerrar turno
+                        </button>
+                      )}
+
+                      {hasRolled && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onGrantDiceTurn(v)}
+                            className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2.5 text-[11px] font-bold text-zinc-950 whitespace-nowrap"
+                          >
+                            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                            Liberar de novo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onEndDiceTurn}
+                            className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold whitespace-nowrap"
+                          >
+                            <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            Encerrar
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {diceActivePlayerName &&
+            !viewers.some((v) => v.viewerId === diceActivePlayerId) && (
+              <div className="flex items-center justify-between text-xs">
+                <span style={{ color: 'var(--theme-text-muted)' }}>
+                  Turno ativo de {diceActivePlayerName}.
+                </span>
+                <button
+                  type="button"
+                  onClick={onEndDiceTurn}
+                  className="touch-btn theme-btn-ghost h-8 px-2.5 text-[11px] font-semibold"
+                >
+                  Encerrar turno
+                </button>
+              </div>
+            )}
+        </div>
+      )}
+
+      {/* Admin-only Skill Check Controls */}
+      {isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTestSkillCheck) && (() => {
+        const targetMap = new Map<string, string>();
+        viewers.forEach((v) => {
+          if (v.viewerId) targetMap.set(v.viewerId, v.displayName || 'Jogador');
+        });
+        roster.forEach((r) => {
+          if (r.assignedPlayerId && !targetMap.has(r.assignedPlayerId)) {
+            targetMap.set(
+              r.assignedPlayerId,
+              r.assignedPlayerName || r.character?.name || 'Jogador',
+            );
+          }
+        });
+        const eligibleTargets = Array.from(targetMap.entries()).map(([uid, name]) => ({
+          uid,
+          name,
+        }));
+        const selectedUids =
+          skillCheckConfig.targetUids && skillCheckConfig.targetUids.length > 0
+            ? skillCheckConfig.targetUids
+            : skillCheckConfig.targetUid
+              ? [skillCheckConfig.targetUid]
+              : [];
+        const activeSpeed: SkillCheckSpeed = skillCheckConfig.speed || 'normal';
+        const activeSpeedMeta = SKILL_CHECK_SPEED_META[activeSpeed];
+
+        const toggleTargetUid = async (uid: string) => {
+          if (!onUpdateSkillCheckConfig) return;
+          const exists = selectedUids.includes(uid);
+          const nextUids = exists
+            ? selectedUids.filter((id) => id !== uid)
+            : [...selectedUids, uid].slice(0, 12);
+          const names = nextUids.map((id) => targetMap.get(id) || 'Jogador');
+          const targetName =
+            nextUids.length === 0
+              ? 'Todos os jogadores'
+              : nextUids.length === 1
+                ? names[0]
+                : `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`;
+          setScBusy(true);
+          try {
+            await onUpdateSkillCheckConfig({
+              targetUid: nextUids.length === 1 ? nextUids[0] : '',
+              targetUids: nextUids,
+              targetName,
+            });
+          } finally {
+            setScBusy(false);
+          }
+        };
+
+        return (
+          <div
+            className="border-t pt-3 space-y-2.5"
+            style={{ borderColor: 'var(--theme-divider)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
+                <ShieldCheck className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                <span>Skill Check (Admin) · {activeSpeedMeta.label}</span>
+              </div>
+
+              {isLive && onUpdateSkillCheckConfig && (
+                <button
+                  type="button"
+                  disabled={scBusy}
+                  onClick={async () => {
+                    setScBusy(true);
+                    try {
+                      await onUpdateSkillCheckConfig({
+                        enabled: !skillCheckConfig.enabled,
+                      });
+                    } finally {
+                      setScBusy(false);
+                    }
+                  }}
+                  className={`touch-btn h-7 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold ${
+                    skillCheckConfig.enabled
+                      ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+                      : 'border-white/15 bg-black/25 text-zinc-300'
+                  }`}
+                >
+                  {skillCheckConfig.enabled ? 'Ativado' : 'Desativado'}
+                </button>
+              )}
+            </div>
+
+            {/* Format selector */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'needle', label: 'Ponteiro' },
+                  { id: 'tap', label: 'Alvo Rápido' },
+                  { id: 'shrink', label: 'Círculo' },
+                  { id: 'random', label: 'Aleatório' },
+                ] as { id: SkillCheckModeSetting; label: string }[]
+              ).map((opt) => {
+                const selected = skillCheckConfig.mode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={scBusy || !onUpdateSkillCheckConfig}
+                    onClick={async () => {
+                      if (!onUpdateSkillCheckConfig) return;
+                      setScBusy(true);
+                      try {
+                        await onUpdateSkillCheckConfig({ mode: opt.id });
+                      } finally {
+                        setScBusy(false);
+                      }
+                    }}
+                    className="touch-btn whitespace-nowrap rounded-lg border py-1.5 px-2 text-[11px] font-semibold disabled:opacity-60"
+                    style={
+                      selected
+                        ? {
+                            backgroundColor: 'var(--theme-accent)',
+                            borderColor: 'var(--theme-accent)',
+                            color: 'var(--theme-accent-contrast)',
+                          }
+                        : {
+                            backgroundColor: 'var(--theme-surface-inset)',
+                            borderColor: 'var(--theme-border)',
+                            color: 'var(--theme-text-muted)',
+                          }
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Speed & difficulty selector */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['normal', 'fast', 'extreme'] as SkillCheckSpeed[]).map((spd) => {
+                const selected = activeSpeed === spd;
+                const meta = SKILL_CHECK_SPEED_META[spd];
+                return (
+                  <button
+                    key={spd}
+                    type="button"
+                    disabled={scBusy || !onUpdateSkillCheckConfig}
+                    onClick={async () => {
+                      if (!onUpdateSkillCheckConfig) return;
+                      setScBusy(true);
+                      try {
+                        await onUpdateSkillCheckConfig({ speed: spd });
+                      } finally {
+                        setScBusy(false);
+                      }
+                    }}
+                    className="touch-btn whitespace-nowrap rounded-lg border py-1.5 px-2 text-[11px] font-semibold tabular-nums disabled:opacity-60"
+                    style={
+                      selected
+                        ? {
+                            backgroundColor:
+                              spd === 'extreme'
+                                ? 'rgba(239, 68, 68, 0.28)'
+                                : spd === 'fast'
+                                  ? 'rgba(245, 158, 11, 0.28)'
+                                  : 'rgba(16, 185, 129, 0.24)',
+                            borderColor:
+                              spd === 'extreme'
+                                ? 'rgba(248, 113, 113, 0.7)'
+                                : spd === 'fast'
+                                  ? 'rgba(251, 191, 36, 0.7)'
+                                  : 'rgba(52, 211, 153, 0.65)',
+                            color: '#f8fafc',
+                          }
+                        : {
+                            backgroundColor: 'var(--theme-surface-inset)',
+                            borderColor: 'var(--theme-border)',
+                            color: 'var(--theme-text-muted)',
+                          }
+                    }
+                  >
+                    {meta.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Multi-player target selector */}
+            {onUpdateSkillCheckConfig && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span style={{ color: 'var(--theme-text-muted)' }}>
+                    Jogadores alvo:
+                  </span>
+                  <span className="font-semibold text-amber-200 truncate max-w-[200px]">
+                    {selectedUids.length === 0
+                      ? 'Todos os jogadores'
+                      : skillCheckConfig.targetName}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={scBusy}
+                    onClick={async () => {
+                      setScBusy(true);
+                      try {
+                        await onUpdateSkillCheckConfig({
+                          targetUid: '',
+                          targetUids: [],
+                          targetName: 'Todos os jogadores',
+                        });
+                      } finally {
+                        setScBusy(false);
+                      }
+                    }}
+                    className="touch-btn h-8 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-semibold"
+                    style={
+                      selectedUids.length === 0
+                        ? {
+                            backgroundColor: 'var(--theme-accent)',
+                            borderColor: 'var(--theme-accent)',
+                            color: 'var(--theme-accent-contrast)',
+                          }
+                        : {
+                            backgroundColor: 'var(--theme-surface-inset)',
+                            borderColor: 'var(--theme-border)',
+                            color: 'var(--theme-text-muted)',
+                          }
+                    }
+                  >
+                    Todos os jogadores
+                  </button>
+                  {eligibleTargets.map((target) => {
+                    const checked = selectedUids.includes(target.uid);
+                    return (
+                      <button
+                        key={target.uid}
+                        type="button"
+                        disabled={scBusy}
+                        onClick={() => void toggleTargetUid(target.uid)}
+                        className="touch-btn h-8 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-semibold max-w-[160px] truncate"
+                        style={
+                          checked
+                            ? {
+                                backgroundColor: 'rgba(16, 185, 129, 0.24)',
+                                borderColor: 'rgba(52, 211, 153, 0.7)',
+                                color: '#ecfdf5',
+                              }
+                            : {
+                                backgroundColor: 'var(--theme-surface-inset)',
+                                borderColor: 'var(--theme-border)',
+                                color: 'var(--theme-text-muted)',
+                              }
+                        }
+                      >
+                        {target.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                maxLength={60}
+                value={scPrompt}
+                onChange={(e) => setScPrompt(e.target.value)}
+                placeholder="Mensagem curta da Skill Check..."
+                className="theme-input h-8 flex-1 min-w-[140px] px-2.5 text-[11px]"
+              />
+
+              {onTestSkillCheck && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onTestSkillCheck(
+                      skillCheckConfig.mode,
+                      scPrompt.trim() || 'Teste de Reflexo!',
+                      activeSpeed,
+                    )
+                  }
+                  className="touch-btn theme-btn-ghost flex h-8 whitespace-nowrap items-center gap-1 px-2.5 text-[11px] font-semibold"
+                >
+                  <Zap className="h-3 w-3 text-amber-300" />
+                  Testar
+                </button>
+              )}
+
+              {isLive && onTriggerSkillCheck && (
+                <button
+                  type="button"
+                  disabled={scBusy}
+                  onClick={async () => {
+                    setScBusy(true);
+                    try {
+                      await onTriggerSkillCheck({
+                        prompt: scPrompt.trim() || 'Teste de Reflexo!',
+                        speed: activeSpeed,
+                      });
+                    } finally {
+                      setScBusy(false);
+                    }
+                  }}
+                  className="touch-btn flex h-8 whitespace-nowrap items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-3 text-[11px] font-bold text-zinc-950 tabular-nums"
+                >
+                  <Play className="h-3 w-3" />
+                  Disparar ({activeSpeedMeta.shortLabel})
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+    </section>
+  );
+}

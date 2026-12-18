@@ -1,0 +1,1188 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'paulosergiofaccio@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isPartyOwner(partyId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/parties/$(partyId))
+        && get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid;
+    }
+
+    // Validation blueprint: Party
+    function isValidParty(data, partyId) {
+      return data.keys().hasAll([
+          'partyId', 'ownerId', 'ownerName', 'partyName', 'characterName',
+          'themeId', 'customAccent', 'condition', 'possessionLevel',
+          'hpCurrent', 'hpMax', 'manaCurrent', 'manaMax',
+          'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax',
+          'thirstCurrent', 'thirstMax', 'maxWeight', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'partyId', 'ownerId', 'ownerName', 'partyName', 'characterName', 'level',
+          'themeId', 'customAccent', 'condition', 'possessionLevel',
+          'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax',
+          'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax',
+          'thirstCurrent', 'thirstMax', 'maxWeight', 'notes',
+          'showMana', 'showHunger', 'showThirst',
+          'bgImage', 'bgOverlay', 'avatarType', 'avatarIcon', 'avatarPhotoUrl',
+          'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus',
+          'diceLastExpression', 'diceLastTotal', 'diceLastBreakdown',
+          'diceLastBy', 'diceLastFlag', 'diceLastSeq',
+          'ambientRain', 'ambientWind', 'ambientFire',
+          'ambientOcean', 'ambientCrickets', 'ambientCave', 'ambientStorm', 'ambientDrone',
+          'ambientMusic', 'screenEffect', 'lobbyOpen', 'lobbyClosedSeq',
+          'sfxId', 'sfxSeq',
+          'createdAt', 'updatedAt'
+        ])
+        && data.partyId is string && data.partyId == partyId && data.partyId.size() >= 4 && data.partyId.size() <= 64
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 60
+        && data.characterName is string && data.characterName.size() <= 60
+        && (!('level' in data) || (data.level is int && data.level >= 1 && data.level <= 999))
+        && data.themeId is string && data.themeId in ['dark', 'medieval', 'gothic', 'school', 'slasher']
+        && data.customAccent is string && (data.customAccent.size() == 0 || data.customAccent.matches('^#[0-9a-fA-F]{6}$'))
+        && data.condition is string && data.condition in ['alive', 'dead', 'stunned', 'possessed', 'celestial']
+        && data.possessionLevel is int && data.possessionLevel >= 0 && data.possessionLevel <= 5
+        && data.hpMax is int && data.hpMax >= 1 && data.hpMax <= 9999
+        && data.hpCurrent is int && data.hpCurrent >= 0 && data.hpCurrent <= data.hpMax
+        && (!('shield' in data) || (data.shield is int && data.shield >= 0 && data.shield <= 9999))
+        && data.manaMax is int && data.manaMax >= 1 && data.manaMax <= 9999
+        && data.manaCurrent is int && data.manaCurrent >= 0 && data.manaCurrent <= data.manaMax
+        && data.staminaMax is int && data.staminaMax >= 1 && data.staminaMax <= 9999
+        && data.staminaCurrent is int && data.staminaCurrent >= 0 && data.staminaCurrent <= data.staminaMax
+        && data.hungerMax is int && data.hungerMax >= 1 && data.hungerMax <= 999
+        && data.hungerCurrent is int && data.hungerCurrent >= 0 && data.hungerCurrent <= data.hungerMax
+        && data.thirstMax is int && data.thirstMax >= 1 && data.thirstMax <= 999
+        && data.thirstCurrent is int && data.thirstCurrent >= 0 && data.thirstCurrent <= data.thirstMax
+        && data.maxWeight is number && data.maxWeight >= 1 && data.maxWeight <= 9999
+        && data.notes is string && data.notes.size() <= 5000
+        && (!('showMana' in data) || data.showMana is bool)
+        && (!('showHunger' in data) || data.showHunger is bool)
+        && (!('showThirst' in data) || data.showThirst is bool)
+        && (!('bgImage' in data) || (data.bgImage is string && data.bgImage.size() <= 200 && (data.bgImage.size() == 0 || data.bgImage.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))))
+        && (!('bgOverlay' in data) || (data.bgOverlay is int && data.bgOverlay >= 30 && data.bgOverlay <= 95))
+        && (!('avatarType' in data) || (data.avatarType is string && data.avatarType in ['icon', 'photo']))
+        && (!('avatarIcon' in data) || (data.avatarIcon is string && data.avatarIcon.size() >= 1 && data.avatarIcon.size() <= 32))
+        && (!('avatarPhotoUrl' in data) || (data.avatarPhotoUrl is string && data.avatarPhotoUrl.size() <= 200 && (data.avatarPhotoUrl.size() == 0 || data.avatarPhotoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))))
+        && (!('diceActivePlayerId' in data) || (data.diceActivePlayerId is string && data.diceActivePlayerId.size() <= 128 && (data.diceActivePlayerId.size() == 0 || data.diceActivePlayerId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && (!('diceActivePlayerName' in data) || (data.diceActivePlayerName is string && data.diceActivePlayerName.size() <= 80))
+        && (!('diceStatus' in data) || (data.diceStatus is string && data.diceStatus in ['idle', 'allowed', 'rolled']))
+        && (!('diceLastExpression' in data) || (data.diceLastExpression is string && data.diceLastExpression.size() <= 60))
+        && (!('diceLastTotal' in data) || (data.diceLastTotal is int && data.diceLastTotal >= -99999 && data.diceLastTotal <= 99999))
+        && (!('diceLastBreakdown' in data) || (data.diceLastBreakdown is string && data.diceLastBreakdown.size() <= 240))
+        && (!('diceLastBy' in data) || (data.diceLastBy is string && data.diceLastBy.size() <= 80))
+        && (!('diceLastFlag' in data) || (data.diceLastFlag is string && data.diceLastFlag in ['', 'crit', 'fail']))
+        && (!('diceLastSeq' in data) || (data.diceLastSeq is int && data.diceLastSeq >= 0 && data.diceLastSeq <= 1000000))
+        && (!('ambientRain' in data) || data.ambientRain is bool)
+        && (!('ambientWind' in data) || data.ambientWind is bool)
+        && (!('ambientFire' in data) || data.ambientFire is bool)
+        && (!('ambientOcean' in data) || data.ambientOcean is bool)
+        && (!('ambientCrickets' in data) || data.ambientCrickets is bool)
+        && (!('ambientCave' in data) || data.ambientCave is bool)
+        && (!('ambientStorm' in data) || data.ambientStorm is bool)
+        && (!('ambientDrone' in data) || data.ambientDrone is bool)
+        && (!('ambientMusic' in data) || (data.ambientMusic is string && data.ambientMusic.size() <= 32))
+        && (!('screenEffect' in data) || (data.screenEffect is string && data.screenEffect.size() <= 32))
+        && (!('lobbyOpen' in data) || data.lobbyOpen is bool)
+        && (!('lobbyClosedSeq' in data) || (data.lobbyClosedSeq is int && data.lobbyClosedSeq >= 0 && data.lobbyClosedSeq <= 1000000))
+        && (!('sfxId' in data) || (data.sfxId is string && data.sfxId.size() <= 32))
+        && (!('sfxSeq' in data) || (data.sfxSeq is int && data.sfxSeq >= 0 && data.sfxSeq <= 1000000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: SkillCheckConfig
+    function isValidSkillCheckConfig(data) {
+      return data.keys().hasAll([
+          'enabled', 'mode', 'activeMode', 'targetUid', 'targetName',
+          'prompt', 'seq', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'enabled', 'mode', 'activeMode', 'targetUid', 'targetUids',
+          'targetName', 'speed', 'prompt', 'seq', 'updatedAt'
+        ])
+        && data.enabled is bool
+        && data.mode is string && data.mode in ['needle', 'tap', 'shrink', 'random']
+        && data.activeMode is string && data.activeMode in ['needle', 'tap', 'shrink']
+        && data.targetUid is string && data.targetUid.size() <= 128
+        && (data.targetUid.size() == 0 || isValidId(data.targetUid))
+        && (!('targetUids' in data) || (
+          data.targetUids is list
+          && data.targetUids.size() <= 12
+          && (data.targetUids.size() == 0 || isValidId(data.targetUids[0]))
+        ))
+        && data.targetName is string && data.targetName.size() <= 80
+        && (!('speed' in data) || (data.speed is string && data.speed in ['normal', 'fast', 'extreme']))
+        && data.prompt is string && data.prompt.size() <= 60
+        && data.seq is int && data.seq >= 0 && data.seq <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: SkillCheckResult
+    function isValidSkillCheckResult(data, partyId, resultId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'playerUid', 'playerName',
+          'seq', 'mode', 'passed', 'reactionMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'playerUid', 'playerName',
+          'seq', 'mode', 'speed', 'passed', 'reactionMs', 'createdAt'
+        ])
+        && data.id is string && data.id == resultId && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.playerUid is string && isValidId(data.playerUid)
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 80
+        && data.seq is int && data.seq >= 1 && data.seq <= 1000000
+        && data.mode is string && data.mode in ['needle', 'tap', 'shrink']
+        && (!('speed' in data) || (data.speed is string && data.speed in ['normal', 'fast', 'extreme']))
+        && data.passed is bool
+        && data.reactionMs is int && data.reactionMs >= 0 && data.reactionMs <= 2500
+        && data.createdAt is timestamp;
+    }
+
+    // Validation blueprint: PartyItem
+    function isValidPartyItem(data, itemId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'quantity', 'weight',
+          'description', 'visualType', 'icon', 'photoUrl', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'quantity', 'weight',
+          'description', 'visualType', 'icon', 'photoUrl', 'updatedAt'
+        ])
+        && data.id is string && data.id == itemId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 999
+        && data.weight is number && data.weight >= 0 && data.weight <= 9999
+        && data.description is string && data.description.size() <= 300
+        && data.visualType is string && data.visualType in ['icon', 'photo']
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 32
+        && data.photoUrl is string && data.photoUrl.size() <= 200
+        && (data.photoUrl.size() == 0 || data.photoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartySpell
+    function isValidPartySpell(data, spellId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'manaCost',
+          'description', 'visualType', 'icon', 'photoUrl', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'manaCost',
+          'description', 'visualType', 'icon', 'photoUrl', 'updatedAt'
+        ])
+        && data.id is string && data.id == spellId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.manaCost is int && data.manaCost >= 0 && data.manaCost <= 999
+        && data.description is string && data.description.size() <= 300
+        && data.visualType is string && data.visualType in ['icon', 'photo']
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 32
+        && data.photoUrl is string && data.photoUrl.size() <= 200
+        && (data.photoUrl.size() == 0 || data.photoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyViewer (no PII)
+    function isValidPartyViewer(data, viewerUid) {
+      return data.keys().hasAll(['viewerId', 'displayName', 'joinedAt'])
+        && data.keys().hasOnly(['viewerId', 'displayName', 'seatNumber', 'joinedAt'])
+        && data.viewerId is string && data.viewerId == viewerUid && isValidId(data.viewerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('seatNumber' in data) || (data.seatNumber is int && data.seatNumber >= 1 && data.seatNumber <= 12))
+        && data.joinedAt is timestamp;
+    }
+
+    // Validation blueprint: PartySeat (1..12 atomic cap)
+    function isValidSeatId(seatId) {
+      return seatId is string && seatId.matches('^([1-9]|1[0-2])$');
+    }
+
+    function isValidPartySeat(data, seatId) {
+      return data.keys().hasAll(['seatNumber', 'viewerId', 'joinedAt'])
+        && data.keys().hasOnly(['seatNumber', 'viewerId', 'joinedAt'])
+        && data.seatNumber is int && data.seatNumber >= 1 && data.seatNumber <= 12
+        && string(data.seatNumber) == seatId
+        && data.viewerId is string && isValidId(data.viewerId)
+        && data.joinedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyCharacter (lobby roster card)
+    function isValidPartyCharacter(data, charId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'level', 'condition', 'possessionLevel',
+          'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax', 'showMana',
+          'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax', 'showHunger',
+          'thirstCurrent', 'thirstMax', 'showThirst',
+          'avatarType', 'avatarIcon', 'avatarPhotoUrl',
+          'assignedPlayerId', 'assignedPlayerName',
+          'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'sortOrder', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'level', 'condition', 'possessionLevel',
+          'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax', 'showMana',
+          'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax', 'showHunger',
+          'thirstCurrent', 'thirstMax', 'showThirst',
+          'avatarType', 'avatarIcon', 'avatarPhotoUrl',
+          'assignedPlayerId', 'assignedPlayerName',
+          'money', 'fame',
+          'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'sortOrder', 'updatedAt'
+        ])
+        && data.id is string && data.id == charId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.name is string && data.name.size() <= 60
+        && data.level is int && data.level >= 1 && data.level <= 999
+        && data.condition is string && data.condition in ['alive', 'dead', 'stunned', 'possessed', 'celestial']
+        && data.possessionLevel is int && data.possessionLevel >= 0 && data.possessionLevel <= 5
+        && data.hpMax is int && data.hpMax >= 1 && data.hpMax <= 9999
+        && data.hpCurrent is int && data.hpCurrent >= 0 && data.hpCurrent <= data.hpMax
+        && data.shield is int && data.shield >= 0 && data.shield <= 9999
+        && data.manaMax is int && data.manaMax >= 1 && data.manaMax <= 9999
+        && data.manaCurrent is int && data.manaCurrent >= 0 && data.manaCurrent <= data.manaMax
+        && data.showMana is bool
+        && data.staminaMax is int && data.staminaMax >= 1 && data.staminaMax <= 9999
+        && data.staminaCurrent is int && data.staminaCurrent >= 0 && data.staminaCurrent <= data.staminaMax
+        && data.hungerMax is int && data.hungerMax >= 1 && data.hungerMax <= 999
+        && data.hungerCurrent is int && data.hungerCurrent >= 0 && data.hungerCurrent <= data.hungerMax
+        && data.showHunger is bool
+        && data.thirstMax is int && data.thirstMax >= 1 && data.thirstMax <= 999
+        && data.thirstCurrent is int && data.thirstCurrent >= 0 && data.thirstCurrent <= data.thirstMax
+        && data.showThirst is bool
+        && data.avatarType is string && data.avatarType in ['icon', 'photo']
+        && data.avatarIcon is string && data.avatarIcon.size() >= 1 && data.avatarIcon.size() <= 32
+        && data.avatarPhotoUrl is string && data.avatarPhotoUrl.size() <= 200
+        && (data.avatarPhotoUrl.size() == 0 || data.avatarPhotoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        && data.assignedPlayerId is string && data.assignedPlayerId.size() <= 128
+        && (data.assignedPlayerId.size() == 0 || data.assignedPlayerId.matches('^[a-zA-Z0-9_\\-]+$'))
+        && data.assignedPlayerName is string && data.assignedPlayerName.size() <= 80
+        && (!('money' in data) || (data.money is int && data.money >= -999999 && data.money <= 999999))
+        && (!('fame' in data) || (data.fame is int && data.fame >= -999999 && data.fame <= 999999))
+        && data.lastEventKind is string && data.lastEventKind in ['', 'damage', 'heal', 'shield', 'levelup']
+        && data.lastEventDelta is int && data.lastEventDelta >= -9999 && data.lastEventDelta <= 9999
+        && data.lastEventSeq is int && data.lastEventSeq >= 0 && data.lastEventSeq <= 1000000
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 11
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyAttribute
+    function isValidPartyAttribute(data, attrId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'value', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'value', 'updatedAt'])
+        && data.id is string && data.id == attrId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.value is int && data.value >= -999 && data.value <= 9999
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyChat (private DM or GM NPC roleplay)
+    function isValidPartyChat(data, partyId, chatId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'ownerId', 'kind', 'participantIds',
+          'participantAId', 'participantAName', 'participantBId', 'participantBName',
+          'npcName', 'npcIcon', 'npcPhotoUrl', 'isLocked',
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'ownerId', 'kind', 'participantIds',
+          'participantAId', 'participantAName', 'participantBId', 'participantBName',
+          'npcName', 'npcIcon', 'npcPhotoUrl', 'isLocked',
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == chatId && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.kind is string && data.kind in ['dm', 'npc']
+        && data.participantIds is list && data.participantIds.size() == 2
+        && data.participantAId is string && isValidId(data.participantAId)
+        && data.participantAName is string && data.participantAName.size() >= 1 && data.participantAName.size() <= 80
+        && data.participantBId is string && isValidId(data.participantBId)
+        && data.participantBName is string && data.participantBName.size() >= 1 && data.participantBName.size() <= 80
+        && data.participantAId in data.participantIds
+        && data.participantBId in data.participantIds
+        && data.npcName is string && data.npcName.size() <= 60
+        && data.npcIcon is string && data.npcIcon.size() <= 32
+        && data.npcPhotoUrl is string && data.npcPhotoUrl.size() <= 200
+        && (data.npcPhotoUrl.size() == 0 || data.npcPhotoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        && data.isLocked is bool
+        && data.lastMessageText is string && data.lastMessageText.size() <= 160
+        && data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 80
+        && data.lastMessageAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: ChatMessage
+    function isValidChatMessage(data, chatId, messageId) {
+      return data.keys().hasAll([
+          'id', 'chatId', 'senderUid', 'senderName',
+          'senderIcon', 'senderPhotoUrl', 'isNpc', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'chatId', 'senderUid', 'senderName',
+          'senderIcon', 'senderPhotoUrl', 'isNpc', 'text', 'createdAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.chatId is string && data.chatId == chatId && isValidId(data.chatId)
+        && data.senderUid is string && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.senderIcon is string && data.senderIcon.size() <= 32
+        && data.senderPhotoUrl is string && data.senderPhotoUrl.size() <= 200
+        && (data.senderPhotoUrl.size() == 0 || data.senderPhotoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        && data.isNpc is bool
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function friendPairId(u1, u2) {
+      return u1 < u2 ? u1 + '__' + u2 : u2 + '__' + u1;
+    }
+
+    function isValidFriendCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 10 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidNotificationImage(url) {
+      return url is string && (
+        url.size() == 0
+        || (url.size() <= 200 && url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        || (url.size() <= 220000 && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
+    // Validation blueprint: PartyNotification
+    function isValidPartyNotification(data, partyId, notifId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'ownerId', 'authorName',
+          'kind', 'title', 'message', 'eventDate', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'ownerId', 'authorName',
+          'kind', 'title', 'message', 'eventDate', 'imageUrl', 'createdAt'
+        ])
+        && data.id is string && data.id == notifId && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.kind is string && data.kind in ['event', 'session', 'alert', 'message']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.message is string && data.message.size() <= 400
+        && data.eventDate is string && data.eventDate.size() <= 60
+        && (!('imageUrl' in data) || isValidNotificationImage(data.imageUrl))
+        && data.createdAt is timestamp;
+    }
+
+    // Validation blueprint: GlobalNotification (zero PII)
+    function isValidGlobalNotification(data, notifId) {
+      return data.keys().hasAll([
+          'id', 'authorUid', 'authorName',
+          'kind', 'title', 'message', 'eventDate', 'imageUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorUid', 'authorName',
+          'kind', 'title', 'message', 'eventDate', 'imageUrl', 'createdAt'
+        ])
+        && data.id is string && data.id == notifId && isValidId(data.id)
+        && data.authorUid is string && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.kind is string && data.kind in ['event', 'session', 'alert', 'message']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.message is string && data.message.size() <= 400
+        && data.eventDate is string && data.eventDate.size() <= 60
+        && isValidNotificationImage(data.imageUrl)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation blueprint: UserPresence (zero PII)
+    function isValidUserPresence(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'friendCode', 'isOnline', 'statusText', 'lastSeen', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'friendCode', 'isOnline', 'statusText', 'avatarPhotoUrl', 'bio', 'lastSeen', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.friendCode is string && isValidFriendCode(data.friendCode)
+        && data.isOnline is bool
+        && data.statusText is string && data.statusText.size() >= 1 && data.statusText.size() <= 80
+        && (!('avatarPhotoUrl' in data) || isValidNotificationImage(data.avatarPhotoUrl))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 160))
+        && data.lastSeen is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHomeBgUrl(url) {
+      return url is string && (
+        url.size() == 0
+        || (url.size() <= 200 && url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        || (url.size() <= 1000 && url.matches('^https://[^\\s]+$'))
+        || (url.size() <= 380000 && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+      );
+    }
+
+    // Validation blueprint: HomeConfig
+    function isValidHomeConfig(data) {
+      return data.keys().hasAll(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
+        && data.keys().hasOnly(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
+        && data.bgMode is string && data.bgMode in ['default', 'preset', 'upload', 'url']
+        && data.presetId is string && data.presetId.size() <= 64
+        && isValidHomeBgUrl(data.bgImage)
+        && data.bgOverlay is int && data.bgOverlay >= 20 && data.bgOverlay <= 90
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: FriendCode directory entry (zero PII)
+    function isValidFriendCodeDoc(data, code) {
+      return data.keys().hasAll(['code', 'uid', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'uid', 'displayName', 'updatedAt'])
+        && data.code is string && data.code == code && isValidFriendCode(data.code)
+        && data.uid is string && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: FriendRequest
+    function isValidFriendRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'fromUid', 'fromName', 'fromCode', 'toUid', 'toName',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fromUid', 'fromName', 'fromCode', 'toUid', 'toName',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == requestId && isValidId(data.id)
+        && data.fromUid is string && isValidId(data.fromUid)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60
+        && data.fromCode is string && isValidFriendCode(data.fromCode)
+        && data.toUid is string && isValidId(data.toUid)
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60
+        && data.status is string && data.status in ['pending', 'accepted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: DirectChat (external 1-on-1 chat)
+    function isValidDirectChat(data, chatId) {
+      return data.keys().hasAll([
+          'id', 'participantIds', 'participantAId', 'participantAName',
+          'participantBId', 'participantBName',
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'participantIds', 'participantAId', 'participantAName',
+          'participantBId', 'participantBName',
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == chatId && isValidId(data.id)
+        && data.participantIds is list && data.participantIds.size() == 2
+        && data.participantAId is string && isValidId(data.participantAId)
+        && data.participantAName is string && data.participantAName.size() >= 1 && data.participantAName.size() <= 80
+        && data.participantBId is string && isValidId(data.participantBId)
+        && data.participantBName is string && data.participantBName.size() >= 1 && data.participantBName.size() <= 80
+        && data.participantAId in data.participantIds
+        && data.participantBId in data.participantIds
+        && data.lastMessageText is string && data.lastMessageText.size() <= 160
+        && data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 80
+        && data.lastMessageAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isPartyMember(partyId) {
+      return isSignedIn() && (
+        isPartyOwner(partyId)
+        || exists(/databases/$(database)/documents/parties/$(partyId)/viewers/$(request.auth.uid))
+      );
+    }
+
+    match /parties/{partyId} {
+      // Anyone with the exact invite code (partyId) may watch live (no PII stored).
+      allow get: if isValidId(partyId);
+      // Prevent scraping/listing other users' parties.
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(partyId)
+        && isValidParty(incoming(), partyId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(partyId)
+        && isValidParty(incoming(), partyId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().partyId == existing().partyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Party owner can update all mutable sheet and dice-turn fields
+          (existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'partyName', 'characterName', 'level',
+              'themeId', 'customAccent', 'condition', 'possessionLevel',
+              'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax',
+              'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax',
+              'thirstCurrent', 'thirstMax', 'maxWeight', 'notes',
+              'showMana', 'showHunger', 'showThirst',
+              'bgImage', 'bgOverlay', 'avatarType', 'avatarIcon', 'avatarPhotoUrl',
+              'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus',
+              'diceLastExpression', 'diceLastTotal', 'diceLastBreakdown',
+              'diceLastBy', 'diceLastFlag', 'diceLastSeq',
+              'ambientRain', 'ambientWind', 'ambientFire',
+              'ambientOcean', 'ambientCrickets', 'ambientCave', 'ambientStorm', 'ambientDrone',
+              'ambientMusic', 'screenEffect', 'lobbyOpen', 'lobbyClosedSeq',
+              'sfxId', 'sfxSeq',
+              'updatedAt'
+            ]))
+          // Tier 2a: Active turn player may submit exactly one dice roll when status is 'allowed'
+          || (existing().get('diceActivePlayerId', '') == request.auth.uid
+            && existing().get('diceStatus', 'idle') == 'allowed'
+            && incoming().diceStatus == 'rolled'
+            && incoming().diceActivePlayerId == existing().diceActivePlayerId
+            && incoming().diceLastSeq == existing().get('diceLastSeq', 0) + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'diceStatus', 'diceLastExpression', 'diceLastTotal',
+              'diceLastBreakdown', 'diceLastBy', 'diceLastFlag',
+              'diceLastSeq', 'updatedAt'
+            ]))
+          // Tier 2b: Active turn player may end their own turn
+          || (existing().get('diceActivePlayerId', '') == request.auth.uid
+            && incoming().diceActivePlayerId == ''
+            && incoming().diceActivePlayerName == ''
+            && incoming().diceStatus == 'idle'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(partyId)
+        && existing().ownerId == request.auth.uid;
+
+      match /items/{itemId} {
+        allow get: if isValidId(partyId) && isValidId(itemId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && isValidPartyItem(incoming(), itemId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId);
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && isValidPartyItem(incoming(), itemId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'quantity', 'weight', 'description',
+            'visualType', 'icon', 'photoUrl', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && existing().ownerId == request.auth.uid
+          && isPartyOwner(partyId);
+      }
+
+      match /spells/{spellId} {
+        allow get: if isValidId(partyId) && isValidId(spellId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(spellId)
+          && isValidPartySpell(incoming(), spellId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId);
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(spellId)
+          && isValidPartySpell(incoming(), spellId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'manaCost', 'description',
+            'visualType', 'icon', 'photoUrl', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(spellId)
+          && existing().ownerId == request.auth.uid
+          && isPartyOwner(partyId);
+      }
+
+      match /attributes/{attrId} {
+        allow get: if isValidId(partyId) && isValidId(attrId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(attrId)
+          && isValidPartyAttribute(incoming(), attrId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId);
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(attrId)
+          && isValidPartyAttribute(incoming(), attrId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'value', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(attrId)
+          && existing().ownerId == request.auth.uid
+          && isPartyOwner(partyId);
+      }
+
+      match /viewers/{viewerUid} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(viewerUid)
+          && (viewerUid == request.auth.uid
+            || isPartyOwner(partyId)
+            || exists(/databases/$(database)/documents/parties/$(partyId)/viewers/$(request.auth.uid)));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && (isPartyOwner(partyId)
+            || exists(/databases/$(database)/documents/parties/$(partyId)/viewers/$(request.auth.uid)));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(viewerUid)
+          && isValidPartyViewer(incoming(), viewerUid)
+          && incoming().viewerId == request.auth.uid
+          && incoming().joinedAt == request.time
+          && ('seatNumber' in incoming())
+          && getAfter(/databases/$(database)/documents/parties/$(partyId)/seats/$(string(incoming().seatNumber))).data.viewerId == request.auth.uid
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(viewerUid)
+          && (viewerUid == request.auth.uid || isPartyOwner(partyId));
+      }
+
+      match /seats/{seatId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidSeatId(seatId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidSeatId(seatId)
+          && isValidPartySeat(incoming(), seatId)
+          && incoming().viewerId == request.auth.uid
+          && incoming().joinedAt == request.time
+          && getAfter(/databases/$(database)/documents/parties/$(partyId)/viewers/$(request.auth.uid)).data.seatNumber == incoming().seatNumber
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidSeatId(seatId)
+          && (existing().viewerId == request.auth.uid || isPartyOwner(partyId));
+      }
+
+      match /characters/{charId} {
+        allow get: if isValidId(partyId) && isValidId(charId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && isValidPartyCharacter(incoming(), charId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && isPartyOwner(partyId)
+          && (isAdmin() || (incoming().get('money', 0) == 0 && incoming().get('fame', 0) == 0));
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && isValidPartyCharacter(incoming(), charId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && (
+            (existing().ownerId == request.auth.uid
+              && isPartyOwner(partyId)
+              && incoming().get('money', 0) == existing().get('money', 0)
+              && incoming().get('fame', 0) == existing().get('fame', 0)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'level', 'condition', 'possessionLevel',
+                'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax', 'showMana',
+                'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax', 'showHunger',
+                'thirstCurrent', 'thirstMax', 'showThirst',
+                'avatarType', 'avatarIcon', 'avatarPhotoUrl',
+                'assignedPlayerId', 'assignedPlayerName',
+                'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'sortOrder', 'updatedAt'
+              ]))
+            || (isAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'money', 'fame', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && existing().ownerId == request.auth.uid
+          && isPartyOwner(partyId);
+      }
+
+      match /chats/{chatId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(chatId)
+          && (existing().ownerId == request.auth.uid
+            || request.auth.uid in existing().participantIds);
+
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && (existing().ownerId == request.auth.uid
+            || request.auth.uid in existing().participantIds);
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(chatId)
+          && isValidPartyChat(incoming(), partyId, chatId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && incoming().lastMessageAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && incoming().ownerId == get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId
+          && (
+            // Party owner can create both DM and NPC fake-profile chats
+            isPartyOwner(partyId)
+            // Regular lobby members can only create unlocked DM chats with themselves included
+            || (incoming().kind == 'dm'
+              && incoming().isLocked == false
+              && request.auth.uid in incoming().participantIds
+              && isPartyMember(partyId))
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(chatId)
+          && isValidPartyChat(incoming(), partyId, chatId)
+          && incoming().id == existing().id
+          && incoming().partyId == existing().partyId
+          && incoming().ownerId == existing().ownerId
+          && incoming().kind == existing().kind
+          && incoming().participantIds == existing().participantIds
+          && incoming().participantAId == existing().participantAId
+          && incoming().participantBId == existing().participantBId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Party owner can lock/unlock, rename fake profile, change photo/icon, update preview
+            (isPartyOwner(partyId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'npcName', 'npcIcon', 'npcPhotoUrl', 'isLocked',
+                'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+                'updatedAt'
+              ]))
+            // Non-owner participant can only update last-message preview when unlocked
+            || (request.auth.uid in existing().participantIds
+              && existing().isLocked == false
+              && incoming().isLocked == false
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+                'updatedAt'
+              ]))
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(chatId)
+          && (isPartyOwner(partyId)
+            || (existing().kind == 'dm' && request.auth.uid in existing().participantIds));
+
+        match /messages/{messageId} {
+          allow get: if isSignedIn()
+            && isValidId(partyId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && (get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
+              || request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds);
+
+          allow list: if isSignedIn()
+            && isValidId(partyId)
+            && isValidId(chatId)
+            && (get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
+              || request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds);
+
+          allow create: if isSignedIn()
+            && isValidId(partyId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isValidChatMessage(incoming(), chatId, messageId)
+            && incoming().senderUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId))
+            && (
+              (isPartyOwner(partyId)
+                && (get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
+                  || request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds))
+              || (incoming().isNpc == false
+                && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds
+                && get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.isLocked == false)
+            );
+
+          allow update: if false;
+
+          allow delete: if isSignedIn()
+            && isValidId(partyId)
+            && isValidId(chatId)
+            && isValidId(messageId)
+            && isPartyOwner(partyId);
+        }
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isValidId(partyId) && isValidId(notifId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(notifId)
+          && isValidPartyNotification(incoming(), partyId, notifId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && isPartyOwner(partyId);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(notifId)
+          && existing().ownerId == request.auth.uid
+          && isPartyOwner(partyId);
+      }
+
+      match /skillCheck/{docId} {
+        allow get: if isValidId(partyId)
+          && docId == 'config'
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if false;
+
+        allow create, update: if isAdmin()
+          && isValidId(partyId)
+          && docId == 'config'
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && isValidSkillCheckConfig(incoming())
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin()
+          && isValidId(partyId)
+          && docId == 'config';
+      }
+
+      match /skillCheckResults/{resultId} {
+        allow get: if isValidId(partyId)
+          && isValidId(resultId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(resultId)
+          && isValidSkillCheckResult(incoming(), partyId, resultId)
+          && incoming().playerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (isPartyMember(partyId) || isAdmin());
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(resultId)
+          && (isPartyOwner(partyId) || isAdmin());
+      }
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedIn()
+        && isValidId(uid)
+        && (
+          uid == request.auth.uid
+          || (exists(/databases/$(database)/documents/friendRequests/$(friendPairId(request.auth.uid, uid)))
+            && get(/databases/$(database)/documents/friendRequests/$(friendPairId(request.auth.uid, uid))).data.status == 'accepted')
+        );
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUserPresence(incoming(), uid)
+        && incoming().lastSeen == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid
+        && isValidUserPresence(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().friendCode == existing().friendCode
+        && incoming().lastSeen == request.time
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'isOnline', 'statusText', 'avatarPhotoUrl', 'bio', 'lastSeen', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidId(uid)
+        && uid == request.auth.uid;
+    }
+
+    match /friendCodes/{code} {
+      allow get: if isSignedIn() && isValidFriendCode(code);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidFriendCode(code)
+        && isValidFriendCodeDoc(incoming(), code)
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidFriendCode(code)
+        && isValidFriendCodeDoc(incoming(), code)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().code == existing().code
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidFriendCode(code)
+        && existing().uid == request.auth.uid;
+    }
+
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn()
+        && isValidId(requestId)
+        && (
+          (resource == null && requestId.matches('^[a-zA-Z0-9_\\-]+__[a-zA-Z0-9_\\-]+$') && request.auth.uid in requestId.split('__'))
+          || (resource != null && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid))
+        );
+
+      allow list: if isSignedIn()
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && requestId == friendPairId(incoming().fromUid, incoming().toUid)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(requestId)
+        && isValidFriendRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && incoming().status == 'accepted'
+        && existing().toUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().fromUid == existing().fromUid
+        && incoming().fromName == existing().fromName
+        && incoming().fromCode == existing().fromCode
+        && incoming().toUid == existing().toUid
+        && incoming().toName == existing().toName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isSignedIn()
+        && isValidId(requestId)
+        && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
+    match /directChats/{chatId} {
+      allow get: if isSignedIn()
+        && isValidId(chatId)
+        && (
+          (resource == null && chatId.matches('^[a-zA-Z0-9_\\-]+__[a-zA-Z0-9_\\-]+$') && request.auth.uid in chatId.split('__'))
+          || (resource != null && request.auth.uid in existing().participantIds)
+        );
+
+      allow list: if isSignedIn()
+        && request.auth.uid in existing().participantIds;
+
+      allow create: if isSignedIn()
+        && isValidId(chatId)
+        && isValidDirectChat(incoming(), chatId)
+        && incoming().participantAId != incoming().participantBId
+        && request.auth.uid in incoming().participantIds
+        && chatId == friendPairId(incoming().participantAId, incoming().participantBId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastMessageAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(chatId)
+        && isValidDirectChat(incoming(), chatId)
+        && request.auth.uid in existing().participantIds
+        && incoming().id == existing().id
+        && incoming().participantIds == existing().participantIds
+        && incoming().participantAId == existing().participantAId
+        && incoming().participantAName == existing().participantAName
+        && incoming().participantBId == existing().participantBId
+        && incoming().participantBName == existing().participantBName
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidId(chatId)
+        && request.auth.uid in existing().participantIds;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/directChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participantIds;
+
+        allow list: if isSignedIn()
+          && isValidId(chatId)
+          && exists(/databases/$(database)/documents/directChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participantIds;
+
+        allow create: if isSignedIn()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), chatId, messageId)
+          && incoming().isNpc == false
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/directChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participantIds;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(chatId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/directChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/directChats/$(chatId)).data.participantIds;
+      }
+    }
+
+    match /appNotifications/{notifId} {
+      allow get: if isValidId(notifId);
+      allow list: if isSignedIn() || request.auth == null;
+
+      allow create: if isSignedIn()
+        && isValidId(notifId)
+        && isValidGlobalNotification(incoming(), notifId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && isValidId(notifId)
+        && existing().authorUid == request.auth.uid;
+    }
+
+    match /appConfig/{docId} {
+      allow get: if docId == 'home';
+      allow list: if false;
+
+      allow create, update: if isAdmin()
+        && docId == 'home'
+        && isValidHomeConfig(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && docId == 'home';
+    }
+  }
+}

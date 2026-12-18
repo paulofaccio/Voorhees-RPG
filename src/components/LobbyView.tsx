@@ -1,0 +1,1506 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Award,
+  Bell,
+  CheckCircle2,
+  Coins,
+  Dices,
+  Droplets,
+  Eye,
+  Gem,
+  Ghost,
+  Heart,
+  HeartPulse,
+  Home,
+  Image as ImageIcon,
+  Lock,
+  LogIn,
+  MessageCircle,
+  Minus,
+  Play,
+  Plus,
+  Radio,
+  Shield,
+  ShieldCheck,
+  Skull,
+  Sparkles,
+  Star,
+  StopCircle,
+  Users,
+  Utensils,
+  Volume2,
+  VolumeX,
+  XCircle,
+  Zap,
+} from 'lucide-react';
+import {
+  CONDITION_OPTIONS,
+  CharacterCondition,
+  MAX_LOBBY_PLAYERS,
+  POSSESSION_STAGES,
+  clamp,
+} from '../types/character';
+import {
+  DEFAULT_SKILL_CHECK_CONFIG,
+  LiveLobbyCharacter,
+  LivePartyDoc,
+  LiveViewer,
+  LobbyEventKind,
+  SKILL_CHECK_SPEED_META,
+  SkillCheckConfigDoc,
+  SkillCheckModeSetting,
+  SkillCheckResultDoc,
+  SkillCheckSpeed,
+} from '../services/partyService';
+import { VisualThumbnail } from './IconLibrary';
+import { AnimatedBackground } from './AnimatedBackground';
+import {
+  PersonalBackgroundSettings,
+  resolveEffectiveBackground,
+} from '../utils/backgrounds';
+import { soundEngine } from '../utils/soundEngine';
+
+interface LobbyViewProps {
+  party: LivePartyDoc;
+  characters: LiveLobbyCharacter[];
+  viewers: LiveViewer[];
+  currentUserId: string | null;
+  currentUserName: string | null;
+  viewerJoined: boolean;
+  isPreview?: boolean;
+  isGlobalAdmin?: boolean;
+  personalBg: PersonalBackgroundSettings;
+  soundEnabled: boolean;
+  unreadNotifications?: number;
+  skillCheckConfig?: SkillCheckConfigDoc;
+  skillCheckResults?: SkillCheckResultDoc[];
+  onToggleSound: () => void;
+  onOpenBackground: () => void;
+  onOpenHome: () => void;
+  onOpenChats: () => void;
+  onOpenNotifications?: () => void;
+  onOpenFriends?: () => void;
+  onOpenSoundboard?: () => void;
+  onCloseSession?: () => void;
+  onReopenSession?: () => void;
+  onConfirmPresence: () => void;
+  onOpenDice: () => void;
+  onEndOwnTurn: () => void;
+  onInspectCharacter?: (char: LiveLobbyCharacter) => void;
+  onAdjustCharacterEconomy?: (
+    charId: string,
+    nextMoney: number,
+    nextFame: number,
+  ) => Promise<void>;
+  onUpdateSkillCheckConfig?: (
+    patch: Partial<{
+      enabled: boolean;
+      mode: SkillCheckModeSetting;
+      targetUid: string;
+      targetUids: string[];
+      targetName: string;
+      speed: SkillCheckSpeed;
+      prompt: string;
+    }>,
+  ) => Promise<void>;
+  onTriggerSkillCheck?: (
+    overrides?: Partial<{
+      mode: SkillCheckModeSetting;
+      targetUid: string;
+      targetUids: string[];
+      targetName: string;
+      speed: SkillCheckSpeed;
+      prompt: string;
+    }>,
+  ) => Promise<void>;
+  onTestSkillCheck?: (
+    mode: SkillCheckModeSetting,
+    prompt: string,
+    speed?: SkillCheckSpeed,
+  ) => void;
+  onExit: () => void;
+}
+
+const CONDITION_ICONS: Record<CharacterCondition, typeof HeartPulse> = {
+  alive: HeartPulse,
+  dead: Skull,
+  stunned: Zap,
+  possessed: Ghost,
+  celestial: Sparkles,
+};
+
+interface LobbyCardFx {
+  key: number;
+  kind: LobbyEventKind;
+  delta: number;
+}
+
+function LobbyCharacterCard({
+  char,
+  isMine,
+  isGlobalAdmin = false,
+  onAdjustEconomy,
+  onClick,
+}: {
+  char: LiveLobbyCharacter;
+  isMine: boolean;
+  isGlobalAdmin?: boolean;
+  onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
+  onClick?: () => void;
+}) {
+  const [editingEco, setEditingEco] = useState(false);
+  const [manualStep, setManualStep] = useState('10');
+  const [savingEco, setSavingEco] = useState(false);
+  const [fx, setFx] = useState<LobbyCardFx | null>(null);
+  const prevRef = useRef({
+    hp: char.hpCurrent,
+    shield: char.shield,
+    level: char.level,
+    seq: char.lastEventSeq,
+  });
+  const timerRef = useRef<number | null>(null);
+  const keyRef = useRef(0);
+
+  useEffect(() => {
+    const prev = prevRef.current;
+    const hpDiff = char.hpCurrent - prev.hp;
+    const shieldDiff = char.shield - prev.shield;
+    const levelDiff = char.level - prev.level;
+    const seqChanged = char.lastEventSeq !== prev.seq && char.lastEventKind !== '';
+
+    prevRef.current = {
+      hp: char.hpCurrent,
+      shield: char.shield,
+      level: char.level,
+      seq: char.lastEventSeq,
+    };
+
+    let kind: LobbyEventKind = '';
+    let delta = 0;
+
+    if (hpDiff < 0) {
+      kind = 'damage';
+      delta = hpDiff;
+    } else if (hpDiff > 0) {
+      kind = 'heal';
+      delta = hpDiff;
+    } else if (shieldDiff !== 0) {
+      kind = 'shield';
+      delta = shieldDiff;
+    } else if (levelDiff > 0) {
+      kind = 'levelup';
+      delta = char.level;
+    } else if (seqChanged) {
+      kind = char.lastEventKind;
+      delta = char.lastEventDelta;
+    }
+
+    if (kind) {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      keyRef.current += 1;
+      setFx({ key: keyRef.current, kind, delta });
+      if (kind === 'damage' || kind === 'heal' || kind === 'shield' || kind === 'levelup') {
+        soundEngine.playCue(kind);
+      }
+      timerRef.current = window.setTimeout(() => setFx(null), 900);
+    }
+  }, [
+    char.hpCurrent,
+    char.shield,
+    char.level,
+    char.lastEventKind,
+    char.lastEventSeq,
+    char.lastEventDelta,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const conditionMeta =
+    CONDITION_OPTIONS.find((opt) => opt.id === char.condition) ??
+    CONDITION_OPTIONS[0];
+  const ConditionIcon = CONDITION_ICONS[char.condition] ?? HeartPulse;
+  const possession = clamp(char.possessionLevel ?? 0, 0, 5);
+  const stageMeta = POSSESSION_STAGES[possession] ?? POSSESSION_STAGES[0];
+
+  const hpRatio = Math.min(Math.max(char.hpCurrent / Math.max(1, char.hpMax), 0), 1);
+  const manaRatio = Math.min(Math.max(char.manaCurrent / Math.max(1, char.manaMax), 0), 1);
+  const staminaRatio = Math.min(
+    Math.max(char.staminaCurrent / Math.max(1, char.staminaMax), 0),
+    1,
+  );
+  const shieldRatio = Math.min(Math.max(char.shield / Math.max(1, char.hpMax), 0), 1);
+
+  const hpColor =
+    char.hpCurrent <= 0
+      ? 'var(--hp-zero)'
+      : hpRatio <= 0.25
+        ? 'var(--hp-low)'
+        : hpRatio <= 0.5
+          ? 'var(--hp-mid)'
+          : 'var(--hp-good)';
+
+  const cardFxClass =
+    fx?.kind === 'damage'
+      ? 'animate-hp-damage'
+      : fx?.kind === 'heal'
+        ? 'animate-hp-heal'
+        : fx?.kind === 'shield'
+          ? 'animate-hp-shield'
+          : fx?.kind === 'levelup'
+            ? 'animate-hp-levelup'
+            : '';
+
+  const floatBadge =
+    fx && fx.kind !== '' ? (
+      <span
+        key={`badge-${fx.key}`}
+        aria-live="polite"
+        className="animate-delta-float pointer-events-none absolute top-2.5 right-2.5 z-10 rounded-md px-2 py-0.5 font-mono text-xs font-bold shadow-md"
+        style={{
+          backgroundColor:
+            fx.kind === 'damage'
+              ? 'rgba(220, 38, 38, 0.92)'
+              : fx.kind === 'heal'
+                ? 'rgba(16, 185, 129, 0.92)'
+                : fx.kind === 'shield'
+                  ? 'rgba(14, 165, 233, 0.92)'
+                  : 'rgba(245, 158, 11, 0.95)',
+          color: '#fff',
+        }}
+      >
+        {fx.kind === 'damage'
+          ? `${fx.delta}`
+          : fx.kind === 'heal'
+            ? `+${Math.abs(fx.delta)}`
+            : fx.kind === 'shield'
+              ? `Escudo ${fx.delta >= 0 ? `+${fx.delta}` : fx.delta}`
+              : `Nível ${char.level}!`}
+      </span>
+    ) : null;
+
+  return (
+    <article
+      onClick={onClick}
+      className={`theme-card relative flex flex-col gap-3 p-4 transition-colors ${
+        onClick ? 'cursor-pointer hover:border-[var(--theme-border-strong)]' : ''
+      } ${cardFxClass}`}
+      style={
+        isMine
+          ? { borderColor: 'var(--theme-accent)' }
+          : undefined
+      }
+    >
+      {floatBadge}
+
+      {/* Header: Avatar + Name + Level + Condition */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <VisualThumbnail
+            visualType={char.avatarType}
+            icon={char.avatarIcon}
+            photoDataUrl={char.avatarPhotoUrl || null}
+            alt={char.name || 'Personagem'}
+            sizeClass="h-11 w-11"
+          />
+          <div className="min-w-0 flex-1">
+            <h3 className="theme-heading text-base font-bold leading-tight truncate">
+              {char.name || 'Personagem'}
+            </h3>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-bold tabular-nums"
+                style={{
+                  backgroundColor: 'var(--theme-accent-soft)',
+                  color: 'var(--theme-accent-text)',
+                }}
+              >
+                <Star className="h-3 w-3" aria-hidden="true" />
+                Nv. {char.level}
+              </span>
+              {isMine ? (
+                <span
+                  className="font-semibold"
+                  style={{ color: 'var(--theme-accent-text)' }}
+                >
+                  Seu perfil
+                </span>
+              ) : (
+                char.assignedPlayerName && (
+                  <span
+                    className="truncate max-w-[120px]"
+                    style={{ color: 'var(--theme-text-muted)' }}
+                  >
+                    {char.assignedPlayerName}
+                  </span>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+
+        <span
+          className="inline-flex shrink-0 items-center gap-1 rounded-[var(--theme-radius-sm)] border px-2 py-0.5 text-[11px] font-bold"
+          style={{
+            backgroundColor: `color-mix(in srgb, ${conditionMeta.color} 15%, var(--theme-surface-inset))`,
+            borderColor: `color-mix(in srgb, ${conditionMeta.color} 45%, var(--theme-border))`,
+            color: conditionMeta.color,
+          }}
+        >
+          <ConditionIcon className="h-3 w-3" aria-hidden="true" />
+          {conditionMeta.label}
+        </span>
+      </div>
+
+      {/* HP Bar with Shield overlay */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-xs">
+          <span
+            className="flex items-center gap-1 font-semibold"
+            style={{ color: 'var(--theme-text-secondary)' }}
+          >
+            <Heart className="h-3.5 w-3.5" style={{ color: hpColor }} aria-hidden="true" />
+            Vida
+          </span>
+          <span className="font-mono font-bold tabular-nums">
+            <span style={{ color: 'var(--theme-text)' }}>{char.hpCurrent}</span>
+            <span style={{ color: 'var(--theme-text-subtle)' }}>/{char.hpMax}</span>
+            {char.shield > 0 && (
+              <span className="ml-1.5 inline-flex items-center gap-0.5 text-sky-400">
+                <Shield className="h-3 w-3" aria-hidden="true" />
+                +{char.shield}
+              </span>
+            )}
+          </span>
+        </div>
+        <div
+          className="relative h-2.5 w-full overflow-hidden rounded-full"
+          style={{ backgroundColor: 'var(--theme-track)' }}
+        >
+          <div
+            className="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-200"
+            style={{ transform: `scaleX(${hpRatio})`, backgroundColor: hpColor }}
+          />
+          {char.shield > 0 && (
+            <div
+              className="absolute inset-y-0 left-0 h-full w-full origin-left rounded-full bg-sky-400/55 transition-transform duration-200"
+              style={{ transform: `scaleX(${shieldRatio})` }}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Compact Mana + Stamina */}
+      <div className={`grid gap-2 ${char.showMana ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        {char.showMana && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span
+                className="flex items-center gap-1 font-medium"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
+                <Gem className="h-3 w-3" style={{ color: 'var(--mana-good)' }} aria-hidden="true" />
+                Mana
+              </span>
+              <span className="font-mono font-semibold tabular-nums">
+                {char.manaCurrent}/{char.manaMax}
+              </span>
+            </div>
+            <div
+              className="h-1.5 w-full overflow-hidden rounded-full"
+              style={{ backgroundColor: 'var(--theme-track)' }}
+            >
+              <div
+                className="h-full w-full origin-left rounded-full transition-transform duration-200"
+                style={{ transform: `scaleX(${manaRatio})`, backgroundColor: 'var(--mana-good)' }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px]">
+            <span
+              className="flex items-center gap-1 font-medium"
+              style={{ color: 'var(--theme-text-muted)' }}
+            >
+              <Zap className="h-3 w-3" style={{ color: 'var(--stamina-good)' }} aria-hidden="true" />
+              Estamina
+            </span>
+            <span className="font-mono font-semibold tabular-nums">
+              {char.staminaCurrent}/{char.staminaMax}
+            </span>
+          </div>
+          <div
+            className="h-1.5 w-full overflow-hidden rounded-full"
+            style={{ backgroundColor: 'var(--theme-track)' }}
+          >
+            <div
+              className="h-full w-full origin-left rounded-full transition-transform duration-200"
+              style={{
+                transform: `scaleX(${staminaRatio})`,
+                backgroundColor: 'var(--stamina-good)',
+              }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Survival & Possession Footer */}
+      {(char.showHunger || char.showThirst || possession > 0) && (
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-[11px] font-mono tabular-nums"
+          style={{ borderColor: 'var(--theme-divider)', color: 'var(--theme-text-muted)' }}
+        >
+          {char.showHunger && (
+            <span className="inline-flex items-center gap-1">
+              <Utensils className="h-3 w-3" style={{ color: 'var(--hunger-good)' }} aria-hidden="true" />
+              {char.hungerCurrent}/{char.hungerMax}
+            </span>
+          )}
+          {char.showThirst && (
+            <span className="inline-flex items-center gap-1">
+              <Droplets className="h-3 w-3" style={{ color: 'var(--thirst-good)' }} aria-hidden="true" />
+              {char.thirstCurrent}/{char.thirstMax}
+            </span>
+          )}
+          {possession > 0 && (
+            <span
+              className="inline-flex items-center gap-1 font-semibold"
+              style={{ color: stageMeta.color }}
+            >
+              <Eye className="h-3 w-3" aria-hidden="true" />
+              Poss. {possession}/5
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Money & Fame Strip */}
+      <div
+        className="border-t pt-2 space-y-2"
+        style={{ borderColor: 'var(--theme-divider)' }}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+              {char.money ?? 0}
+            </span>
+            <span className="inline-flex items-center gap-1 font-semibold text-purple-300">
+              <Award className="h-3.5 w-3.5" aria-hidden="true" />
+              {char.fame ?? 0}
+            </span>
+          </div>
+
+          {isGlobalAdmin && onAdjustEconomy && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingEco((v) => !v);
+              }}
+              className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-sans text-[10px] font-bold text-amber-200"
+            >
+              {editingEco ? 'Fechar' : 'Editar $/Fama'}
+            </button>
+          )}
+        </div>
+
+        {isGlobalAdmin && onAdjustEconomy && editingEco && (() => {
+          const money = char.money ?? 0;
+          const fame = char.fame ?? 0;
+          const parsed = Number.parseInt(manualStep, 10);
+          const step = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+          const runAdjust = async (nextM: number, nextF: number) => {
+            setSavingEco(true);
+            try {
+              await onAdjustEconomy(
+                clamp(Math.round(nextM), -999999, 999999),
+                clamp(Math.round(nextF), -999999, 999999),
+              );
+            } finally {
+              setSavingEco(false);
+            }
+          };
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="theme-card-inset p-2.5 space-y-2 text-[11px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-amber-300">Valor manual</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={99999}
+                  value={manualStep}
+                  onChange={(e) => setManualStep(e.target.value)}
+                  className="theme-input w-20 h-7 px-2 text-[11px] font-mono tabular-nums"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-semibold text-amber-300">Dinheiro</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money - 10, fame)}
+                    className="theme-btn-ghost h-6 px-1.5 font-mono font-bold"
+                  >
+                    -10
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money - step, fame)}
+                    className="theme-btn-ghost flex h-6 items-center gap-0.5 px-1.5 text-red-300 font-semibold"
+                  >
+                    <Minus className="h-2.5 w-2.5" />
+                    {step}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money + step, fame)}
+                    className="theme-btn-ghost flex h-6 items-center gap-0.5 px-1.5 text-emerald-300 font-semibold"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    {step}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money + 10, fame)}
+                    className="theme-btn-ghost h-6 px-1.5 font-mono font-bold"
+                  >
+                    +10
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-semibold text-purple-300">Fama</span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money, fame - 10)}
+                    className="theme-btn-ghost h-6 px-1.5 font-mono font-bold"
+                  >
+                    -10
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money, fame - step)}
+                    className="theme-btn-ghost flex h-6 items-center gap-0.5 px-1.5 text-red-300 font-semibold"
+                  >
+                    <Minus className="h-2.5 w-2.5" />
+                    {step}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money, fame + step)}
+                    className="theme-btn-ghost flex h-6 items-center gap-0.5 px-1.5 text-emerald-300 font-semibold"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    {step}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEco}
+                    onClick={() => void runAdjust(money, fame + 10)}
+                    className="theme-btn-ghost h-6 px-1.5 font-mono font-bold"
+                  >
+                    +10
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+    </article>
+  );
+}
+
+export function LobbyView({
+  party,
+  characters,
+  viewers,
+  currentUserId,
+  viewerJoined,
+  isPreview = false,
+  isGlobalAdmin = false,
+  personalBg,
+  soundEnabled,
+  unreadNotifications = 0,
+  skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
+  skillCheckResults = [],
+  onToggleSound,
+  onOpenBackground,
+  onOpenHome,
+  onOpenChats,
+  onOpenNotifications,
+  onOpenFriends,
+  onOpenSoundboard,
+  onCloseSession,
+  onReopenSession,
+  onConfirmPresence,
+  onOpenDice,
+  onEndOwnTurn,
+  onInspectCharacter,
+  onAdjustCharacterEconomy,
+  onUpdateSkillCheckConfig,
+  onTriggerSkillCheck,
+  onTestSkillCheck,
+  onExit,
+}: LobbyViewProps) {
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
+  const [scBusy, setScBusy] = useState(false);
+  useEffect(() => {
+    setScPromptDraft(skillCheckConfig.prompt);
+  }, [skillCheckConfig.prompt]);
+  const diceStatus = party.diceStatus ?? 'idle';
+  const lobbyOpen = party.lobbyOpen !== false;
+  const activePlayerId = party.diceActivePlayerId ?? '';
+  const activePlayerName = party.diceActivePlayerName ?? '';
+  const isMyTurn = Boolean(currentUserId && activePlayerId === currentUserId);
+  const canRollNow = isMyTurn && diceStatus === 'allowed';
+  const alreadyRolledMyTurn = isMyTurn && diceStatus === 'rolled';
+  const hasLastRoll = (party.diceLastSeq ?? 0) > 0 && Boolean(party.diceLastExpression);
+
+  const effectiveBg = resolveEffectiveBackground(
+    personalBg,
+    party.bgImage || null,
+    party.bgOverlay ?? 58,
+    'cozy-campfire',
+  );
+
+  return (
+    <div className="relative min-h-dvh px-4 py-5 pb-24 sm:px-6 sm:py-8">
+      <AnimatedBackground
+        imageUrl={effectiveBg.imageUrl}
+        imageFilter={effectiveBg.imageFilter}
+        sceneBackdrop={effectiveBg.sceneBackdrop}
+        overlay={effectiveBg.overlay}
+        effect={effectiveBg.effect}
+        bgBlur={personalBg.bgBlur}
+        bgBrightness={personalBg.bgBrightness}
+        intensity={personalBg.animationIntensity}
+      />
+
+      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-5">
+        {/* Top Bar */}
+        <header className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5">
+          <div className="min-w-0">
+            <div
+              className="flex flex-wrap items-center gap-2 text-xs font-medium"
+              style={{ color: 'var(--theme-text-muted)' }}
+            >
+              <Radio
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--theme-accent-text)' }}
+                aria-hidden="true"
+              />
+              <span>
+                {isPreview ? 'Prévia do Lobby' : 'Lobby ao vivo · Somente leitura'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1 font-mono font-semibold tabular-nums">
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                {viewers.length}/{MAX_LOBBY_PLAYERS} jogadores
+              </span>
+            </div>
+            <h1 className="theme-heading mt-1 text-2xl sm:text-3xl font-bold truncate">
+              {party.partyName || 'Grupo de RPG'}
+            </h1>
+            <p className="text-xs mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: 'var(--theme-text-muted)' }}>
+              <span>Mestre: {party.ownerName}</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={onOpenBackground}
+                className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
+                style={{ color: 'var(--theme-accent-text)' }}
+              >
+                Cenário: {effectiveBg.label}
+              </button>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onToggleSound();
+              }}
+              title={soundEnabled ? 'Silenciar som' : 'Ligar som'}
+              aria-label={soundEnabled ? 'Silenciar som' : 'Ligar som'}
+              className="touch-btn theme-btn-ghost flex h-10 w-10 items-center justify-center"
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <VolumeX className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+            {onOpenSoundboard && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onOpenSoundboard();
+                }}
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+              >
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Painel
+              </button>
+            )}
+            {onOpenNotifications && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onOpenNotifications();
+                }}
+                aria-label="Abrir notificações e eventos"
+                className="touch-btn theme-btn-ghost relative flex h-10 w-10 items-center justify-center"
+              >
+                <Bell className="h-4 w-4" aria-hidden="true" />
+                {unreadNotifications > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                  </span>
+                )}
+              </button>
+            )}
+            {onOpenFriends && (
+              <button
+                type="button"
+                onClick={onOpenFriends}
+                aria-label="Abrir amigos e quem está online"
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+              >
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                Amigos
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenChats}
+              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              Chats
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBackground}
+              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+            >
+              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+              Fundo
+            </button>
+            <button
+              type="button"
+              onClick={onOpenHome}
+              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+            >
+              <Home className="h-3.5 w-3.5" aria-hidden="true" />
+              Início
+            </button>
+            {isPreview && lobbyOpen && onCloseSession && (
+              !confirmClose ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClose(true)}
+                  className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--danger-bg)',
+                    color: 'var(--danger-text)',
+                    borderColor: 'var(--danger-border)',
+                  }}
+                >
+                  <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  Encerrar sessão
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmClose(false);
+                      onCloseSession();
+                    }}
+                    className="touch-btn flex h-10 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
+                  >
+                    Confirmar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClose(false)}
+                    className="touch-btn theme-btn-ghost h-10 px-2.5 text-xs font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              )
+            )}
+            {isPreview && !lobbyOpen && onReopenSession && (
+              <button
+                type="button"
+                onClick={onReopenSession}
+                className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+              >
+                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                Reabrir sessão
+              </button>
+            )}
+            {!isPreview && !viewerJoined && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onConfirmPresence();
+                }}
+                className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3.5 text-xs font-semibold whitespace-nowrap"
+              >
+                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                Entrar no lobby
+              </button>
+            )}
+            {isPreview && (
+              <button
+                type="button"
+                onClick={onExit}
+                className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Editar ficha
+              </button>
+            )}
+          </div>
+        </header>
+
+        {isPreview && !lobbyOpen && (
+          <div
+            role="status"
+            className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
+            style={{
+              backgroundColor: 'var(--theme-surface-elevated)',
+              borderColor: 'var(--theme-border-strong)',
+            }}
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-bold" style={{ color: 'var(--theme-text)' }}>
+                Sessão encerrada (lobby salvo)
+              </p>
+              <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                Todos os jogadores saíram da sala, mas personagens, chats e notificações continuam salvos para a próxima sessão.
+              </p>
+            </div>
+            {onReopenSession && (
+              <button
+                type="button"
+                onClick={onReopenSession}
+                className="touch-btn theme-btn-primary flex h-10 shrink-0 items-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap"
+              >
+                <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                Reabrir sessão agora
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Real-time Turn Notification Banner */}
+        {canRollNow && (
+          <div
+            role="alert"
+            className="animate-turn-glow theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
+            style={{
+              backgroundColor: 'rgba(245, 158, 11, 0.14)',
+              borderColor: 'rgba(245, 158, 11, 0.65)',
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-500 text-zinc-950">
+                <Bell className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="text-sm font-bold text-amber-300">
+                  O Mestre liberou você para jogar o dado!
+                </p>
+                <p className="text-xs text-amber-100/80">
+                  Você pode fazer 1 rolagem agora. Depois, encerre o turno ou aguarde nova liberação.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenDice}
+                className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-amber-500 px-4 text-xs font-bold text-zinc-950 transition-transform active:scale-95"
+              >
+                <Dices className="h-4 w-4" aria-hidden="true" />
+                Jogar dado
+              </button>
+              <button
+                type="button"
+                onClick={onEndOwnTurn}
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold"
+              >
+                <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                Encerrar turno
+              </button>
+            </div>
+          </div>
+        )}
+
+        {alreadyRolledMyTurn && (
+          <div
+            role="status"
+            className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
+            style={{
+              backgroundColor: 'var(--theme-surface-elevated)',
+              borderColor: 'var(--theme-border-strong)',
+            }}
+          >
+            <div className="flex items-center gap-2.5">
+              <Lock className="h-4 w-4 shrink-0" style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
+              <p className="text-xs sm:text-sm" style={{ color: 'var(--theme-text-secondary)' }}>
+                Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar outro dado.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onEndOwnTurn}
+              className="touch-btn theme-btn-ghost flex h-10 shrink-0 items-center justify-center gap-1.5 px-4 text-xs font-semibold"
+            >
+              <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              Encerrar turno
+            </button>
+          </div>
+        )}
+
+        {!isMyTurn && activePlayerId && (
+          <div className="theme-card-inset flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
+            <span className="flex items-center gap-2" style={{ color: 'var(--theme-text-secondary)' }}>
+              <Dices className="h-4 w-4 shrink-0" style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
+              <span>
+                Turno de <strong>{activePlayerName || 'Jogador'}</strong> ·{' '}
+                {diceStatus === 'allowed' ? 'pode rolar o dado' : 'já rolou (aguardando Mestre)'}
+              </span>
+            </span>
+          </div>
+        )}
+
+        {/* Last Roll Feed */}
+        {hasLastRoll && (
+          <div className="theme-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Dices
+                className="h-4 w-4 shrink-0"
+                style={{
+                  color:
+                    party.diceLastFlag === 'crit'
+                      ? '#10b981'
+                      : party.diceLastFlag === 'fail'
+                        ? '#ef4444'
+                        : 'var(--theme-accent-text)',
+                }}
+                aria-hidden="true"
+              />
+              <div className="min-w-0 text-xs">
+                <span style={{ color: 'var(--theme-text-muted)' }}>
+                  Última rolagem ·{' '}
+                </span>
+                <strong style={{ color: 'var(--theme-text)' }}>
+                  {party.diceLastBy}
+                </strong>{' '}
+                <span className="font-mono" style={{ color: 'var(--theme-text-muted)' }}>
+                  ({party.diceLastExpression}) {party.diceLastBreakdown}
+                </span>
+              </div>
+            </div>
+            <span
+              className="font-mono text-xl font-bold tabular-nums shrink-0"
+              style={{
+                color:
+                  party.diceLastFlag === 'crit'
+                    ? '#10b981'
+                    : party.diceLastFlag === 'fail'
+                      ? '#ef4444'
+                      : 'var(--theme-text)',
+              }}
+            >
+              {party.diceLastTotal}
+            </span>
+          </div>
+        )}
+
+        {/* Admin-Only Skill Check Control Panel */}
+        {isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTestSkillCheck) && (() => {
+          const targetMap = new Map<string, string>();
+          viewers.forEach((v) => {
+            if (v.viewerId) targetMap.set(v.viewerId, v.displayName || 'Jogador');
+          });
+          characters.forEach((c) => {
+            if (c.assignedPlayerId && !targetMap.has(c.assignedPlayerId)) {
+              targetMap.set(
+                c.assignedPlayerId,
+                c.assignedPlayerName || c.name || 'Jogador',
+              );
+            }
+          });
+          const eligibleTargets = Array.from(targetMap.entries()).map(([uid, name]) => ({
+            uid,
+            name,
+          }));
+          const selectedUids =
+            skillCheckConfig.targetUids && skillCheckConfig.targetUids.length > 0
+              ? skillCheckConfig.targetUids
+              : skillCheckConfig.targetUid
+                ? [skillCheckConfig.targetUid]
+                : [];
+          const activeSpeed: SkillCheckSpeed = skillCheckConfig.speed || 'normal';
+          const activeSpeedMeta = SKILL_CHECK_SPEED_META[activeSpeed];
+
+          const toggleTargetUid = async (uid: string) => {
+            if (!onUpdateSkillCheckConfig) return;
+            const exists = selectedUids.includes(uid);
+            const nextUids = exists
+              ? selectedUids.filter((id) => id !== uid)
+              : [...selectedUids, uid].slice(0, 12);
+            const names = nextUids.map((id) => targetMap.get(id) || 'Jogador');
+            const targetName =
+              nextUids.length === 0
+                ? 'Todos os jogadores'
+                : nextUids.length === 1
+                  ? names[0]
+                  : `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}`;
+            setScBusy(true);
+            try {
+              await onUpdateSkillCheckConfig({
+                targetUid: nextUids.length === 1 ? nextUids[0] : '',
+                targetUids: nextUids,
+                targetName,
+              });
+            } finally {
+              setScBusy(false);
+            }
+          };
+
+          return (
+            <section className="theme-card p-4 space-y-3 border border-amber-400/35">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
+                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                      Skill Check (Admin) · {activeSpeedMeta.label}
+                    </h2>
+                    <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                      Escolha o formato, a velocidade e quem precisa acertar.
+                    </p>
+                  </div>
+                </div>
+
+                {onUpdateSkillCheckConfig && (
+                  <button
+                    type="button"
+                    disabled={scBusy}
+                    onClick={async () => {
+                      setScBusy(true);
+                      try {
+                        await onUpdateSkillCheckConfig({
+                          enabled: !skillCheckConfig.enabled,
+                        });
+                      } finally {
+                        setScBusy(false);
+                      }
+                    }}
+                    className={`touch-btn h-8 whitespace-nowrap rounded-xl px-3 text-xs font-bold border ${
+                      skillCheckConfig.enabled
+                        ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+                        : 'border-white/15 bg-black/25 text-zinc-300'
+                    }`}
+                  >
+                    {skillCheckConfig.enabled ? 'Ativado' : 'Desativado'}
+                  </button>
+                )}
+              </div>
+
+              {/* Format selection */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'needle', label: 'Ponteiro' },
+                    { id: 'tap', label: 'Alvo Rápido' },
+                    { id: 'shrink', label: 'Círculo' },
+                    { id: 'random', label: 'Aleatório' },
+                  ] as { id: SkillCheckModeSetting; label: string }[]
+                ).map((opt) => {
+                  const selected = skillCheckConfig.mode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={scBusy}
+                      onClick={async () => {
+                        if (!onUpdateSkillCheckConfig) return;
+                        setScBusy(true);
+                        try {
+                          await onUpdateSkillCheckConfig({ mode: opt.id });
+                        } finally {
+                          setScBusy(false);
+                        }
+                      }}
+                      className="touch-btn whitespace-nowrap rounded-xl border py-2 px-2 text-xs font-semibold"
+                      style={
+                        selected
+                          ? {
+                              backgroundColor: 'var(--theme-accent)',
+                              borderColor: 'var(--theme-accent)',
+                              color: 'var(--theme-accent-contrast)',
+                            }
+                          : {
+                              backgroundColor: 'var(--theme-surface-inset)',
+                              borderColor: 'var(--theme-border)',
+                              color: 'var(--theme-text-muted)',
+                            }
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Speed & zone difficulty selection */}
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['normal', 'fast', 'extreme'] as SkillCheckSpeed[]).map((spd) => {
+                  const selected = activeSpeed === spd;
+                  const meta = SKILL_CHECK_SPEED_META[spd];
+                  return (
+                    <button
+                      key={spd}
+                      type="button"
+                      disabled={scBusy}
+                      onClick={async () => {
+                        if (!onUpdateSkillCheckConfig) return;
+                        setScBusy(true);
+                        try {
+                          await onUpdateSkillCheckConfig({ speed: spd });
+                        } finally {
+                          setScBusy(false);
+                        }
+                      }}
+                      className="touch-btn whitespace-nowrap rounded-xl border py-2 px-2 text-xs font-semibold tabular-nums"
+                      style={
+                        selected
+                          ? {
+                              backgroundColor:
+                                spd === 'extreme'
+                                  ? 'rgba(239, 68, 68, 0.28)'
+                                  : spd === 'fast'
+                                    ? 'rgba(245, 158, 11, 0.28)'
+                                    : 'rgba(16, 185, 129, 0.24)',
+                              borderColor:
+                                spd === 'extreme'
+                                  ? 'rgba(248, 113, 113, 0.7)'
+                                  : spd === 'fast'
+                                    ? 'rgba(251, 191, 36, 0.7)'
+                                    : 'rgba(52, 211, 153, 0.65)',
+                              color: '#f8fafc',
+                            }
+                          : {
+                              backgroundColor: 'var(--theme-surface-inset)',
+                              borderColor: 'var(--theme-border)',
+                              color: 'var(--theme-text-muted)',
+                            }
+                      }
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Multi-player target selection */}
+              {onUpdateSkillCheckConfig && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span style={{ color: 'var(--theme-text-muted)' }}>
+                      Quem recebe a Skill Check:
+                    </span>
+                    <span className="font-semibold text-amber-200 truncate max-w-[220px]">
+                      {selectedUids.length === 0
+                        ? 'Todos os jogadores'
+                        : skillCheckConfig.targetName}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={scBusy}
+                      onClick={async () => {
+                        setScBusy(true);
+                        try {
+                          await onUpdateSkillCheckConfig({
+                            targetUid: '',
+                            targetUids: [],
+                            targetName: 'Todos os jogadores',
+                          });
+                        } finally {
+                          setScBusy(false);
+                        }
+                      }}
+                      className="touch-btn h-9 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold"
+                      style={
+                        selectedUids.length === 0
+                          ? {
+                              backgroundColor: 'var(--theme-accent)',
+                              borderColor: 'var(--theme-accent)',
+                              color: 'var(--theme-accent-contrast)',
+                            }
+                          : {
+                              backgroundColor: 'var(--theme-surface-inset)',
+                              borderColor: 'var(--theme-border)',
+                              color: 'var(--theme-text-muted)',
+                            }
+                      }
+                    >
+                      Todos os jogadores
+                    </button>
+                    {eligibleTargets.map((target) => {
+                      const checked = selectedUids.includes(target.uid);
+                      return (
+                        <button
+                          key={target.uid}
+                          type="button"
+                          disabled={scBusy}
+                          onClick={() => void toggleTargetUid(target.uid)}
+                          className="touch-btn h-9 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold max-w-[180px] truncate"
+                          style={
+                            checked
+                              ? {
+                                  backgroundColor: 'rgba(16, 185, 129, 0.24)',
+                                  borderColor: 'rgba(52, 211, 153, 0.7)',
+                                  color: '#ecfdf5',
+                                }
+                              : {
+                                  backgroundColor: 'var(--theme-surface-inset)',
+                                  borderColor: 'var(--theme-border)',
+                                  color: 'var(--theme-text-muted)',
+                                }
+                          }
+                        >
+                          {target.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <input
+                type="text"
+                maxLength={60}
+                value={scPromptDraft}
+                onChange={(e) => setScPromptDraft(e.target.value)}
+                placeholder="Título (ex: Esquive do ataque!)"
+                className="theme-input h-9 w-full px-3 text-xs"
+              />
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {onTestSkillCheck && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onTestSkillCheck(
+                        skillCheckConfig.mode,
+                        scPromptDraft.trim() || 'Teste de Reflexo!',
+                        activeSpeed,
+                      )
+                    }
+                    className="touch-btn theme-btn-ghost flex h-9 whitespace-nowrap items-center gap-1.5 px-3 text-xs font-semibold"
+                  >
+                    <Zap className="h-3.5 w-3.5 text-amber-300" />
+                    Testar na minha tela
+                  </button>
+                )}
+                {onTriggerSkillCheck && (
+                  <button
+                    type="button"
+                    disabled={scBusy}
+                    onClick={async () => {
+                      setScBusy(true);
+                      try {
+                        await onTriggerSkillCheck({
+                          prompt: scPromptDraft.trim() || 'Teste de Reflexo!',
+                          speed: activeSpeed,
+                        });
+                      } finally {
+                        setScBusy(false);
+                      }
+                    }}
+                    className="touch-btn flex h-9 whitespace-nowrap items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-amber-500 px-4 text-xs font-bold text-zinc-950 tabular-nums"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Disparar Skill Check ({activeSpeedMeta.shortLabel})
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })()}
+
+        {/* Recent Skill Check Results Feed */}
+        {skillCheckResults.length > 0 && (
+          <section className="theme-card p-3.5 space-y-2" aria-label="Resultados de Skill Check">
+            <div className="flex items-center justify-between">
+              <h2
+                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
+                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                Últimas Skill Checks
+              </h2>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {skillCheckResults.slice(0, 8).map((res) => (
+                <span
+                  key={res.id}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold ${
+                    res.passed
+                      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                      : 'border-red-400/35 bg-red-500/15 text-red-200'
+                  }`}
+                >
+                  {res.passed ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                  )}
+                  <span className="truncate max-w-[120px]">{res.playerName}</span>
+                  <span>· {res.passed ? 'Passou!' : 'Falhou!'}</span>
+                  {res.speed && (
+                    <span className="text-[10px] opacity-80 tabular-nums">
+                      ({SKILL_CHECK_SPEED_META[res.speed].shortLabel})
+                    </span>
+                  )}
+                  <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                    {(res.reactionMs / 1000).toFixed(2)}s
+                  </span>
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Characters Lobby Grid (up to 12) */}
+        <section aria-label="Lista de personagens no lobby" className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="theme-heading text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+              Personagens ({characters.length}/{MAX_LOBBY_PLAYERS})
+            </h2>
+            <span className="text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
+              Atualizações e efeitos em tempo real
+            </span>
+          </div>
+
+          {characters.length === 0 ? (
+            <div className="theme-card p-6 text-center text-sm" style={{ color: 'var(--theme-text-muted)' }}>
+              O Mestre ainda não adicionou personagens à lista do lobby.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {characters.map((char) => (
+                <LobbyCharacterCard
+                  key={char.id}
+                  char={char}
+                  isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
+                  isGlobalAdmin={isGlobalAdmin}
+                  onAdjustEconomy={
+                    isGlobalAdmin && onAdjustCharacterEconomy
+                      ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
+                      : undefined
+                  }
+                  onClick={onInspectCharacter ? () => onInspectCharacter(char) : undefined}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Players Roster */}
+        {viewers.length > 0 && (
+          <section className="theme-card p-4 space-y-2.5" aria-label="Jogadores no lobby">
+            <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+              Jogadores na mesa ({viewers.length}/{MAX_LOBBY_PLAYERS})
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+              {viewers.map((v) => {
+                const isTurn = activePlayerId === v.viewerId;
+                return (
+                  <div
+                    key={v.viewerId}
+                    className="theme-card-inset flex items-center gap-2 px-3 py-2 text-xs"
+                    style={
+                      isTurn
+                        ? { borderColor: 'rgba(245, 158, 11, 0.7)' }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold"
+                      style={{
+                        backgroundColor: isTurn
+                          ? '#f59e0b'
+                          : 'var(--theme-accent-soft)',
+                        color: isTurn ? '#111827' : 'var(--theme-accent-text)',
+                      }}
+                    >
+                      {v.seatNumber ?? '?'}
+                    </span>
+                    <span className="truncate font-medium" style={{ color: 'var(--theme-text)' }}>
+                      {v.displayName}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* Floating Dice Button */}
+      <button
+        type="button"
+        onClick={onOpenDice}
+        aria-label={canRollNow ? 'Sua vez! Jogar dado' : 'Ver dados'}
+        className={`touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 ${
+          canRollNow ? 'animate-turn-glow bg-amber-500 text-zinc-950' : 'theme-btn-primary'
+        }`}
+      >
+        {canRollNow ? (
+          <Dices className="h-5 w-5" aria-hidden="true" />
+        ) : (
+          <Lock className="h-4 w-4" aria-hidden="true" />
+        )}
+        <span>{canRollNow ? 'Jogar dado!' : 'Dados'}</span>
+      </button>
+    </div>
+  );
+}

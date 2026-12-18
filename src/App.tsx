@@ -1,0 +1,4485 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  Dices,
+  Home,
+  Image as ImageIcon,
+  MessageCircle,
+  Minus,
+  Moon,
+  Palette,
+  Pencil,
+  Plus,
+  Radio,
+  SlidersHorizontal,
+  Star,
+  UserPlus,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  auth,
+  isGlobalAdminUser,
+  signOutUser,
+  testConnection,
+} from './firebase';
+import {
+  CONDITION_OPTIONS,
+  CharacterAttribute,
+  CharacterAvatar,
+  CharacterCondition,
+  CharacterState,
+  DEFAULT_CHARACTER,
+  EnabledStats,
+  InventoryItem,
+  MAX_LOBBY_CHARACTERS,
+  POSSESSION_STAGES,
+  SLASHER_BANNER_URL,
+  SpellItem,
+  THEME_PRESETS,
+  ThemeId,
+  calculateTotalWeight,
+  clamp,
+  clampWeight,
+  createLocalId,
+  formatWeight,
+  getContrastColor,
+  hexToRgba,
+  loadCharacterState,
+  saveCharacterState,
+} from './types/character';
+import {
+  SharedSnapshotPayload,
+  parseReadOnlySnapshotFromHash,
+} from './types/party';
+import {
+  DEFAULT_HOME_CONFIG,
+  DEFAULT_SKILL_CHECK_CONFIG,
+  DirectChatDoc,
+  FriendRequestDoc,
+  GlobalNotificationDoc,
+  HomeConfigDoc,
+  LiveLobbyCharacter,
+  LivePartyDoc,
+  LiveViewer,
+  LobbyEventKind,
+  LobbyRosterEntry,
+  NotificationKind,
+  PartyChatDoc,
+  PartyNotificationDoc,
+  SKILL_CHECK_SPEED_META,
+  SkillCheckConfigDoc,
+  SkillCheckFormat,
+  SkillCheckModeSetting,
+  SkillCheckResultDoc,
+  SkillCheckSpeed,
+  UserPresenceProfile,
+  acceptFriendRequest,
+  broadcastOwnerDiceRoll,
+  closeLobbySession,
+  createGlobalNotification,
+  createLiveParty,
+  createPartyNotification,
+  deleteFriendRequest,
+  deleteGlobalNotification,
+  deleteLiveParty,
+  deletePartyNotification,
+  deleteRemoteAttribute,
+  deleteRemoteItem,
+  deleteRemoteLobbyCharacter,
+  deleteRemoteSpell,
+  endDiceTurn,
+  findMyOwnedParties,
+  getFriendCodeForUid,
+  getOrCreateDirectChat,
+  grantDiceTurn,
+  livePartyToCharacterState,
+  parseLivePartyIdFromHash,
+  registerAsViewer,
+  removePartyViewer,
+  reopenLobbySession,
+  sendFriendRequestByCode,
+  submitSkillCheckResult,
+  submitTurnDiceRoll,
+  subscribeToFriendProfile,
+  subscribeToGlobalNotifications,
+  subscribeToHomeConfig,
+  subscribeToLiveParty,
+  subscribeToMyDirectChats,
+  subscribeToMyFriendRequests,
+  subscribeToMyUserProfile,
+  subscribeToPartyChats,
+  subscribeToPartyNotifications,
+  subscribeToPartyViewers,
+  subscribeToSkillCheckConfig,
+  subscribeToSkillCheckResults,
+  syncPartyScalars,
+  triggerLiveSkillCheck,
+  triggerLobbySfx,
+  updateLobbyAmbient,
+  updateLobbyCharacterEconomy,
+  updateLobbyMusic,
+  updateLobbyScreenEffect,
+  updateSkillCheckSettings,
+  upsertMyPresence,
+  upsertRemoteAttribute,
+  upsertRemoteItem,
+  upsertRemoteLobbyCharacter,
+  upsertRemoteSpell,
+} from './services/partyService';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from './firebase';
+import { DiceRollResult } from './utils/dice';
+import { StatMeter } from './components/StatMeter';
+import { StatusPanel } from './components/StatusPanel';
+import { SurvivalPanel } from './components/SurvivalPanel';
+import { AttributesPanel } from './components/AttributesPanel';
+import { LongRestModal } from './components/LongRestModal';
+import { InventoryPanel } from './components/InventoryPanel';
+import { NotesPanel } from './components/NotesPanel';
+import { ThemeModal } from './components/ThemeModal';
+import { StatsConfigModal } from './components/StatsConfigModal';
+import { PartyModal } from './components/PartyModal';
+import { DiceRollerModal } from './components/DiceRollerModal';
+import { ViewerCard } from './components/ViewerCard';
+import { LobbyView } from './components/LobbyView';
+import { GmLobbyBar } from './components/GmLobbyBar';
+import { VisualThumbnail } from './components/IconLibrary';
+import { AnimatedBackground } from './components/AnimatedBackground';
+import {
+  AmbientRainOverlay,
+  ScreenVisualEffectId,
+} from './components/AmbientRainOverlay';
+import { PersonalBackgroundModal } from './components/PersonalBackgroundModal';
+import { SoundboardModal, AmbientFieldKey } from './components/SoundboardModal';
+import { HomeHubView } from './components/HomeHubView';
+import { ChatFriendOption, ChatHubView } from './components/ChatHubView';
+import {
+  NotificationScope,
+  NotificationsModal,
+} from './components/NotificationsModal';
+import { FriendsModal } from './components/FriendsModal';
+import { AccountProfileModal } from './components/AccountProfileModal';
+import { HomeBackgroundModal } from './components/HomeBackgroundModal';
+import {
+  ActiveSkillCheckInstance,
+  SkillCheckOverlay,
+  SkillCheckResolution,
+} from './components/SkillCheckOverlay';
+import {
+  EffectiveBackground,
+  PersonalBackgroundSettings,
+  applyPersonalVisuals,
+  getBackgroundPresetById,
+  loadPersonalBackground,
+  resolveEffectiveBackground,
+  savePersonalBackground,
+} from './utils/backgrounds';
+import {
+  PersonalFontId,
+  applyPersonalFont,
+  loadPersonalFont,
+  savePersonalFont,
+} from './utils/fonts';
+import {
+  MusicTrackId,
+  SOUNDBOARD_SFX,
+  SoundEffectId,
+  SoundPreferences,
+  loadSoundPreferences,
+  saveSoundPreferences,
+  soundEngine,
+} from './utils/soundEngine';
+
+type MeterKey = 'hp' | 'mana' | 'stamina' | 'hunger' | 'thirst';
+
+const ACTIVE_PARTY_KEY = 'rpg_active_party_id_v1';
+const PARTY_NAME_KEY = 'rpg_party_name_v1';
+const ROSTER_STORAGE_KEY = 'rpg_lobby_roster_v1';
+const ACTIVE_CHAR_ID_KEY = 'rpg_active_char_id_v1';
+const LAST_SEEN_NOTIF_KEY = 'rpg_last_seen_notif_v1';
+
+function loadInitialRoster(): LobbyRosterEntry[] {
+  try {
+    const raw = window.localStorage.getItem(ROSTER_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const cleaned: LobbyRosterEntry[] = parsed
+          .slice(0, MAX_LOBBY_CHARACTERS)
+          .filter(
+            (e): e is LobbyRosterEntry =>
+              Boolean(e && typeof e === 'object' && 'id' in e && 'character' in e),
+          )
+          .map((e) => ({
+            id: typeof e.id === 'string' && e.id ? e.id : createLocalId('char'),
+            character: {
+              ...DEFAULT_CHARACTER,
+              ...e.character,
+              level: clamp(e.character?.level ?? 1, 1, 999),
+              money: clamp(e.character?.money ?? 0, -999999, 999999),
+              fame: clamp(e.character?.fame ?? 0, -999999, 999999),
+            },
+            assignedPlayerId:
+              typeof e.assignedPlayerId === 'string' ? e.assignedPlayerId : '',
+            assignedPlayerName:
+              typeof e.assignedPlayerName === 'string' ? e.assignedPlayerName : '',
+            lastEventKind: e.lastEventKind ?? '',
+            lastEventDelta:
+              typeof e.lastEventDelta === 'number' ? e.lastEventDelta : 0,
+            lastEventSeq:
+              typeof e.lastEventSeq === 'number' ? e.lastEventSeq : 0,
+          }));
+        if (cleaned.length > 0) return cleaned;
+      }
+    }
+  } catch {
+    // fallback to single character
+  }
+  return [
+    {
+      id: 'char-main',
+      character: loadCharacterState(),
+      assignedPlayerId: '',
+      assignedPlayerName: '',
+      lastEventKind: '',
+      lastEventDelta: 0,
+      lastEventSeq: 0,
+    },
+  ];
+}
+
+function saveRoster(entries: LobbyRosterEntry[]) {
+  try {
+    window.localStorage.setItem(ROSTER_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function formatRollBreakdown(result: DiceRollResult): string {
+  const parts = result.terms.map((t, i) => {
+    const prefix = i === 0 ? (t.sign < 0 ? '-' : '') : t.sign < 0 ? ' - ' : ' + ';
+    return `${prefix}[${t.rolls.join(', ')}]`;
+  });
+  if (result.modifier > 0) parts.push(` + ${result.modifier}`);
+  else if (result.modifier < 0) parts.push(` - ${Math.abs(result.modifier)}`);
+  return parts.join('').slice(0, 240);
+}
+
+function resolveHomeHubBackground(
+  homeConfig: HomeConfigDoc,
+  personalBg: PersonalBackgroundSettings,
+  fallbackTableImage: string | null,
+  fallbackOverlay: number,
+): EffectiveBackground {
+  if (homeConfig.bgMode === 'preset' && homeConfig.presetId) {
+    const preset = getBackgroundPresetById(homeConfig.presetId);
+    if (preset) {
+      return {
+        imageUrl: preset.imageUrl,
+        imageFilter: preset.imageFilter,
+        sceneBackdrop: preset.sceneBackdrop ?? null,
+        overlay: homeConfig.bgOverlay,
+        effect:
+          personalBg.effect !== 'none'
+            ? personalBg.effect
+            : preset.defaultEffect,
+        label: preset.title,
+      };
+    }
+  }
+  if (
+    (homeConfig.bgMode === 'upload' || homeConfig.bgMode === 'url') &&
+    homeConfig.bgImage
+  ) {
+    return {
+      imageUrl: homeConfig.bgImage,
+      sceneBackdrop: null,
+      overlay: homeConfig.bgOverlay,
+      effect: personalBg.effect,
+      label: 'Fundo global do Início',
+    };
+  }
+  return resolveEffectiveBackground(
+    personalBg,
+    fallbackTableImage,
+    fallbackOverlay,
+    'cozy-campfire',
+  );
+}
+
+export default function App() {
+  const [roster, setRoster] = useState<LobbyRosterEntry[]>(() =>
+    loadInitialRoster(),
+  );
+  const [activeCharId, setActiveCharId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(ACTIVE_CHAR_ID_KEY) ?? 'char-main';
+    } catch {
+      return 'char-main';
+    }
+  });
+  const activeRosterEntry =
+    roster.find((r) => r.id === activeCharId) ?? roster[0];
+  const character = activeRosterEntry.character;
+
+  const setCharacter: React.Dispatch<React.SetStateAction<CharacterState>> = (
+    action,
+  ) => {
+    setRoster((prev) => {
+      const targetId =
+        prev.some((e) => e.id === activeCharId) ? activeCharId : prev[0].id;
+      return prev.map((entry) => {
+        if (entry.id !== targetId) return entry;
+        const nextChar =
+          typeof action === 'function' ? action(entry.character) : action;
+
+        // Track compact lobby event for real-time FX across all clients
+        let lastEventKind: LobbyEventKind = entry.lastEventKind;
+        let lastEventDelta = entry.lastEventDelta;
+        let lastEventSeq = entry.lastEventSeq;
+        const hpDiff = nextChar.hp.current - entry.character.hp.current;
+        const shieldDiff = (nextChar.shield ?? 0) - (entry.character.shield ?? 0);
+        const levelDiff = (nextChar.level ?? 1) - (entry.character.level ?? 1);
+
+        if (hpDiff < 0) {
+          lastEventKind = 'damage';
+          lastEventDelta = hpDiff;
+          lastEventSeq += 1;
+        } else if (hpDiff > 0) {
+          lastEventKind = 'heal';
+          lastEventDelta = hpDiff;
+          lastEventSeq += 1;
+        } else if (shieldDiff !== 0) {
+          lastEventKind = 'shield';
+          lastEventDelta = shieldDiff;
+          lastEventSeq += 1;
+        } else if (levelDiff > 0) {
+          lastEventKind = 'levelup';
+          lastEventDelta = nextChar.level ?? 1;
+          lastEventSeq += 1;
+        }
+
+        return {
+          ...entry,
+          character: nextChar,
+          lastEventKind,
+          lastEventDelta,
+          lastEventSeq,
+        };
+      });
+    });
+  };
+
+  const [groupName, setGroupName] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(PARTY_NAME_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Firebase Auth state & profile
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserPresenceProfile | null>(
+    null,
+  );
+  const [homeConfig, setHomeConfig] = useState<HomeConfigDoc>(
+    DEFAULT_HOME_CONFIG,
+  );
+  const [skillCheckConfig, setSkillCheckConfig] =
+    useState<SkillCheckConfigDoc>(DEFAULT_SKILL_CHECK_CONFIG);
+  const [skillCheckResults, setSkillCheckResults] = useState<
+    SkillCheckResultDoc[]
+  >([]);
+  const isGlobalAdmin = isGlobalAdminUser(user);
+
+  // Live Party (Owner)
+  const [activePartyId, setActivePartyId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(ACTIVE_PARTY_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [ownerLiveParty, setOwnerLiveParty] = useState<LivePartyDoc | null>(
+    null,
+  );
+  const [viewers, setViewers] = useState<LiveViewer[]>([]);
+  const [syncStatus, setSyncStatus] = useState<
+    'idle' | 'syncing' | 'synced' | 'error'
+  >('idle');
+
+  // Live Party Viewer (from #party=CODE)
+  const [watchPartyId, setWatchPartyId] = useState<string | null>(() =>
+    parseLivePartyIdFromHash(),
+  );
+  const [watchedParty, setWatchedParty] = useState<LivePartyDoc | null>(null);
+  const [watchedItems, setWatchedItems] = useState<InventoryItem[]>([]);
+  const [watchedSpells, setWatchedSpells] = useState<SpellItem[]>([]);
+  const [watchedAttributes, setWatchedAttributes] = useState<
+    CharacterAttribute[]
+  >([]);
+  const [watchedCharacters, setWatchedCharacters] = useState<
+    LiveLobbyCharacter[]
+  >([]);
+  const [watchedViewers, setWatchedViewers] = useState<LiveViewer[]>([]);
+  const [watchLoading, setWatchLoading] = useState(false);
+  const [watchMissing, setWatchMissing] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  const [viewerJoined, setViewerJoined] = useState(false);
+  const [viewerInspectChar, setViewerInspectChar] =
+    useState<LiveLobbyCharacter | null>(null);
+
+  // Legacy offline snapshot (#consulta=...)
+  const [sharedSnapshot, setSharedSnapshot] =
+    useState<SharedSnapshotPayload | null>(() =>
+      parseReadOnlySnapshotFromHash(),
+    );
+
+  // UI state
+  const [restModalOpen, setRestModalOpen] = useState(false);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [diceModalOpen, setDiceModalOpen] = useState(false);
+  const [bgModalOpen, setBgModalOpen] = useState(false);
+  const [bgModalTab, setBgModalTab] = useState<'bg' | 'style' | 'font' | 'sound'>('bg');
+  const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [appScreen, setAppScreen] = useState<'sheet' | 'home' | 'chats'>('sheet');
+  const [viewerScreen, setViewerScreen] = useState<'home' | 'lobby' | 'chats'>('home');
+  const [personalBg, setPersonalBg] = useState<PersonalBackgroundSettings>(() =>
+    loadPersonalBackground(),
+  );
+  const [fontId, setFontId] = useState<PersonalFontId>(() => loadPersonalFont());
+  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(() =>
+    loadSoundPreferences(),
+  );
+  const [localAmbient, setLocalAmbient] = useState<Record<AmbientFieldKey, boolean>>({
+    ambientRain: false,
+    ambientStorm: false,
+    ambientFire: false,
+    ambientWind: false,
+    ambientOcean: false,
+    ambientCrickets: false,
+    ambientCave: false,
+    ambientDrone: false,
+  });
+  const [localMusic, setLocalMusic] = useState<MusicTrackId | ''>('');
+  const [localScreenEffect, setLocalScreenEffect] = useState<ScreenVisualEffectId>('');
+  const prevOwnerMusicPartyIdRef = useRef<string | null>(null);
+  const [lightningFlashKey, setLightningFlashKey] = useState(0);
+  const [warmFlashKey, setWarmFlashKey] = useState(0);
+  const [jumpscareFlashKey, setJumpscareFlashKey] = useState(0);
+  const [screenShaking, setScreenShaking] = useState(false);
+
+  const [notificationsModalOpen, setNotificationsModalOpen] = useState(false);
+  const [notifications, setNotifications] = useState<PartyNotificationDoc[]>([]);
+  const [globalNotifications, setGlobalNotifications] = useState<GlobalNotificationDoc[]>([]);
+  const [lastSeenNotifMs, setLastSeenNotifMs] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem(LAST_SEEN_NOTIF_KEY);
+      const parsed = raw ? Number(raw) : 0;
+      return Number.isFinite(parsed) ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  const [friendsModalOpen, setFriendsModalOpen] = useState(false);
+  const [friendRequests, setFriendRequests] = useState<FriendRequestDoc[]>([]);
+  const [friendProfiles, setFriendProfiles] = useState<Record<string, UserPresenceProfile>>({});
+  const [directChats, setDirectChats] = useState<DirectChatDoc[]>([]);
+  const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(null);
+
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [homeBgModalOpen, setHomeBgModalOpen] = useState(false);
+  const [activeSkillCheck, setActiveSkillCheck] =
+    useState<ActiveSkillCheckInstance | null>(null);
+
+  const [ownerChats, setOwnerChats] = useState<PartyChatDoc[]>([]);
+  const [watchedChats, setWatchedChats] = useState<PartyChatDoc[]>([]);
+  const [previewViewer, setPreviewViewer] = useState(false);
+  const [previewLobby, setPreviewLobby] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string>(
+    'Salvo automaticamente',
+  );
+  const [toast, setToast] = useState<string | null>(null);
+  const [hpVignette, setHpVignette] = useState<{
+    id: number;
+    kind: 'damage' | 'heal' | 'shield';
+  } | null>(null);
+
+  const isFirstRender = useRef(true);
+  const toastTimer = useRef<number | null>(null);
+  const vignetteTimer = useRef<number | null>(null);
+  const shakeTimer = useRef<number | null>(null);
+  const vignetteCounter = useRef(0);
+  const scalarSyncTimer = useRef<number | null>(null);
+  const lobbyCharSyncTimers = useRef<Record<string, number>>({});
+  const itemQtyTimers = useRef<Record<string, number>>({});
+  const attrValueTimers = useRef<Record<string, number>>({});
+  const lastScalarSignature = useRef<string>('');
+  const liveOwnerReady = useRef(false);
+  const prevViewerTurnStatus = useRef<string>('idle');
+  const prevOwnerRollSeq = useRef<number>(0);
+  const prevSfxSeqRef = useRef<number | null>(null);
+  const prevTopNotifIdRef = useRef<string | null>(null);
+  const prevTopGlobalNotifIdRef = useRef<string | null>(null);
+  const prevClosedSeqRef = useRef<number | null>(null);
+  const lastSeenSkillCheckSeqRef = useRef<number | null>(null);
+  const localSkillCheckKeyRef = useRef(0);
+  const prevTopSkillResultIdRef = useRef<string | null>(null);
+  const latestCharacterRef = useRef<CharacterState>(character);
+  const latestRosterRef = useRef<LobbyRosterEntry[]>(roster);
+  const latestGroupNameRef = useRef<string>(groupName);
+  const latestPartyIdRef = useRef<string | null>(activePartyId);
+  const latestUserRef = useRef<User | null>(user);
+  const latestIsReadOnlyRef = useRef<boolean>(false);
+
+  latestCharacterRef.current = character;
+  latestRosterRef.current = roster;
+  latestGroupNameRef.current = groupName;
+  latestPartyIdRef.current = activePartyId;
+  latestUserRef.current = user;
+
+  const isWatchingOwnParty =
+    watchPartyId !== null &&
+    user !== null &&
+    watchedParty !== null &&
+    watchedParty.ownerId === user.uid;
+
+  const isLiveViewerMode = watchPartyId !== null && !isWatchingOwnParty;
+  const isLegacyReadOnly = sharedSnapshot !== null && watchPartyId === null;
+  const isReadOnly = isLiveViewerMode || isLegacyReadOnly;
+  const confirmedOwnedPartyId =
+    user &&
+    activePartyId &&
+    ownerLiveParty &&
+    ownerLiveParty.partyId === activePartyId &&
+    ownerLiveParty.ownerId === user.uid
+      ? activePartyId
+      : null;
+  latestPartyIdRef.current = confirmedOwnedPartyId;
+  latestIsReadOnlyRef.current = isReadOnly;
+
+  const activeCharacter: CharacterState = isLiveViewerMode && watchedParty
+    ? livePartyToCharacterState(
+        watchedParty,
+        watchedItems,
+        watchedSpells,
+        watchedAttributes,
+      )
+    : isLegacyReadOnly && sharedSnapshot
+      ? sharedSnapshot.character
+      : character;
+
+  // Startup connection validation & auth listener
+  useEffect(() => {
+    void testConnection();
+    const unsub = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  // Listen to hash changes (#party=... or #consulta=...)
+  useEffect(() => {
+    const onHashChange = () => {
+      const nextPartyId = parseLivePartyIdFromHash();
+      setWatchPartyId(nextPartyId);
+      setViewerJoined(false);
+      setSharedSnapshot(nextPartyId ? null : parseReadOnlySnapshotFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Persist local character & full lobby roster state
+  useEffect(() => {
+    const ok = saveCharacterState(character);
+    saveRoster(roster);
+    try {
+      window.localStorage.setItem(ACTIVE_CHAR_ID_KEY, activeCharId);
+    } catch {
+      // ignore storage errors
+    }
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      setSaveMessage(
+        ok ? 'Salvo automaticamente' : 'Espaço do navegador indisponível',
+      );
+      return;
+    }
+    setSaveMessage(ok ? 'Salvo' : 'Espaço cheio — remova uma foto');
+  }, [character, roster, activeCharId]);
+
+  // Persist local party metadata
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PARTY_NAME_KEY, groupName);
+    } catch {
+      // ignore storage errors
+    }
+  }, [groupName]);
+
+  // Persist local personal background choice (never affects other players)
+  useEffect(() => {
+    savePersonalBackground(personalBg);
+  }, [personalBg]);
+
+  // Apply & persist personal font choice (strictly local)
+  useEffect(() => {
+    savePersonalFont(fontId);
+    applyPersonalFont(fontId);
+  }, [fontId]);
+
+  // Sync & persist personal sound preferences
+  useEffect(() => {
+    saveSoundPreferences(soundPrefs);
+    soundEngine.setPreferences(soundPrefs);
+  }, [soundPrefs]);
+
+  // Reset viewer start screen to Home whenever switching invite links
+  useEffect(() => {
+    if (watchPartyId) {
+      setViewerScreen('home');
+    }
+  }, [watchPartyId]);
+
+  // Subscribe to private chats for owner or live viewer
+  useEffect(() => {
+    if (!authReady || !user || !confirmedOwnedPartyId || isLiveViewerMode) {
+      setOwnerChats([]);
+      return;
+    }
+    return subscribeToPartyChats(
+      confirmedOwnedPartyId,
+      user.uid,
+      true,
+      (list) => setOwnerChats(list),
+      () => setOwnerChats([]),
+    );
+  }, [authReady, user, confirmedOwnedPartyId, isLiveViewerMode]);
+
+  useEffect(() => {
+    if (!authReady || !user || !watchPartyId || !isLiveViewerMode) {
+      setWatchedChats([]);
+      return;
+    }
+    return subscribeToPartyChats(
+      watchPartyId,
+      user.uid,
+      false,
+      (list) => setWatchedChats(list),
+      () => setWatchedChats([]),
+    );
+  }, [authReady, user, watchPartyId, isLiveViewerMode]);
+
+  // Sync live lobby ambient audio loops (8 loops), music tracks, screen effects & SFX triggers
+  const liveAudioParty = isLiveViewerMode ? watchedParty : ownerLiveParty;
+  const ambientState: Record<AmbientFieldKey, boolean> = isLiveViewerMode
+    ? {
+        ambientRain: Boolean(watchedParty?.ambientRain),
+        ambientStorm: Boolean(watchedParty?.ambientStorm),
+        ambientFire: Boolean(watchedParty?.ambientFire),
+        ambientWind: Boolean(watchedParty?.ambientWind),
+        ambientOcean: Boolean(watchedParty?.ambientOcean),
+        ambientCrickets: Boolean(watchedParty?.ambientCrickets),
+        ambientCave: Boolean(watchedParty?.ambientCave),
+        ambientDrone: Boolean(watchedParty?.ambientDrone),
+      }
+    : localAmbient;
+  const effectiveRain = ambientState.ambientRain || ambientState.ambientStorm;
+  const effectiveMusic = (
+    isLiveViewerMode ? (watchedParty?.ambientMusic ?? '') : localMusic
+  ) as MusicTrackId | '';
+  const effectiveScreenEffect = (
+    isLiveViewerMode ? (watchedParty?.screenEffect ?? '') : localScreenEffect
+  ) as ScreenVisualEffectId;
+
+  useEffect(() => {
+    if (!ownerLiveParty) {
+      prevOwnerMusicPartyIdRef.current = null;
+      return;
+    }
+    if (prevOwnerMusicPartyIdRef.current !== ownerLiveParty.partyId) {
+      prevOwnerMusicPartyIdRef.current = ownerLiveParty.partyId;
+      const remoteMusic = (ownerLiveParty.ambientMusic ?? '') as MusicTrackId | '';
+      if (remoteMusic) {
+        setLocalMusic(remoteMusic);
+      }
+      const remoteFx = (ownerLiveParty.screenEffect ?? '') as ScreenVisualEffectId;
+      if (remoteFx) {
+        setLocalScreenEffect(remoteFx);
+      }
+      const remoteAmbient: Record<AmbientFieldKey, boolean> = {
+        ambientRain: Boolean(ownerLiveParty.ambientRain),
+        ambientStorm: Boolean(ownerLiveParty.ambientStorm),
+        ambientFire: Boolean(ownerLiveParty.ambientFire),
+        ambientWind: Boolean(ownerLiveParty.ambientWind),
+        ambientOcean: Boolean(ownerLiveParty.ambientOcean),
+        ambientCrickets: Boolean(ownerLiveParty.ambientCrickets),
+        ambientCave: Boolean(ownerLiveParty.ambientCave),
+        ambientDrone: Boolean(ownerLiveParty.ambientDrone),
+      };
+      if (Object.values(remoteAmbient).some(Boolean)) {
+        setLocalAmbient((prev) => ({
+          ambientRain: prev.ambientRain || remoteAmbient.ambientRain,
+          ambientStorm: prev.ambientStorm || remoteAmbient.ambientStorm,
+          ambientFire: prev.ambientFire || remoteAmbient.ambientFire,
+          ambientWind: prev.ambientWind || remoteAmbient.ambientWind,
+          ambientOcean: prev.ambientOcean || remoteAmbient.ambientOcean,
+          ambientCrickets: prev.ambientCrickets || remoteAmbient.ambientCrickets,
+          ambientCave: prev.ambientCave || remoteAmbient.ambientCave,
+          ambientDrone: prev.ambientDrone || remoteAmbient.ambientDrone,
+        }));
+      }
+    }
+  }, [ownerLiveParty]);
+
+  const triggerShakeAnimation = () => {
+    setScreenShaking(false);
+    window.requestAnimationFrame(() => {
+      setScreenShaking(true);
+    });
+    if (shakeTimer.current !== null) window.clearTimeout(shakeTimer.current);
+    shakeTimer.current = window.setTimeout(() => setScreenShaking(false), 540);
+  };
+
+  useEffect(() => {
+    soundEngine.syncAmbientLoops({
+      rain: ambientState.ambientRain,
+      storm: ambientState.ambientStorm,
+      fire: ambientState.ambientFire,
+      wind: ambientState.ambientWind,
+      ocean: ambientState.ambientOcean,
+      crickets: ambientState.ambientCrickets,
+      cave: ambientState.ambientCave,
+      dark_drone: ambientState.ambientDrone,
+    });
+  }, [
+    ambientState.ambientRain,
+    ambientState.ambientStorm,
+    ambientState.ambientFire,
+    ambientState.ambientWind,
+    ambientState.ambientOcean,
+    ambientState.ambientCrickets,
+    ambientState.ambientCave,
+    ambientState.ambientDrone,
+  ]);
+
+  useEffect(() => {
+    soundEngine.syncMusicTrack(effectiveMusic);
+  }, [effectiveMusic]);
+
+  useEffect(() => {
+    const seq = liveAudioParty?.sfxSeq ?? 0;
+    const sfxId = (liveAudioParty?.sfxId ?? '') as SoundEffectId | '';
+    if (prevSfxSeqRef.current === null) {
+      prevSfxSeqRef.current = seq;
+      return;
+    }
+    if (seq > prevSfxSeqRef.current && sfxId) {
+      soundEngine.playSfx(sfxId);
+      const flash = SOUNDBOARD_SFX.find((s) => s.id === sfxId)?.flash;
+      if (flash === 'lightning') {
+        setLightningFlashKey((prev) => prev + 1);
+      } else if (flash === 'warm') {
+        setWarmFlashKey((prev) => prev + 1);
+      } else if (flash === 'jumpscare') {
+        setJumpscareFlashKey((prev) => prev + 1);
+        triggerShakeAnimation();
+      } else if (flash === 'shake') {
+        triggerShakeAnimation();
+      }
+    }
+    prevSfxSeqRef.current = seq;
+  }, [liveAudioParty?.sfxSeq, liveAudioParty?.sfxId]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.stopAllLoops();
+      soundEngine.syncMusicTrack('');
+      if (shakeTimer.current !== null) window.clearTimeout(shakeTimer.current);
+    };
+  }, []);
+
+  // Subscribe to Global App Notifications (visible to everyone on Home screen & in-app)
+  useEffect(() => {
+    if (!authReady) return;
+    return subscribeToGlobalNotifications(
+      (list) => {
+        setGlobalNotifications(list);
+        const top = list[0];
+        if (
+          top &&
+          prevTopGlobalNotifIdRef.current !== null &&
+          top.id !== prevTopGlobalNotifIdRef.current
+        ) {
+          soundEngine.playCue('notification');
+          showToast(`Nova notificação: ${top.title}`);
+        }
+        prevTopGlobalNotifIdRef.current = top ? top.id : '';
+      },
+      () => setGlobalNotifications([]),
+    );
+  }, [authReady]);
+
+  // Subscribe to Global Home Start-Screen Config & Own User Profile
+  useEffect(() => {
+    if (!authReady) return;
+    return subscribeToHomeConfig(
+      (cfg) => setHomeConfig(cfg),
+      () => setHomeConfig(DEFAULT_HOME_CONFIG),
+    );
+  }, [authReady]);
+
+  useEffect(() => {
+    if (!authReady || !user?.uid) {
+      setUserProfile(null);
+      return;
+    }
+    return subscribeToMyUserProfile(user.uid, setUserProfile);
+  }, [authReady, user?.uid]);
+
+  // Subscribe to Notifications & Events for the active or watched party
+  const effectivePartyId = isLiveViewerMode ? watchPartyId : activePartyId;
+  useEffect(() => {
+    if (!effectivePartyId) {
+      setNotifications([]);
+      prevTopNotifIdRef.current = null;
+      return;
+    }
+    return subscribeToPartyNotifications(
+      effectivePartyId,
+      (list) => {
+        setNotifications(list);
+        const top = list[0];
+        if (top && prevTopNotifIdRef.current !== null && top.id !== prevTopNotifIdRef.current) {
+          soundEngine.playCue('notification');
+          showToast(`Novo aviso: ${top.title}`);
+        }
+        prevTopNotifIdRef.current = top ? top.id : '';
+      },
+      () => setNotifications([]),
+    );
+  }, [effectivePartyId]);
+
+  // Subscribe to live 2-second Skill Check triggers & results for the active party
+  useEffect(() => {
+    if (!effectivePartyId) {
+      setSkillCheckConfig(DEFAULT_SKILL_CHECK_CONFIG);
+      setSkillCheckResults([]);
+      lastSeenSkillCheckSeqRef.current = null;
+      prevTopSkillResultIdRef.current = null;
+      return;
+    }
+
+    lastSeenSkillCheckSeqRef.current = null;
+    prevTopSkillResultIdRef.current = null;
+
+    const unsubCfg = subscribeToSkillCheckConfig(
+      effectivePartyId,
+      (cfg) => {
+        setSkillCheckConfig(cfg);
+        if (lastSeenSkillCheckSeqRef.current === null) {
+          lastSeenSkillCheckSeqRef.current = cfg.seq;
+          return;
+        }
+        if (cfg.enabled && cfg.seq > lastSeenSkillCheckSeqRef.current) {
+          lastSeenSkillCheckSeqRef.current = cfg.seq;
+          const currentUid = latestUserRef.current?.uid ?? '';
+          const hasMultiTargets = Array.isArray(cfg.targetUids) && cfg.targetUids.length > 0;
+          const matchesTarget = hasMultiTargets
+            ? Boolean(currentUid) && cfg.targetUids.includes(currentUid)
+            : !cfg.targetUid || (Boolean(currentUid) && cfg.targetUid === currentUid);
+          if (matchesTarget) {
+            localSkillCheckKeyRef.current += 1;
+            setActiveSkillCheck({
+              key: cfg.seq * 1000 + localSkillCheckKeyRef.current,
+              seq: cfg.seq,
+              mode: cfg.activeMode,
+              speed: cfg.speed,
+              prompt: cfg.prompt || 'Teste de Reflexo!',
+              isLocalTest: false,
+            });
+          }
+        } else if (cfg.seq > lastSeenSkillCheckSeqRef.current) {
+          lastSeenSkillCheckSeqRef.current = cfg.seq;
+        }
+      },
+      () => setSkillCheckConfig(DEFAULT_SKILL_CHECK_CONFIG),
+    );
+
+    const unsubResults = subscribeToSkillCheckResults(
+      effectivePartyId,
+      (list) => {
+        setSkillCheckResults(list);
+        const top = list[0];
+        if (prevTopSkillResultIdRef.current === null) {
+          prevTopSkillResultIdRef.current = top ? top.id : '';
+          return;
+        }
+        if (top && top.id !== prevTopSkillResultIdRef.current) {
+          prevTopSkillResultIdRef.current = top.id;
+          const currentUid = latestUserRef.current?.uid ?? '';
+          if (top.playerUid !== currentUid) {
+            showToast(
+              `${top.playerName} ${top.passed ? 'passou na' : 'falhou na'} Skill Check!`,
+            );
+          }
+        }
+      },
+      () => setSkillCheckResults([]),
+    );
+
+    return () => {
+      unsubCfg();
+      unsubResults();
+    };
+  }, [effectivePartyId]);
+
+  const unreadNotifications = [...globalNotifications, ...notifications].filter((n) => {
+    const ms = n.createdAt?.toMillis?.() ?? 0;
+    return ms > lastSeenNotifMs;
+  }).length;
+
+  // Friends, Online Presence & External Direct Chats
+  useEffect(() => {
+    if (!authReady || !user) {
+      setFriendRequests([]);
+      setDirectChats([]);
+      return;
+    }
+    const unsubReqs = subscribeToMyFriendRequests(user.uid, setFriendRequests);
+    const unsubDirect = subscribeToMyDirectChats(
+      user.uid,
+      setDirectChats,
+      () => setDirectChats([]),
+    );
+    return () => {
+      unsubReqs();
+      unsubDirect();
+    };
+  }, [authReady, user]);
+
+  // Subscribe to profiles of accepted friends
+  const acceptedFriendUidsKey = friendRequests
+    .filter((r) => r.status === 'accepted' && user)
+    .map((r) => (r.fromUid === user?.uid ? r.toUid : r.fromUid))
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!user || !acceptedFriendUidsKey) {
+      setFriendProfiles({});
+      return;
+    }
+    const uids = acceptedFriendUidsKey.split(',').filter(Boolean);
+    const unsubs = uids.map((fUid) =>
+      subscribeToFriendProfile(fUid, (profile) => {
+        setFriendProfiles((prev) => {
+          if (!profile) return prev;
+          return { ...prev, [fUid]: profile };
+        });
+      }),
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [user, acceptedFriendUidsKey]);
+
+  // Keep user's online presence up-to-date
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const statusLabel = isLiveViewerMode
+      ? viewerScreen === 'lobby'
+        ? `No lobby: ${watchedParty?.partyName || 'Mesa'}`
+        : 'Na central'
+      : activePartyId
+        ? previewLobby
+          ? `Mestrando: ${groupName || 'Lobby'}`
+          : 'Na ficha (ao vivo)'
+        : 'Online';
+    const name = user.displayName || 'Jogador';
+    void upsertMyPresence(name, true, statusLabel);
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void upsertMyPresence(name, true, statusLabel);
+      }
+    }, 90000);
+
+    const onHide = () => {
+      void upsertMyPresence(name, false, 'Offline');
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('pagehide', onHide);
+    };
+  }, [
+    authReady,
+    user,
+    isLiveViewerMode,
+    viewerScreen,
+    watchedParty?.partyName,
+    activePartyId,
+    previewLobby,
+    groupName,
+  ]);
+
+  const chatFriends: ChatFriendOption[] = user
+    ? friendRequests
+        .filter((r) => r.status === 'accepted')
+        .map((req) => {
+          const isFromMe = req.fromUid === user.uid;
+          const uid = isFromMe ? req.toUid : req.fromUid;
+          const fallbackName = isFromMe ? req.toName : req.fromName;
+          const prof = friendProfiles[uid];
+          const lastMs = prof?.lastSeen?.toMillis ? prof.lastSeen.toMillis() : 0;
+          const online = Boolean(
+            prof?.isOnline && (!lastMs || Date.now() - lastMs < 5 * 60 * 1000),
+          );
+          return {
+            uid,
+            name: prof?.displayName || fallbackName,
+            online,
+          };
+        })
+    : [];
+
+  const onlineFriendsCount = chatFriends.filter((f) => f.online).length;
+  const pendingFriendRequests = user
+    ? friendRequests.filter((r) => r.status === 'pending' && r.toUid === user.uid).length
+    : 0;
+  const myFriendCode = user ? getFriendCodeForUid(user.uid) : '';
+
+  useEffect(() => {
+    try {
+      if (activePartyId) {
+        window.localStorage.setItem(ACTIVE_PARTY_KEY, activePartyId);
+      } else {
+        window.localStorage.removeItem(ACTIVE_PARTY_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activePartyId]);
+
+  // Auto-discover owner's saved or active party after Google Sign-In
+  useEffect(() => {
+    if (!authReady || !user || activePartyId || watchPartyId) return;
+    let cancelled = false;
+    void findMyOwnedParties(user.uid)
+      .then((parties) => {
+        if (cancelled || parties.length === 0) return;
+        const first = parties[0];
+        setActivePartyId(first.partyId);
+        if (!groupName.trim()) {
+          setGroupName(first.partyName);
+        }
+        liveOwnerReady.current = true;
+      })
+      .catch(() => {
+        // handled silently on auto-discovery
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, activePartyId, watchPartyId, groupName]);
+
+  // Subscribe to live party when watching via #party=CODE
+  useEffect(() => {
+    if (!watchPartyId) {
+      setWatchedParty(null);
+      setWatchedItems([]);
+      setWatchedSpells([]);
+      setWatchedAttributes([]);
+      setWatchLoading(false);
+      setWatchMissing(false);
+      setWatchError(null);
+      return;
+    }
+
+    setWatchLoading(true);
+    setWatchMissing(false);
+    setWatchError(null);
+
+    const unsub = subscribeToLiveParty(watchPartyId, {
+      onParty: (partyDoc) => {
+        setWatchLoading(false);
+        if (!partyDoc) {
+          setWatchedParty(null);
+          setWatchMissing(true);
+          return;
+        }
+        setWatchMissing(false);
+        setWatchedParty(partyDoc);
+      },
+      onItems: (items) => {
+        setWatchedItems(items);
+      },
+      onSpells: (spells) => {
+        setWatchedSpells(spells);
+      },
+      onAttributes: (attrs) => {
+        setWatchedAttributes(attrs);
+      },
+      onCharacters: (chars) => {
+        setWatchedCharacters(chars);
+      },
+      onError: () => {
+        setWatchLoading(false);
+        setWatchError(
+          'Não foi possível conectar ao grupo ao vivo. Verifique o código ou sua conexão.',
+        );
+      },
+    });
+
+    return unsub;
+  }, [watchPartyId]);
+
+  // Notify viewer immediately when the GM grants them a dice roll
+  useEffect(() => {
+    if (!isLiveViewerMode || !watchedParty || !user) return;
+    const isMine = watchedParty.diceActivePlayerId === user.uid;
+    const status = watchedParty.diceStatus ?? 'idle';
+    const key = `${isMine ? 'me' : 'other'}:${status}`;
+    if (key !== prevViewerTurnStatus.current) {
+      if (isMine && status === 'allowed') {
+        showToast('O Mestre liberou você para jogar o dado!');
+      }
+      prevViewerTurnStatus.current = key;
+    }
+  }, [isLiveViewerMode, watchedParty, user]);
+
+  // Automatically return live viewers to Home when GM closes the lobby session (keeping it saved)
+  useEffect(() => {
+    if (!isLiveViewerMode || !watchedParty) {
+      prevClosedSeqRef.current = null;
+      return;
+    }
+    const seq = watchedParty.lobbyClosedSeq ?? 0;
+    const isClosed = watchedParty.lobbyOpen === false;
+    if (prevClosedSeqRef.current === null) {
+      prevClosedSeqRef.current = seq;
+    } else if (seq > prevClosedSeqRef.current && isClosed) {
+      setViewerJoined(false);
+      setViewerInspectChar(null);
+      if (viewerScreen === 'lobby') {
+        setViewerScreen('home');
+      }
+      showToast('O Mestre encerrou a sessão por hoje. O lobby continua salvo!');
+    }
+    prevClosedSeqRef.current = seq;
+
+    if (isClosed && viewerScreen === 'lobby') {
+      setViewerJoined(false);
+      setViewerInspectChar(null);
+      setViewerScreen('home');
+    }
+  }, [isLiveViewerMode, watchedParty, viewerScreen]);
+
+  // Subscribe to viewers list for signed-in viewer inside the lobby
+  useEffect(() => {
+    if (!isLiveViewerMode || !watchPartyId || !user) {
+      setWatchedViewers([]);
+      return;
+    }
+    const unsub = subscribeToPartyViewers(
+      watchPartyId,
+      (list) => {
+        setWatchedViewers(list);
+        setViewerJoined(list.some((v) => v.viewerId === user.uid));
+      },
+      () => {
+        setWatchedViewers([]);
+      },
+    );
+    return unsub;
+  }, [isLiveViewerMode, watchPartyId, user]);
+
+  // Verify activePartyId exists & belongs to current user, and subscribe to dice turns
+  useEffect(() => {
+    if (!authReady || !user || !activePartyId) {
+      setViewers([]);
+      setOwnerLiveParty(null);
+      liveOwnerReady.current = false;
+      return;
+    }
+    const unsubPartyDoc = onSnapshot(
+      doc(db, 'parties', activePartyId),
+      (snap) => {
+        if (!snap.exists()) {
+          setOwnerLiveParty(null);
+          setViewers([]);
+          liveOwnerReady.current = false;
+          setActivePartyId(null);
+          return;
+        }
+        const data = snap.data() as LivePartyDoc;
+        if (data.ownerId !== user.uid) {
+          setOwnerLiveParty(null);
+          setViewers([]);
+          liveOwnerReady.current = false;
+          setActivePartyId(null);
+          return;
+        }
+        setOwnerLiveParty(data);
+        const seq = data.diceLastSeq ?? 0;
+        if (
+          prevOwnerRollSeq.current > 0 &&
+          seq > prevOwnerRollSeq.current &&
+          data.diceLastBy
+        ) {
+          showToast(
+            `${data.diceLastBy} rolou ${data.diceLastExpression} = ${data.diceLastTotal}!`,
+          );
+        }
+        prevOwnerRollSeq.current = seq;
+      },
+      () => {
+        setOwnerLiveParty(null);
+        setViewers([]);
+        liveOwnerReady.current = false;
+      },
+    );
+    return () => {
+      unsubPartyDoc();
+    };
+  }, [authReady, user, activePartyId]);
+
+  // Subscribe to viewers only once activePartyId is confirmed owned by current user
+  useEffect(() => {
+    if (!authReady || !user || !confirmedOwnedPartyId) {
+      setViewers([]);
+      return;
+    }
+    return subscribeToPartyViewers(
+      confirmedOwnedPartyId,
+      (list) => setViewers(list),
+      () => {
+        setViewers([]);
+      },
+    );
+  }, [authReady, user, confirmedOwnedPartyId]);
+
+  // Sync active roster character card to Firestore /characters/{id} for instant lobby FX
+  useEffect(() => {
+    if (!authReady || !user || !confirmedOwnedPartyId || isReadOnly) return;
+    const entryIndex = roster.findIndex((r) => r.id === activeRosterEntry.id);
+    if (entryIndex < 0) return;
+
+    const timerId = lobbyCharSyncTimers.current[activeRosterEntry.id];
+    if (timerId) window.clearTimeout(timerId);
+    lobbyCharSyncTimers.current[activeRosterEntry.id] = window.setTimeout(() => {
+      void upsertRemoteLobbyCharacter(
+        confirmedOwnedPartyId,
+        activeRosterEntry,
+        entryIndex,
+      ).catch(() => {});
+      delete lobbyCharSyncTimers.current[activeRosterEntry.id];
+    }, 450);
+  }, [
+    authReady,
+    user,
+    confirmedOwnedPartyId,
+    isReadOnly,
+    activeRosterEntry,
+    roster,
+  ]);
+
+  // Debounced live scalar sync for the owner (batched >= 1s, skipping no-ops)
+  useEffect(() => {
+    if (!authReady || !user || !confirmedOwnedPartyId || isReadOnly) return;
+
+    const sig = JSON.stringify({
+      groupName,
+      name: character.name,
+      level: character.level ?? 1,
+      avatar: {
+        visualType: character.avatar?.visualType ?? 'icon',
+        icon: character.avatar?.icon ?? 'crown',
+        photoDataUrl: character.avatar?.photoDataUrl?.startsWith(
+          '/src/assets/images/',
+        )
+          ? character.avatar.photoDataUrl
+          : '',
+      },
+      theme: {
+        id: character.theme.id,
+        customAccent: character.theme.customAccent,
+        backgroundImage: character.theme.backgroundImage?.startsWith(
+          '/src/assets/images/',
+        )
+          ? character.theme.backgroundImage
+          : '',
+        backgroundOverlay: character.theme.backgroundOverlay ?? 72,
+      },
+      enabledStats: character.enabledStats,
+      condition: character.condition,
+      possessionLevel: character.possessionLevel,
+      hp: character.hp,
+      shield: character.shield ?? 0,
+      mana: character.mana,
+      stamina: character.stamina,
+      hunger: character.hunger,
+      thirst: character.thirst,
+      maxWeight: character.inventory.maxWeight,
+      notes: character.notes,
+    });
+
+    if (!liveOwnerReady.current) {
+      liveOwnerReady.current = true;
+      lastScalarSignature.current = sig;
+      return;
+    }
+
+    if (sig === lastScalarSignature.current) return;
+
+    if (scalarSyncTimer.current !== null) {
+      window.clearTimeout(scalarSyncTimer.current);
+    }
+
+    setSyncStatus('syncing');
+    scalarSyncTimer.current = window.setTimeout(() => {
+      lastScalarSignature.current = sig;
+      void syncPartyScalars(confirmedOwnedPartyId, groupName, character)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }, 1000);
+
+    return () => {
+      if (scalarSyncTimer.current !== null) {
+        window.clearTimeout(scalarSyncTimer.current);
+      }
+    };
+  }, [
+    authReady,
+    user,
+    confirmedOwnedPartyId,
+    isReadOnly,
+    groupName,
+    character.name,
+    character.level,
+    character.avatar,
+    character.theme,
+    character.enabledStats,
+    character.condition,
+    character.possessionLevel,
+    character.hp,
+    character.shield,
+    character.mana,
+    character.stamina,
+    character.hunger,
+    character.thirst,
+    character.inventory.maxWeight,
+    character.notes,
+  ]);
+
+  // Apply active theme tokens and optional custom accent override
+  useEffect(() => {
+    const themeSettings = activeCharacter.theme ?? {
+      id: 'dark',
+      customAccent: null,
+    };
+    const preset =
+      THEME_PRESETS.find((p) => p.id === themeSettings.id) ?? THEME_PRESETS[0];
+
+    const root = document.documentElement;
+    root.setAttribute('data-theme', preset.id);
+    if (preset.isDark) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+
+    if (themeSettings.customAccent) {
+      const hex = themeSettings.customAccent;
+      root.style.setProperty('--theme-accent', hex);
+      root.style.setProperty('--theme-accent-contrast', getContrastColor(hex));
+      root.style.setProperty(
+        '--theme-accent-soft',
+        hexToRgba(hex, preset.isDark ? 0.2 : 0.14),
+      );
+      root.style.setProperty('--theme-accent-text', hex);
+    } else {
+      root.style.removeProperty('--theme-accent');
+      root.style.removeProperty('--theme-accent-contrast');
+      root.style.removeProperty('--theme-accent-soft');
+      root.style.removeProperty('--theme-accent-text');
+    }
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', preset.metaThemeColor);
+    }
+
+    const resolvedForGlass = resolveEffectiveBackground(
+      personalBg,
+      isLiveViewerMode
+        ? watchedParty?.bgImage || null
+        : activeCharacter.theme?.backgroundImage ?? null,
+      isLiveViewerMode
+        ? watchedParty?.bgOverlay ?? 58
+        : activeCharacter.theme?.backgroundOverlay ?? 58,
+      'cozy-campfire',
+    );
+    applyPersonalVisuals(
+      personalBg,
+      Boolean(
+        resolvedForGlass.imageUrl ||
+          resolvedForGlass.sceneBackdrop ||
+          resolvedForGlass.effect !== 'none',
+      ),
+    );
+  }, [
+    activeCharacter.theme,
+    personalBg,
+    isLiveViewerMode,
+    watchedParty?.bgImage,
+    watchedParty?.bgOverlay,
+  ]);
+
+  // Auto-save locally and flush pending cloud syncs when leaving/closing/hiding the app
+  useEffect(() => {
+    const flushOnExit = () => {
+      const latestChar = latestCharacterRef.current;
+      saveCharacterState(latestChar);
+      saveRoster(latestRosterRef.current);
+      try {
+        window.localStorage.setItem(PARTY_NAME_KEY, latestGroupNameRef.current);
+      } catch {
+        // ignore storage errors
+      }
+
+      const pid = latestPartyIdRef.current;
+      const currentUser = latestUserRef.current;
+      if (!pid || !currentUser || latestIsReadOnlyRef.current) return;
+
+      const pendingCharIds = Object.keys(lobbyCharSyncTimers.current);
+      for (const id of pendingCharIds) {
+        window.clearTimeout(lobbyCharSyncTimers.current[id]);
+        delete lobbyCharSyncTimers.current[id];
+        const idx = latestRosterRef.current.findIndex((r) => r.id === id);
+        if (idx >= 0) {
+          void upsertRemoteLobbyCharacter(
+            pid,
+            latestRosterRef.current[idx],
+            idx,
+          ).catch(() => {});
+        }
+      }
+
+      if (scalarSyncTimer.current !== null) {
+        window.clearTimeout(scalarSyncTimer.current);
+        scalarSyncTimer.current = null;
+        void syncPartyScalars(pid, latestGroupNameRef.current, latestChar).catch(
+          () => {},
+        );
+      }
+      const pendingItemIds = Object.keys(itemQtyTimers.current);
+      if (pendingItemIds.length > 0) {
+        for (const id of pendingItemIds) {
+          window.clearTimeout(itemQtyTimers.current[id]);
+          delete itemQtyTimers.current[id];
+          const item = latestChar.inventory.items.find((i) => i.id === id);
+          if (item) void upsertRemoteItem(pid, item).catch(() => {});
+        }
+      }
+      const pendingAttrIds = Object.keys(attrValueTimers.current);
+      if (pendingAttrIds.length > 0) {
+        for (const id of pendingAttrIds) {
+          window.clearTimeout(attrValueTimers.current[id]);
+          delete attrValueTimers.current[id];
+          const attr = (latestChar.attributes ?? []).find((a) => a.id === id);
+          if (attr) void upsertRemoteAttribute(pid, attr).catch(() => {});
+        }
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushOnExit();
+      }
+    };
+
+    window.addEventListener('pagehide', flushOnExit);
+    window.addEventListener('beforeunload', flushOnExit);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.removeEventListener('pagehide', flushOnExit);
+      window.removeEventListener('beforeunload', flushOnExit);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+      if (vignetteTimer.current !== null) {
+        window.clearTimeout(vignetteTimer.current);
+      }
+      if (scalarSyncTimer.current !== null) {
+        window.clearTimeout(scalarSyncTimer.current);
+      }
+      Object.values(lobbyCharSyncTimers.current).forEach((timerId) =>
+        window.clearTimeout(timerId),
+      );
+      Object.values(itemQtyTimers.current).forEach((timerId) =>
+        window.clearTimeout(timerId),
+      );
+      Object.values(attrValueTimers.current).forEach((timerId) =>
+        window.clearTimeout(timerId),
+      );
+    };
+  }, []);
+
+  const showToast = (message: string) => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  };
+
+  const triggerHpVignette = (kind: 'damage' | 'heal' | 'shield') => {
+    if (vignetteTimer.current !== null) {
+      window.clearTimeout(vignetteTimer.current);
+    }
+    vignetteCounter.current += 1;
+    setHpVignette({ id: vignetteCounter.current, kind });
+    soundEngine.playCue(kind);
+    vignetteTimer.current = window.setTimeout(() => setHpVignette(null), 640);
+  };
+
+  const openPersonalModal = (tab: 'bg' | 'style' | 'font' | 'sound') => {
+    setBgModalTab(tab);
+    setBgModalOpen(true);
+  };
+
+  const handleToggleSound = () => {
+    setSoundPrefs((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      if (next.enabled) {
+        soundEngine.unlock();
+        soundEngine.playCue('heal');
+      }
+      return next;
+    });
+  };
+
+  const handleToggleAmbient = (key: AmbientFieldKey) => {
+    if (isLiveViewerMode) return;
+    soundEngine.unlock();
+    const current = ambientState[key];
+    const nextVal = !current;
+    setLocalAmbient((prev) => ({ ...prev, [key]: nextVal }));
+    if (user && confirmedOwnedPartyId) {
+      void updateLobbyAmbient(confirmedOwnedPartyId, { [key]: nextVal }).catch(() => {
+        showToast('Som tocando para você (erro ao enviar ao lobby).');
+      });
+    }
+    if (key === 'ambientRain') {
+      showToast(nextVal ? 'Chuva ativada para todos no lobby!' : 'Chuva desativada para todos.');
+    } else if (key === 'ambientStorm') {
+      showToast(nextVal ? 'Tempestade ativada para todos!' : 'Tempestade desativada.');
+    }
+  };
+
+  const handleStopAllAmbient = () => {
+    if (isLiveViewerMode) return;
+    const cleared: Record<AmbientFieldKey, boolean> = {
+      ambientRain: false,
+      ambientStorm: false,
+      ambientFire: false,
+      ambientWind: false,
+      ambientOcean: false,
+      ambientCrickets: false,
+      ambientCave: false,
+      ambientDrone: false,
+    };
+    setLocalAmbient(cleared);
+    if (user && confirmedOwnedPartyId) {
+      void updateLobbyAmbient(confirmedOwnedPartyId, cleared).catch(() => {
+        showToast('Sons locais parados (erro ao sincronizar lobby).');
+      });
+    }
+    showToast('Todos os sons ambientes foram silenciados.');
+  };
+
+  const handleTriggerSfx = (sfxId: SoundEffectId) => {
+    if (isLiveViewerMode) return;
+    soundEngine.playSfx(sfxId);
+    const flash = SOUNDBOARD_SFX.find((s) => s.id === sfxId)?.flash;
+    if (flash === 'lightning') {
+      setLightningFlashKey((prev) => prev + 1);
+    } else if (flash === 'warm') {
+      setWarmFlashKey((prev) => prev + 1);
+    } else if (flash === 'jumpscare') {
+      setJumpscareFlashKey((prev) => prev + 1);
+      triggerShakeAnimation();
+    } else if (flash === 'shake') {
+      triggerShakeAnimation();
+    }
+    if (user && confirmedOwnedPartyId) {
+      void triggerLobbySfx(confirmedOwnedPartyId, sfxId, ownerLiveParty?.sfxSeq ?? 0).catch(() => {});
+    }
+  };
+
+  const handleSelectMusic = (track: MusicTrackId | '') => {
+    if (isLiveViewerMode) return;
+    soundEngine.unlock();
+    setLocalMusic(track);
+    if (user && confirmedOwnedPartyId) {
+      void updateLobbyMusic(confirmedOwnedPartyId, track).catch(() => {
+        showToast('Música tocando para você (erro ao enviar ao lobby).');
+      });
+    }
+    showToast(track ? 'Música ambiente ativada!' : 'Música parada.');
+  };
+
+  const handleSelectScreenEffect = (effect: ScreenVisualEffectId) => {
+    if (isLiveViewerMode) return;
+    setLocalScreenEffect(effect);
+    if (user && confirmedOwnedPartyId) {
+      void updateLobbyScreenEffect(confirmedOwnedPartyId, effect).catch(() => {
+        showToast('Efeito aplicado para você (erro ao enviar ao lobby).');
+      });
+    }
+    showToast(effect ? 'Efeito visual aplicado na tela de todos!' : 'Efeito de tela limpo.');
+  };
+
+  const handleOpenNotifications = () => {
+    setNotificationsModalOpen(true);
+    const now = Date.now();
+    setLastSeenNotifMs(now);
+    try {
+      window.localStorage.setItem(LAST_SEEN_NOTIF_KEY, String(now));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleCreateNotification = async (payload: {
+    scope: NotificationScope;
+    title: string;
+    message: string;
+    kind: NotificationKind;
+    eventDate: string;
+    imageUrl: string;
+  }) => {
+    if (payload.scope === 'party' && activePartyId) {
+      await createPartyNotification(activePartyId, {
+        title: payload.title,
+        message: payload.message,
+        kind: payload.kind,
+        eventDate: payload.eventDate,
+        imageUrl: payload.imageUrl,
+      });
+    } else {
+      await createGlobalNotification({
+        title: payload.title,
+        message: payload.message,
+        kind: payload.kind,
+        eventDate: payload.eventDate,
+        imageUrl: payload.imageUrl,
+      });
+    }
+    const now = Date.now();
+    setLastSeenNotifMs(now);
+    try {
+      window.localStorage.setItem(LAST_SEEN_NOTIF_KEY, String(now));
+    } catch {
+      // ignore
+    }
+    showToast(
+      payload.scope === 'party'
+        ? 'Aviso publicado para a mesa!'
+        : 'Notificação publicada para todos no app!',
+    );
+  };
+
+  const handleDeleteNotification = async (
+    notifId: string,
+    scope: NotificationScope,
+  ) => {
+    if (scope === 'global') {
+      await deleteGlobalNotification(notifId);
+    } else if (activePartyId) {
+      await deletePartyNotification(activePartyId, notifId);
+    }
+    showToast('Notificação removida.');
+  };
+
+  const handleCloseSession = async () => {
+    if (!activePartyId) return;
+    try {
+      await closeLobbySession(
+        activePartyId,
+        ownerLiveParty?.lobbyClosedSeq ?? 0,
+        groupName.trim() || ownerLiveParty?.partyName || 'Lobby de RPG',
+      );
+      showToast('Sessão encerrada! Os jogadores saíram, mas o lobby continua salvo.');
+    } catch {
+      showToast('Não foi possível encerrar a sessão.');
+    }
+  };
+
+  const handleReopenSession = async () => {
+    if (!activePartyId) return;
+    try {
+      await reopenLobbySession(
+        activePartyId,
+        groupName.trim() || ownerLiveParty?.partyName || 'Lobby de RPG',
+      );
+      showToast('Sessão reaberta! Os jogadores já podem entrar.');
+    } catch {
+      showToast('Não foi possível reabrir a sessão.');
+    }
+  };
+
+  const handleAddFriendByCode = async (code: string) => {
+    const addedName = await sendFriendRequestByCode(
+      code,
+      user?.displayName || character.name || 'Jogador',
+    );
+    showToast(`Pedido de amizade enviado para ${addedName}!`);
+  };
+
+  const handleAcceptFriend = async (req: FriendRequestDoc) => {
+    await acceptFriendRequest(req.id);
+    showToast(`Você e ${req.fromName} agora são amigos!`);
+  };
+
+  const handleRemoveFriend = async (reqId: string) => {
+    await deleteFriendRequest(reqId);
+    showToast('Atualizado.');
+  };
+
+  const handleCopyFriendCode = async () => {
+    if (!myFriendCode) return;
+    try {
+      await navigator.clipboard.writeText(myFriendCode);
+      showToast('Código de amigo copiado!');
+    } catch {
+      showToast(`Seu código: ${myFriendCode}`);
+    }
+  };
+
+  const handleStartChatWithFriend = async (friendUid: string, friendName: string) => {
+    try {
+      const chatId = await getOrCreateDirectChat(
+        friendUid,
+        friendName,
+        user?.displayName || character.name || 'Jogador',
+      );
+      setActiveDirectChatId(chatId);
+      setFriendsModalOpen(false);
+      setPreviewLobby(false);
+      setPreviewViewer(false);
+      if (isLiveViewerMode) {
+        setViewerScreen('chats');
+      } else {
+        setAppScreen('chats');
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível abrir o chat.');
+    }
+  };
+
+  const exitReadOnlyMode = () => {
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search,
+    );
+    setWatchPartyId(null);
+    setSharedSnapshot(null);
+    setViewerJoined(false);
+  };
+
+  const resolvedDisplayName = user
+    ? userProfile?.displayName || user.displayName || 'Jogador'
+    : null;
+  const resolvedPhotoUrl =
+    userProfile?.avatarPhotoUrl || user?.photoURL || null;
+
+  // Party Auth & Actions (opens quick Nickname/Password or Google modal)
+  const handleSignIn = async () => {
+    setAccountModalOpen(true);
+  };
+
+  const handleSignOut = async () => {
+    if (user) {
+      await upsertMyPresence(
+        resolvedDisplayName || 'Jogador',
+        false,
+        'Offline',
+      ).catch(() => {});
+    }
+    await signOutUser();
+    setViewers([]);
+    showToast('Sessão encerrada.');
+  };
+
+  // Admin-Only Economy Controls (Dinheiro & Fama)
+  const handleChangeActiveEconomy = (nextMoney: number, nextFame: number) => {
+    if (!isGlobalAdmin || isReadOnly) return;
+    const safeMoney = clamp(Math.round(nextMoney), -999999, 999999);
+    const safeFame = clamp(Math.round(nextFame), -999999, 999999);
+    setCharacter((prev) => ({
+      ...prev,
+      money: safeMoney,
+      fame: safeFame,
+    }));
+    if (user && confirmedOwnedPartyId) {
+      void updateLobbyCharacterEconomy(
+        confirmedOwnedPartyId,
+        activeRosterEntry.id,
+        safeMoney,
+        safeFame,
+      ).catch(() => {});
+    }
+  };
+
+  const handleAdjustLobbyCharacterEconomy = async (
+    charId: string,
+    nextMoney: number,
+    nextFame: number,
+  ) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas a conta administradora pode editar Dinheiro e Fama.');
+      return;
+    }
+    const safeMoney = clamp(Math.round(nextMoney), -999999, 999999);
+    const safeFame = clamp(Math.round(nextFame), -999999, 999999);
+    if (!isLiveViewerMode) {
+      setRoster((prev) =>
+        prev.map((entry) =>
+          entry.id === charId
+            ? {
+                ...entry,
+                character: {
+                  ...entry.character,
+                  money: safeMoney,
+                  fame: safeFame,
+                },
+              }
+            : entry,
+        ),
+      );
+      if (user && confirmedOwnedPartyId) {
+        await updateLobbyCharacterEconomy(
+          confirmedOwnedPartyId,
+          charId,
+          safeMoney,
+          safeFame,
+        );
+      }
+      showToast('Dinheiro e Fama atualizados!');
+      return;
+    }
+    if (watchPartyId) {
+      await updateLobbyCharacterEconomy(
+        watchPartyId,
+        charId,
+        safeMoney,
+        safeFame,
+      );
+      showToast('Dinheiro e Fama atualizados!');
+    }
+  };
+
+  // Admin-Only Skill Check Handlers
+  const handleUpdateSkillCheckConfig = async (
+    patch: Partial<{
+      enabled: boolean;
+      mode: SkillCheckModeSetting;
+      targetUid: string;
+      targetUids: string[];
+      targetName: string;
+      speed: SkillCheckSpeed;
+      prompt: string;
+    }>,
+  ) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas a conta administradora pode configurar a Skill Check.');
+      return;
+    }
+    if (!effectivePartyId) {
+      setSkillCheckConfig((prev) => ({
+        ...prev,
+        ...patch,
+        targetUid:
+          patch.targetUids !== undefined
+            ? patch.targetUids.length === 1
+              ? patch.targetUids[0]
+              : ''
+            : patch.targetUid ?? prev.targetUid,
+      }));
+      return;
+    }
+    try {
+      await updateSkillCheckSettings(effectivePartyId, skillCheckConfig, patch);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível salvar a configuração da Skill Check.',
+      );
+    }
+  };
+
+  const handleTestSkillCheck = (
+    mode: SkillCheckModeSetting,
+    prompt: string,
+    speed?: SkillCheckSpeed,
+  ) => {
+    const formats: SkillCheckFormat[] = ['needle', 'tap', 'shrink'];
+    const resolvedMode: SkillCheckFormat =
+      mode === 'random'
+        ? formats[Math.floor(Math.random() * formats.length)]
+        : mode;
+    localSkillCheckKeyRef.current += 1;
+    setActiveSkillCheck({
+      key: localSkillCheckKeyRef.current,
+      seq: 0,
+      mode: resolvedMode,
+      speed: speed ?? skillCheckConfig.speed ?? 'normal',
+      prompt: prompt.trim() || 'Teste de Reflexo!',
+      isLocalTest: true,
+    });
+  };
+
+  const handleTriggerSkillCheck = async (
+    overrides?: Partial<{
+      mode: SkillCheckModeSetting;
+      targetUid: string;
+      targetUids: string[];
+      targetName: string;
+      speed: SkillCheckSpeed;
+      prompt: string;
+    }>,
+  ) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas a conta administradora pode ativar a Skill Check.');
+      return;
+    }
+    const usedSpeed = overrides?.speed ?? skillCheckConfig.speed ?? 'normal';
+    if (!effectivePartyId) {
+      handleTestSkillCheck(
+        overrides?.mode ?? skillCheckConfig.mode,
+        overrides?.prompt ?? skillCheckConfig.prompt,
+        usedSpeed,
+      );
+      showToast(
+        'Teste local iniciado! Crie ou entre em um grupo ao vivo para enviar aos jogadores.',
+      );
+      return;
+    }
+    try {
+      await triggerLiveSkillCheck(effectivePartyId, skillCheckConfig, overrides);
+      showToast(`Skill Check (${SKILL_CHECK_SPEED_META[usedSpeed].shortLabel}) enviada!`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível enviar a Skill Check agora.',
+      );
+    }
+  };
+
+  const handleResolveSkillCheck = (res: SkillCheckResolution) => {
+    if (!res.isLocalTest && effectivePartyId && res.seq > 0 && user) {
+      void submitSkillCheckResult(effectivePartyId, {
+        seq: res.seq,
+        mode: res.mode,
+        speed: res.speed,
+        passed: res.passed,
+        reactionMs: res.reactionMs,
+        playerName: resolvedDisplayName || character.name || 'Jogador',
+      }).catch(() => {});
+    }
+    showToast(
+      res.passed
+        ? 'Você passou na Skill Check!'
+        : 'Você falhou na Skill Check!',
+    );
+  };
+
+  const handleCreateLiveParty = async (partyName: string) => {
+    const newId = await createLiveParty(partyName, character);
+    setGroupName(partyName);
+    setActivePartyId(newId);
+    setSyncStatus('synced');
+    liveOwnerReady.current = true;
+    // Push all existing lobby characters right away
+    roster.forEach((entry, idx) => {
+      void upsertRemoteLobbyCharacter(newId, entry, idx).catch(() => {});
+    });
+    showToast('Lobby ao vivo criado! Copie o link para convidar até 12 jogadores.');
+  };
+
+  const handleDisconnectParty = () => {
+    setActivePartyId(null);
+    setViewers([]);
+    setOwnerLiveParty(null);
+    setSyncStatus('idle');
+    showToast('Desconectado do grupo ao vivo.');
+  };
+
+  const handleDeleteLiveParty = async () => {
+    if (!activePartyId) return;
+    await deleteLiveParty(activePartyId);
+    setActivePartyId(null);
+    setViewers([]);
+    setOwnerLiveParty(null);
+    setSyncStatus('idle');
+    showToast('Grupo encerrado e removido.');
+  };
+
+  const handleJoinByCode = (code: string) => {
+    window.location.hash = `#party=${encodeURIComponent(code)}`;
+    setWatchPartyId(code);
+    setSharedSnapshot(null);
+    setViewerJoined(false);
+    setViewerInspectChar(null);
+  };
+
+  const handleViewerConfirmPresence = async () => {
+    if (!watchPartyId) return;
+    if (watchedParty?.lobbyOpen === false) {
+      showToast('Esta sessão foi encerrada pelo Mestre. Aguarde ele reabrir!');
+      return;
+    }
+    try {
+      if (!auth.currentUser) {
+        setAccountModalOpen(true);
+        showToast('Entre ou crie uma conta para confirmar presença no lobby.');
+        return;
+      }
+      const seat = await registerAsViewer(watchPartyId);
+      setViewerJoined(true);
+      showToast(`Você entrou no lobby (Vaga #${seat}/12).`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível entrar no lobby agora.',
+      );
+    }
+  };
+
+  const handleRemoveViewer = async (viewerUid: string, seatNumber?: number) => {
+    if (!activePartyId) return;
+    try {
+      await removePartyViewer(activePartyId, viewerUid, seatNumber);
+      showToast('Jogador removido do lobby.');
+    } catch {
+      showToast('Erro ao remover jogador.');
+    }
+  };
+
+  // Lobby Roster & Dice Turn Handlers
+  const handleAddCharacter = () => {
+    if (roster.length >= MAX_LOBBY_CHARACTERS) {
+      showToast(`Limite máximo de ${MAX_LOBBY_CHARACTERS} personagens atingido.`);
+      return;
+    }
+    const newId = createLocalId('char');
+    const newEntry: LobbyRosterEntry = {
+      id: newId,
+      character: {
+        ...DEFAULT_CHARACTER,
+        name: `Personagem ${roster.length + 1}`,
+        level: 1,
+        money: 0,
+        fame: 0,
+        theme: character.theme,
+        inventory: { items: [], maxWeight: 30 },
+        spells: [],
+        notes: '',
+      },
+      assignedPlayerId: '',
+      assignedPlayerName: '',
+      lastEventKind: '',
+      lastEventDelta: 0,
+      lastEventSeq: 0,
+    };
+    const nextRoster = [...roster, newEntry];
+    setRoster(nextRoster);
+    setActiveCharId(newId);
+    if (user && activePartyId) {
+      void upsertRemoteLobbyCharacter(
+        activePartyId,
+        newEntry,
+        nextRoster.length - 1,
+      ).catch(() => {});
+    }
+    showToast(`${newEntry.character.name} adicionado ao lobby.`);
+  };
+
+  const handleRemoveCharacter = (id: string) => {
+    if (roster.length <= 1) return;
+    const next = roster.filter((r) => r.id !== id);
+    setRoster(next);
+    if (activeCharId === id) {
+      setActiveCharId(next[0].id);
+    }
+    if (user && activePartyId) {
+      void deleteRemoteLobbyCharacter(activePartyId, id).catch(() => {});
+    }
+    showToast('Personagem removido do lobby.');
+  };
+
+  const handleAssignPlayer = (
+    charId: string,
+    viewerId: string,
+    viewerName: string,
+  ) => {
+    let updatedEntry: LobbyRosterEntry | null = null;
+    let updatedIndex = -1;
+    setRoster((prev) =>
+      prev.map((e, idx) => {
+        if (e.id !== charId) return e;
+        updatedEntry = {
+          ...e,
+          assignedPlayerId: viewerId,
+          assignedPlayerName: viewerName,
+        };
+        updatedIndex = idx;
+        return updatedEntry;
+      }),
+    );
+    if (user && activePartyId && updatedEntry && updatedIndex >= 0) {
+      void upsertRemoteLobbyCharacter(
+        activePartyId,
+        updatedEntry,
+        updatedIndex,
+      ).catch(() => {});
+    }
+    if (viewerName) {
+      showToast(`Personagem atribuído a ${viewerName}.`);
+    }
+  };
+
+  const handleGrantDiceTurn = async (viewer: LiveViewer) => {
+    if (!activePartyId) return;
+    try {
+      await grantDiceTurn(activePartyId, viewer.viewerId, viewer.displayName);
+      showToast(`Dado liberado para ${viewer.displayName}!`);
+    } catch {
+      showToast('Não foi possível liberar o dado agora.');
+    }
+  };
+
+  const handleEndDiceTurn = async (partyIdOverride?: string) => {
+    const pid = partyIdOverride ?? activePartyId;
+    if (!pid) return;
+    try {
+      await endDiceTurn(pid);
+      showToast('Turno encerrado.');
+    } catch {
+      showToast('Não foi possível encerrar o turno.');
+    }
+  };
+
+  const handleOwnerRollComplete = (result: DiceRollResult) => {
+    if (!user || !activePartyId) return;
+    const flag = result.isCritSuccess
+      ? 'crit'
+      : result.isCritFailure
+        ? 'fail'
+        : '';
+    void broadcastOwnerDiceRoll(
+      activePartyId,
+      {
+        expression: result.expression,
+        total: result.total,
+        breakdown: formatRollBreakdown(result),
+        flag,
+      },
+      user.displayName || 'Mestre',
+      ownerLiveParty?.diceLastSeq ?? 0,
+    ).catch(() => {});
+  };
+
+  const handleViewerRollComplete = (result: DiceRollResult) => {
+    if (!user || !watchPartyId || !watchedParty) return;
+    const flag = result.isCritSuccess
+      ? 'crit'
+      : result.isCritFailure
+        ? 'fail'
+        : '';
+    void submitTurnDiceRoll(
+      watchPartyId,
+      {
+        expression: result.expression,
+        total: result.total,
+        breakdown: formatRollBreakdown(result),
+        flag,
+      },
+      user.displayName || 'Jogador',
+      watchedParty.diceLastSeq ?? 0,
+    )
+      .then(() => {
+        showToast('Rolagem enviada para a mesa!');
+      })
+      .catch(() => {
+        showToast('Não foi possível enviar a rolagem.');
+      });
+  };
+
+  // Character mutations
+  const updateMeterCurrent = (key: MeterKey, next: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        current: clamp(next, 0, prev[key].max),
+      },
+    }));
+  };
+
+  const updateMeterMax = (key: MeterKey, nextMax: number) => {
+    const maxLimit = key === 'hunger' || key === 'thirst' ? 999 : 9999;
+    const safeMax = clamp(nextMax, 1, maxLimit);
+    setCharacter((prev) => ({
+      ...prev,
+      [key]: {
+        max: safeMax,
+        current: clamp(prev[key].current, 0, safeMax),
+      },
+    }));
+  };
+
+  const adjustMeter = (key: MeterKey, delta: number) => {
+    if (key === 'hp' && delta < 0) {
+      const incomingDamage = Math.abs(delta);
+      const currentShield = Math.max(0, character.shield ?? 0);
+      if (currentShield > 0) {
+        const absorbed = Math.min(currentShield, incomingDamage);
+        const remainingDamage = incomingDamage - absorbed;
+        setCharacter((prev) => ({
+          ...prev,
+          shield: Math.max(0, (prev.shield ?? 0) - absorbed),
+          hp: {
+            ...prev.hp,
+            current: clamp(prev.hp.current - remainingDamage, 0, prev.hp.max),
+          },
+        }));
+        showToast(
+          remainingDamage > 0
+            ? `Escudo absorveu ${absorbed} de dano (-${remainingDamage} Vida).`
+            : `Escudo absorveu ${absorbed} de dano!`,
+        );
+        return;
+      }
+    }
+    setCharacter((prev) => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        current: clamp(prev[key].current + delta, 0, prev[key].max),
+      },
+    }));
+  };
+
+  const handleChangeShield = (next: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      shield: clamp(next, 0, 9999),
+    }));
+  };
+
+  const handleAdjustShield = (delta: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      shield: clamp((prev.shield ?? 0) + delta, 0, 9999),
+    }));
+  };
+
+  const activeShowMana = activeCharacter.enabledStats?.mana !== false;
+  const activeShowHunger = activeCharacter.enabledStats?.hunger !== false;
+  const activeShowThirst = activeCharacter.enabledStats?.thirst !== false;
+  const hasSurvivalVisible = activeShowHunger || activeShowThirst;
+
+  const isAlreadyFull =
+    character.hp.current >= character.hp.max &&
+    (!activeShowMana || character.mana.current >= character.mana.max) &&
+    character.stamina.current >= character.stamina.max;
+
+  const handleConfirmLongRest = () => {
+    setCharacter((prev) => ({
+      ...prev,
+      hp: { ...prev.hp, current: prev.hp.max },
+      mana:
+        prev.enabledStats?.mana !== false
+          ? { ...prev.mana, current: prev.mana.max }
+          : prev.mana,
+      stamina: { ...prev.stamina, current: prev.stamina.max },
+    }));
+    setRestModalOpen(false);
+    showToast(
+      character.enabledStats?.mana !== false
+        ? 'Vida, Mana e Estamina restauradas.'
+        : 'Vida e Estamina restauradas.',
+    );
+  };
+
+  const handleSaveItem = (
+    itemData: Omit<InventoryItem, 'id'>,
+    editId?: string,
+  ) => {
+    const targetId = editId ?? createLocalId('item');
+    const fullItem: InventoryItem = { id: targetId, ...itemData };
+
+    if (editId) {
+      setCharacter((prev) => ({
+        ...prev,
+        inventory: {
+          ...prev.inventory,
+          items: prev.inventory.items.map((item) =>
+            item.id === editId ? fullItem : item,
+          ),
+        },
+      }));
+      showToast(`${itemData.name} atualizado.`);
+    } else {
+      setCharacter((prev) => ({
+        ...prev,
+        inventory: {
+          ...prev.inventory,
+          items: [...prev.inventory.items, fullItem],
+        },
+      }));
+      showToast(`${itemData.name} adicionado aos itens.`);
+    }
+
+    if (user && activePartyId) {
+      setSyncStatus('syncing');
+      void upsertRemoteItem(activePartyId, fullItem)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }
+  };
+
+  const handleUpdateItemQuantity = (id: string, nextQuantity: number) => {
+    const clampedQty = clamp(nextQuantity, 1, 999);
+    let updatedItem: InventoryItem | null = null;
+    setCharacter((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        items: prev.inventory.items.map((item) => {
+          if (item.id !== id) return item;
+          updatedItem = { ...item, quantity: clampedQty };
+          return updatedItem;
+        }),
+      },
+    }));
+
+    if (user && activePartyId && updatedItem) {
+      const snapshotItem = updatedItem;
+      if (itemQtyTimers.current[id]) {
+        window.clearTimeout(itemQtyTimers.current[id]);
+      }
+      setSyncStatus('syncing');
+      itemQtyTimers.current[id] = window.setTimeout(() => {
+        void upsertRemoteItem(activePartyId, snapshotItem)
+          .then(() => setSyncStatus('synced'))
+          .catch(() => setSyncStatus('error'));
+      }, 750);
+    }
+  };
+
+  const handleRemoveItem = (id: string) => {
+    setCharacter((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        items: prev.inventory.items.filter((item) => item.id !== id),
+      },
+    }));
+
+    if (user && activePartyId) {
+      setSyncStatus('syncing');
+      void deleteRemoteItem(activePartyId, id)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }
+  };
+
+  const handleSaveSpell = (
+    spellData: Omit<SpellItem, 'id'>,
+    editId?: string,
+  ) => {
+    const targetId = editId ?? createLocalId('spell');
+    const fullSpell: SpellItem = { id: targetId, ...spellData };
+
+    if (editId) {
+      setCharacter((prev) => ({
+        ...prev,
+        spells: prev.spells.map((spell) =>
+          spell.id === editId ? fullSpell : spell,
+        ),
+      }));
+      showToast(`${spellData.name} atualizada.`);
+    } else {
+      setCharacter((prev) => ({
+        ...prev,
+        spells: [...prev.spells, fullSpell],
+      }));
+      showToast(`${spellData.name} adicionada às magias.`);
+    }
+
+    if (user && activePartyId) {
+      setSyncStatus('syncing');
+      void upsertRemoteSpell(activePartyId, fullSpell)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }
+  };
+
+  const handleCastSpell = (spell: SpellItem) => {
+    if (character.enabledStats?.mana !== false) {
+      if (character.mana.current < spell.manaCost) {
+        showToast(`Mana insuficiente para lançar ${spell.name}.`);
+        return;
+      }
+      setCharacter((prev) => ({
+        ...prev,
+        mana: {
+          ...prev.mana,
+          current: clamp(prev.mana.current - spell.manaCost, 0, prev.mana.max),
+        },
+      }));
+      showToast(
+        spell.manaCost > 0
+          ? `${spell.name} lançada (-${spell.manaCost} Mana).`
+          : `${spell.name} lançada.`,
+      );
+      return;
+    }
+    showToast(`${spell.name} lançada.`);
+  };
+
+  const handleRemoveSpell = (id: string) => {
+    setCharacter((prev) => ({
+      ...prev,
+      spells: prev.spells.filter((spell) => spell.id !== id),
+    }));
+
+    if (user && activePartyId) {
+      setSyncStatus('syncing');
+      void deleteRemoteSpell(activePartyId, id)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }
+  };
+
+  const handleChangeMaxWeight = (next: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        maxWeight: clampWeight(next, 1, 9999),
+      },
+    }));
+  };
+
+  const handleSelectTheme = (id: ThemeId) => {
+    setCharacter((prev) => ({
+      ...prev,
+      theme: {
+        ...prev.theme,
+        id,
+        customAccent: null,
+      },
+    }));
+  };
+
+  const handleChangeAccent = (customAccent: string | null) => {
+    setCharacter((prev) => ({
+      ...prev,
+      theme: { ...prev.theme, customAccent },
+    }));
+  };
+
+  const handleChangeBackground = (backgroundImage: string | null) => {
+    setCharacter((prev) => ({
+      ...prev,
+      theme: { ...prev.theme, backgroundImage },
+    }));
+  };
+
+  const handleChangeBackgroundOverlay = (backgroundOverlay: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      theme: {
+        ...prev.theme,
+        backgroundOverlay: clamp(backgroundOverlay, 30, 95),
+      },
+    }));
+  };
+
+  const handleChangeAvatar = (avatar: CharacterAvatar) => {
+    setCharacter((prev) => ({ ...prev, avatar }));
+  };
+
+  const handleChangeCondition = (condition: CharacterCondition) => {
+    setCharacter((prev) => ({ ...prev, condition }));
+  };
+
+  const handleChangePossessionLevel = (level: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      possessionLevel: clamp(level, 0, 5),
+    }));
+  };
+
+  const handleToggleStat = (key: keyof EnabledStats) => {
+    setCharacter((prev) => ({
+      ...prev,
+      enabledStats: {
+        mana: prev.enabledStats?.mana !== false,
+        hunger: prev.enabledStats?.hunger !== false,
+        thirst: prev.enabledStats?.thirst !== false,
+        [key]: !(prev.enabledStats?.[key] !== false),
+      },
+    }));
+  };
+
+  const handleSaveAttribute = (
+    data: Omit<CharacterAttribute, 'id'>,
+    editId?: string,
+  ) => {
+    const targetId = editId ?? createLocalId('attr');
+    const fullAttr: CharacterAttribute = { id: targetId, ...data };
+
+    setCharacter((prev) => {
+      const list = prev.attributes ?? [];
+      return {
+        ...prev,
+        attributes: editId
+          ? list.map((a) => (a.id === editId ? fullAttr : a))
+          : [...list, fullAttr],
+      };
+    });
+    showToast(
+      editId
+        ? `${data.name} atualizado.`
+        : `${data.name} adicionado aos atributos.`,
+    );
+
+    if (user && activePartyId) {
+      setSyncStatus('syncing');
+      void upsertRemoteAttribute(activePartyId, fullAttr)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }
+  };
+
+  const handleUpdateAttributeValue = (id: string, nextValue: number) => {
+    const safeValue = clamp(nextValue, -999, 9999);
+    let updatedAttr: CharacterAttribute | null = null;
+    setCharacter((prev) => ({
+      ...prev,
+      attributes: (prev.attributes ?? []).map((a) => {
+        if (a.id !== id) return a;
+        updatedAttr = { ...a, value: safeValue };
+        return updatedAttr;
+      }),
+    }));
+
+    if (user && activePartyId && updatedAttr) {
+      const snapshotAttr = updatedAttr;
+      if (attrValueTimers.current[id]) {
+        window.clearTimeout(attrValueTimers.current[id]);
+      }
+      setSyncStatus('syncing');
+      attrValueTimers.current[id] = window.setTimeout(() => {
+        void upsertRemoteAttribute(activePartyId, snapshotAttr)
+          .then(() => setSyncStatus('synced'))
+          .catch(() => setSyncStatus('error'));
+      }, 650);
+    }
+  };
+
+  const handleRemoveAttribute = (id: string) => {
+    setCharacter((prev) => ({
+      ...prev,
+      attributes: (prev.attributes ?? []).filter((a) => a.id !== id),
+    }));
+
+    if (user && activePartyId) {
+      setSyncStatus('syncing');
+      void deleteRemoteAttribute(activePartyId, id)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'));
+    }
+  };
+
+  const activeCondition: CharacterCondition =
+    activeCharacter.condition ?? 'alive';
+  const activePossession = clamp(activeCharacter.possessionLevel ?? 0, 0, 5);
+  const activeConditionMeta =
+    CONDITION_OPTIONS.find((opt) => opt.id === activeCondition) ??
+    CONDITION_OPTIONS[0];
+  const activePossessionMeta =
+    POSSESSION_STAGES[activePossession] ?? POSSESSION_STAGES[0];
+
+  const totalWeight = calculateTotalWeight(activeCharacter.inventory.items);
+  const activePreset =
+    THEME_PRESETS.find((p) => p.id === activeCharacter.theme?.id) ??
+    THEME_PRESETS[0];
+
+  // Missing or loading state for #party=CODE
+  if (watchPartyId && !isWatchingOwnParty && (watchLoading || watchMissing || watchError)) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center p-4">
+        <div className="theme-card max-w-md w-full p-6 text-center">
+          <h1 className="theme-heading text-xl font-bold">
+            {watchLoading
+              ? 'Conectando ao grupo...'
+              : 'Grupo não encontrado'}
+          </h1>
+          <p
+            className="mt-2 text-sm"
+            style={{ color: 'var(--theme-text-muted)' }}
+          >
+            {watchLoading
+              ? 'Aguardando os dados em tempo real da ficha.'
+              : watchError ||
+                'Este link pode estar incorreto ou o grupo foi encerrado pelo criador.'}
+          </p>
+          <button
+            type="button"
+            onClick={exitReadOnlyMode}
+            className="touch-btn theme-btn-primary mt-5 inline-flex h-11 items-center gap-2 px-5 text-sm font-semibold"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Voltar à minha ficha
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Single-card unified read-only consultation view OR Lobby view (live viewers, legacy link, or owner preview)
+  if (isLiveViewerMode && watchedParty) {
+    if (viewerInspectChar) {
+      const liveInspectedChar =
+        watchedCharacters.find((c) => c.id === viewerInspectChar.id) ??
+        viewerInspectChar;
+      const inspectedState: CharacterState = {
+        ...activeCharacter,
+        name: liveInspectedChar.name || 'Personagem',
+        level: liveInspectedChar.level ?? 1,
+        condition: liveInspectedChar.condition,
+        possessionLevel: liveInspectedChar.possessionLevel,
+        money: liveInspectedChar.money ?? 0,
+        fame: liveInspectedChar.fame ?? 0,
+        hp: {
+          current: liveInspectedChar.hpCurrent,
+          max: liveInspectedChar.hpMax,
+        },
+        shield: liveInspectedChar.shield ?? 0,
+        mana: {
+          current: liveInspectedChar.manaCurrent,
+          max: liveInspectedChar.manaMax,
+        },
+        stamina: {
+          current: liveInspectedChar.staminaCurrent,
+          max: liveInspectedChar.staminaMax,
+        },
+        hunger: {
+          current: liveInspectedChar.hungerCurrent,
+          max: liveInspectedChar.hungerMax,
+        },
+        thirst: {
+          current: liveInspectedChar.thirstCurrent,
+          max: liveInspectedChar.thirstMax,
+        },
+        enabledStats: {
+          mana: liveInspectedChar.showMana,
+          hunger: liveInspectedChar.showHunger,
+          thirst: liveInspectedChar.showThirst,
+        },
+        avatar: {
+          visualType: liveInspectedChar.avatarType,
+          icon: liveInspectedChar.avatarIcon,
+          photoDataUrl: liveInspectedChar.avatarPhotoUrl || null,
+        },
+      };
+      return (
+        <div className={screenShaking ? 'animate-screen-shake' : ''}>
+          <AmbientRainOverlay
+            rainActive={effectiveRain}
+            lightningFlashKey={lightningFlashKey}
+            warmFlashKey={warmFlashKey}
+            jumpscareFlashKey={jumpscareFlashKey}
+            screenEffect={effectiveScreenEffect}
+          />
+          <ViewerCard
+            character={inspectedState}
+            partyName={watchedParty.partyName}
+            ownerName={watchedParty.ownerName}
+            isLive
+            viewerJoined={viewerJoined}
+            isGlobalAdmin={isGlobalAdmin}
+            personalBg={personalBg}
+            onOpenBackground={() => openPersonalModal('bg')}
+            onConfirmPresence={() => void handleViewerConfirmPresence()}
+            onAdjustEconomy={(nextMoney, nextFame) =>
+              handleAdjustLobbyCharacterEconomy(
+                liveInspectedChar.id,
+                nextMoney,
+                nextFame,
+              )
+            }
+            onExit={() => setViewerInspectChar(null)}
+          />
+          <PersonalBackgroundModal
+            open={bgModalOpen}
+            initialTab={bgModalTab}
+            settings={personalBg}
+            fontId={fontId}
+            soundPrefs={soundPrefs}
+            hasTableBackground={Boolean(watchedParty.bgImage)}
+            isLobbyContext
+            onChange={setPersonalBg}
+            onChangeFont={setFontId}
+            onChangeSound={setSoundPrefs}
+            onClose={() => setBgModalOpen(false)}
+          />
+          <SkillCheckOverlay
+            activeCheck={activeSkillCheck}
+            onResolve={handleResolveSkillCheck}
+            onCompleteDisplay={() => setActiveSkillCheck(null)}
+          />
+        </div>
+      );
+    }
+
+    const viewerEffectiveBg = resolveEffectiveBackground(
+      personalBg,
+      watchedParty.bgImage || null,
+      watchedParty.bgOverlay ?? 58,
+      'cozy-campfire',
+    );
+    const viewerHomeBg = resolveHomeHubBackground(
+      homeConfig,
+      personalBg,
+      watchedParty.bgImage || null,
+      watchedParty.bgOverlay ?? 58,
+    );
+    const watchedLobbyOpen = watchedParty.lobbyOpen !== false;
+
+    if (viewerScreen === 'home') {
+      return (
+        <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
+          <AnimatedBackground
+            imageUrl={viewerHomeBg.imageUrl}
+            imageFilter={viewerHomeBg.imageFilter}
+            sceneBackdrop={viewerHomeBg.sceneBackdrop}
+            overlay={viewerHomeBg.overlay}
+            effect={viewerHomeBg.effect}
+            bgBlur={personalBg.bgBlur}
+            bgBrightness={personalBg.bgBrightness}
+            intensity={personalBg.animationIntensity}
+          />
+          <AmbientRainOverlay
+            rainActive={effectiveRain}
+            lightningFlashKey={lightningFlashKey}
+            warmFlashKey={warmFlashKey}
+            jumpscareFlashKey={jumpscareFlashKey}
+            screenEffect={effectiveScreenEffect}
+          />
+          <HomeHubView
+            userDisplayName={resolvedDisplayName}
+            userPhotoUrl={resolvedPhotoUrl}
+            isGlobalAdmin={isGlobalAdmin}
+            hasActiveParty
+            lobbyOpen={watchedLobbyOpen}
+            partyName={watchedParty.partyName}
+            partyCode={watchPartyId}
+            chatCount={watchedChats.length + directChats.length}
+            unreadNotifications={unreadNotifications}
+            onlineFriendsCount={onlineFriendsCount}
+            pendingFriendRequests={pendingFriendRequests}
+            isOwnerOfParty={false}
+            soundPrefs={soundPrefs}
+            onToggleSound={handleToggleSound}
+            onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
+            onOpenBackground={() => openPersonalModal('bg')}
+            onOpenEditHomeBackground={
+              isGlobalAdmin ? () => setHomeBgModalOpen(true) : undefined
+            }
+            onOpenFonts={() => openPersonalModal('font')}
+            onOpenNotifications={handleOpenNotifications}
+            onOpenFriends={() => setFriendsModalOpen(true)}
+            onEnterLobby={() => {
+              if (!watchedLobbyOpen) {
+                showToast('O lobby está encerrado por enquanto. Aguarde o Mestre reabrir!');
+                return;
+              }
+              setViewerScreen('lobby');
+            }}
+            onOpenChats={() => {
+              if (!user) {
+                setAccountModalOpen(true);
+                showToast('Entre na sua conta para usar os chats.');
+              } else {
+                setViewerScreen('chats');
+              }
+            }}
+            onOpenSheet={exitReadOnlyMode}
+            onJoinByCode={handleJoinByCode}
+            onOpenAccount={() => setAccountModalOpen(true)}
+            onSignIn={() => setAccountModalOpen(true)}
+            onSignOut={() => void handleSignOut()}
+          />
+          <NotificationsModal
+            open={notificationsModalOpen}
+            currentUserId={user?.uid ?? null}
+            isOwner={false}
+            hasActiveParty={Boolean(watchPartyId)}
+            partyNotifications={notifications}
+            globalNotifications={globalNotifications}
+            onSignIn={() => setAccountModalOpen(true)}
+            onCreateNotification={handleCreateNotification}
+            onDeleteNotification={handleDeleteNotification}
+            onClose={() => setNotificationsModalOpen(false)}
+          />
+          <FriendsModal
+            open={friendsModalOpen}
+            currentUserId={user?.uid ?? null}
+            myFriendCode={myFriendCode}
+            requests={friendRequests}
+            friendProfiles={friendProfiles}
+            onSignIn={() => setAccountModalOpen(true)}
+            onAddByCode={handleAddFriendByCode}
+            onAcceptRequest={handleAcceptFriend}
+            onRemoveRequest={handleRemoveFriend}
+            onCopyCode={() => void handleCopyFriendCode()}
+            onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+            onClose={() => setFriendsModalOpen(false)}
+          />
+          <PersonalBackgroundModal
+            open={bgModalOpen}
+            initialTab={bgModalTab}
+            settings={personalBg}
+            fontId={fontId}
+            soundPrefs={soundPrefs}
+            hasTableBackground={Boolean(watchedParty.bgImage)}
+            isLobbyContext
+            onChange={setPersonalBg}
+            onChangeFont={setFontId}
+            onChangeSound={setSoundPrefs}
+            onClose={() => setBgModalOpen(false)}
+          />
+          <AccountProfileModal
+            open={accountModalOpen}
+            user={user}
+            isGlobalAdmin={isGlobalAdmin}
+            userProfile={userProfile}
+            onClose={() => setAccountModalOpen(false)}
+            onNotify={showToast}
+          />
+          <HomeBackgroundModal
+            open={homeBgModalOpen}
+            config={homeConfig}
+            adminDisplayName={resolvedDisplayName || 'Admin'}
+            onClose={() => setHomeBgModalOpen(false)}
+            onNotify={showToast}
+          />
+          <SkillCheckOverlay
+            activeCheck={activeSkillCheck}
+            onResolve={handleResolveSkillCheck}
+            onCompleteDisplay={() => setActiveSkillCheck(null)}
+          />
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+              style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+            >
+              {toast}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (viewerScreen === 'chats') {
+      return (
+        <div className={`relative min-h-dvh px-4 py-5 sm:px-6 sm:py-8 ${screenShaking ? 'animate-screen-shake' : ''}`}>
+          <AnimatedBackground
+            imageUrl={viewerEffectiveBg.imageUrl}
+            imageFilter={viewerEffectiveBg.imageFilter}
+            sceneBackdrop={viewerEffectiveBg.sceneBackdrop}
+            overlay={viewerEffectiveBg.overlay}
+            effect={viewerEffectiveBg.effect}
+            bgBlur={personalBg.bgBlur}
+            bgBrightness={personalBg.bgBrightness}
+            intensity={personalBg.animationIntensity}
+          />
+          <AmbientRainOverlay
+            rainActive={effectiveRain}
+            lightningFlashKey={lightningFlashKey}
+            warmFlashKey={warmFlashKey}
+            jumpscareFlashKey={jumpscareFlashKey}
+            screenEffect={effectiveScreenEffect}
+          />
+          {user ? (
+            <ChatHubView
+              partyId={watchPartyId}
+              partyOwnerId={watchedParty.ownerId}
+              partyOwnerName={watchedParty.ownerName}
+              currentUserId={user.uid}
+              currentUserName={resolvedDisplayName || 'Jogador'}
+              isOwner={false}
+              viewers={watchedViewers}
+              chats={watchedChats}
+              directChats={directChats}
+              friends={chatFriends}
+              initialDirectChatId={activeDirectChatId}
+              onClearInitialDirectChat={() => setActiveDirectChatId(null)}
+              onOpenFriends={() => setFriendsModalOpen(true)}
+              onNotify={showToast}
+              onOpenBackground={() => openPersonalModal('bg')}
+              onBack={() => setViewerScreen('home')}
+            />
+          ) : (
+            <div className="relative z-10 mx-auto max-w-md theme-card p-6 text-center space-y-4">
+              <p className="text-sm font-semibold">Entre na sua conta para usar os chats privados.</p>
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className="touch-btn theme-btn-primary h-11 px-5 text-sm font-bold"
+              >
+                Entrar / Criar Conta
+              </button>
+            </div>
+          )}
+          <FriendsModal
+            open={friendsModalOpen}
+            currentUserId={user?.uid ?? null}
+            myFriendCode={myFriendCode}
+            requests={friendRequests}
+            friendProfiles={friendProfiles}
+            onSignIn={() => setAccountModalOpen(true)}
+            onAddByCode={handleAddFriendByCode}
+            onAcceptRequest={handleAcceptFriend}
+            onRemoveRequest={handleRemoveFriend}
+            onCopyCode={() => void handleCopyFriendCode()}
+            onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+            onClose={() => setFriendsModalOpen(false)}
+          />
+          <PersonalBackgroundModal
+            open={bgModalOpen}
+            initialTab={bgModalTab}
+            settings={personalBg}
+            fontId={fontId}
+            soundPrefs={soundPrefs}
+            hasTableBackground={Boolean(watchedParty.bgImage)}
+            isLobbyContext
+            onChange={setPersonalBg}
+            onChangeFont={setFontId}
+            onChangeSound={setSoundPrefs}
+            onClose={() => setBgModalOpen(false)}
+          />
+          <AccountProfileModal
+            open={accountModalOpen}
+            user={user}
+            isGlobalAdmin={isGlobalAdmin}
+            userProfile={userProfile}
+            onClose={() => setAccountModalOpen(false)}
+            onNotify={showToast}
+          />
+          <SkillCheckOverlay
+            activeCheck={activeSkillCheck}
+            onResolve={handleResolveSkillCheck}
+            onCompleteDisplay={() => setActiveSkillCheck(null)}
+          />
+          {toast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+              style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+            >
+              {toast}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const isMyDiceTurn = Boolean(
+      user && watchedParty.diceActivePlayerId === user.uid,
+    );
+    const canViewerRoll =
+      isMyDiceTurn && watchedParty.diceStatus === 'allowed';
+    const viewerLockReason = !user
+      ? 'Clique em "Entrar no lobby" com sua conta para participar dos dados.'
+      : isMyDiceTurn && watchedParty.diceStatus === 'rolled'
+        ? 'Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar novamente.'
+        : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
+
+    return (
+      <div className={screenShaking ? 'animate-screen-shake' : ''}>
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        <LobbyView
+          party={watchedParty}
+          characters={watchedCharacters}
+          viewers={watchedViewers}
+          currentUserId={user?.uid ?? null}
+          currentUserName={resolvedDisplayName}
+          viewerJoined={viewerJoined}
+          isGlobalAdmin={isGlobalAdmin}
+          personalBg={personalBg}
+          soundEnabled={soundPrefs.enabled}
+          unreadNotifications={unreadNotifications}
+          skillCheckConfig={skillCheckConfig}
+          skillCheckResults={skillCheckResults}
+          onToggleSound={handleToggleSound}
+          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenHome={() => setViewerScreen('home')}
+          onOpenChats={() => setViewerScreen('chats')}
+          onOpenNotifications={handleOpenNotifications}
+          onOpenFriends={() => setFriendsModalOpen(true)}
+          onConfirmPresence={() => void handleViewerConfirmPresence()}
+          onOpenDice={() => setDiceModalOpen(true)}
+          onEndOwnTurn={() => void handleEndDiceTurn(watchPartyId ?? undefined)}
+          onInspectCharacter={(char) => setViewerInspectChar(char)}
+          onAdjustCharacterEconomy={
+            isGlobalAdmin ? handleAdjustLobbyCharacterEconomy : undefined
+          }
+          onUpdateSkillCheckConfig={
+            isGlobalAdmin ? handleUpdateSkillCheckConfig : undefined
+          }
+          onTriggerSkillCheck={
+            isGlobalAdmin ? handleTriggerSkillCheck : undefined
+          }
+          onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+          onExit={exitReadOnlyMode}
+        />
+        <NotificationsModal
+          open={notificationsModalOpen}
+          currentUserId={user?.uid ?? null}
+          isOwner={false}
+          hasActiveParty={Boolean(watchPartyId)}
+          partyNotifications={notifications}
+          globalNotifications={globalNotifications}
+          onSignIn={() => setAccountModalOpen(true)}
+          onCreateNotification={handleCreateNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onClose={() => setNotificationsModalOpen(false)}
+        />
+        <FriendsModal
+          open={friendsModalOpen}
+          currentUserId={user?.uid ?? null}
+          myFriendCode={myFriendCode}
+          requests={friendRequests}
+          friendProfiles={friendProfiles}
+          onSignIn={() => setAccountModalOpen(true)}
+          onAddByCode={handleAddFriendByCode}
+          onAcceptRequest={handleAcceptFriend}
+          onRemoveRequest={handleRemoveFriend}
+          onCopyCode={() => void handleCopyFriendCode()}
+          onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+          onClose={() => setFriendsModalOpen(false)}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(watchedParty.bgImage)}
+          isLobbyContext
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+        <DiceRollerModal
+          open={diceModalOpen}
+          canRoll={canViewerRoll}
+          lockReason={viewerLockReason}
+          showEndTurn={isMyDiceTurn}
+          onRollComplete={handleViewerRollComplete}
+          onEndOwnTurn={() => void handleEndDiceTurn(watchPartyId ?? undefined)}
+          onClose={() => setDiceModalOpen(false)}
+        />
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <SkillCheckOverlay
+          activeCheck={activeSkillCheck}
+          onResolve={handleResolveSkillCheck}
+          onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (isLegacyReadOnly && sharedSnapshot) {
+    return (
+      <>
+        <ViewerCard
+          character={sharedSnapshot.character}
+          partyName={sharedSnapshot.partyName}
+          isLive={false}
+          personalBg={personalBg}
+          onOpenBackground={() => openPersonalModal('bg')}
+          onExit={exitReadOnlyMode}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(sharedSnapshot.character.theme?.backgroundImage)}
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+      </>
+    );
+  }
+
+  if (previewLobby) {
+    const previewParty: LivePartyDoc = ownerLiveParty ?? {
+      partyId: activePartyId ?? 'previa',
+      ownerId: user?.uid ?? 'owner',
+      ownerName: user?.displayName ?? 'Você',
+      partyName: groupName.trim() || 'Grupo de RPG',
+      characterName: character.name,
+      level: character.level ?? 1,
+      themeId: character.theme.id,
+      customAccent: character.theme.customAccent ?? '',
+      condition: character.condition,
+      possessionLevel: character.possessionLevel,
+      hpCurrent: character.hp.current,
+      hpMax: character.hp.max,
+      shield: character.shield ?? 0,
+      manaCurrent: character.mana.current,
+      manaMax: character.mana.max,
+      staminaCurrent: character.stamina.current,
+      staminaMax: character.stamina.max,
+      hungerCurrent: character.hunger.current,
+      hungerMax: character.hunger.max,
+      thirstCurrent: character.thirst.current,
+      thirstMax: character.thirst.max,
+      maxWeight: character.inventory.maxWeight,
+      notes: character.notes,
+      bgImage: character.theme.backgroundImage?.startsWith('/src/assets/images/')
+        ? character.theme.backgroundImage
+        : '',
+      bgOverlay: character.theme.backgroundOverlay ?? 72,
+      lobbyOpen: true,
+    };
+    const previewChars: LiveLobbyCharacter[] = roster.map((entry, idx) => ({
+      id: entry.id,
+      ownerId: user?.uid ?? 'owner',
+      name: entry.character.name,
+      level: entry.character.level ?? 1,
+      condition: entry.character.condition,
+      possessionLevel: entry.character.possessionLevel,
+      hpCurrent: entry.character.hp.current,
+      hpMax: entry.character.hp.max,
+      shield: entry.character.shield ?? 0,
+      manaCurrent: entry.character.mana.current,
+      manaMax: entry.character.mana.max,
+      showMana: entry.character.enabledStats?.mana !== false,
+      staminaCurrent: entry.character.stamina.current,
+      staminaMax: entry.character.stamina.max,
+      hungerCurrent: entry.character.hunger.current,
+      hungerMax: entry.character.hunger.max,
+      showHunger: entry.character.enabledStats?.hunger !== false,
+      thirstCurrent: entry.character.thirst.current,
+      thirstMax: entry.character.thirst.max,
+      showThirst: entry.character.enabledStats?.thirst !== false,
+      avatarType: entry.character.avatar?.visualType ?? 'icon',
+      avatarIcon: entry.character.avatar?.icon ?? 'crown',
+      avatarPhotoUrl: entry.character.avatar?.photoDataUrl ?? '',
+      assignedPlayerId: entry.assignedPlayerId,
+      assignedPlayerName: entry.assignedPlayerName,
+      money: entry.character.money ?? 0,
+      fame: entry.character.fame ?? 0,
+      lastEventKind: entry.lastEventKind,
+      lastEventDelta: entry.lastEventDelta,
+      lastEventSeq: entry.lastEventSeq,
+      sortOrder: idx,
+    }));
+    return (
+      <div className={screenShaking ? 'animate-screen-shake' : ''}>
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        <LobbyView
+          party={previewParty}
+          characters={previewChars}
+          viewers={viewers}
+          currentUserId={user?.uid ?? null}
+          currentUserName={resolvedDisplayName}
+          viewerJoined
+          isPreview
+          isGlobalAdmin={isGlobalAdmin}
+          personalBg={personalBg}
+          soundEnabled={soundPrefs.enabled}
+          unreadNotifications={unreadNotifications}
+          skillCheckConfig={skillCheckConfig}
+          skillCheckResults={skillCheckResults}
+          onToggleSound={handleToggleSound}
+          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenHome={() => {
+            setPreviewLobby(false);
+            setAppScreen('home');
+          }}
+          onOpenChats={() => {
+            setPreviewLobby(false);
+            setAppScreen('chats');
+          }}
+          onOpenNotifications={handleOpenNotifications}
+          onOpenFriends={() => setFriendsModalOpen(true)}
+          onOpenSoundboard={() => setSoundboardOpen(true)}
+          onCloseSession={activePartyId ? () => void handleCloseSession() : undefined}
+          onReopenSession={activePartyId ? () => void handleReopenSession() : undefined}
+          onConfirmPresence={() => {}}
+          onOpenDice={() => setDiceModalOpen(true)}
+          onEndOwnTurn={() => {}}
+          onInspectCharacter={(char) => {
+            setActiveCharId(char.id);
+            setPreviewLobby(false);
+            setAppScreen('sheet');
+            showToast(`Editando ${char.name || 'personagem'}!`);
+          }}
+          onAdjustCharacterEconomy={
+            isGlobalAdmin ? handleAdjustLobbyCharacterEconomy : undefined
+          }
+          onUpdateSkillCheckConfig={
+            isGlobalAdmin ? handleUpdateSkillCheckConfig : undefined
+          }
+          onTriggerSkillCheck={
+            isGlobalAdmin ? handleTriggerSkillCheck : undefined
+          }
+          onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+          onExit={() => {
+            setPreviewLobby(false);
+            setAppScreen('sheet');
+          }}
+        />
+        <SoundboardModal
+          open={soundboardOpen}
+          isLive={Boolean(user && activePartyId)}
+          ambientState={ambientState}
+          activeMusic={effectiveMusic}
+          activeScreenEffect={effectiveScreenEffect}
+          onToggleAmbient={handleToggleAmbient}
+          onStopAllAmbient={handleStopAllAmbient}
+          onSelectMusic={handleSelectMusic}
+          onSelectScreenEffect={handleSelectScreenEffect}
+          onTriggerSfx={handleTriggerSfx}
+          onClose={() => setSoundboardOpen(false)}
+        />
+        <NotificationsModal
+          open={notificationsModalOpen}
+          currentUserId={user?.uid ?? null}
+          isOwner
+          hasActiveParty={Boolean(activePartyId)}
+          partyNotifications={notifications}
+          globalNotifications={globalNotifications}
+          onSignIn={() => setAccountModalOpen(true)}
+          onCreateNotification={handleCreateNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onClose={() => setNotificationsModalOpen(false)}
+        />
+        <FriendsModal
+          open={friendsModalOpen}
+          currentUserId={user?.uid ?? null}
+          myFriendCode={myFriendCode}
+          requests={friendRequests}
+          friendProfiles={friendProfiles}
+          onSignIn={() => setAccountModalOpen(true)}
+          onAddByCode={handleAddFriendByCode}
+          onAcceptRequest={handleAcceptFriend}
+          onRemoveRequest={handleRemoveFriend}
+          onCopyCode={() => void handleCopyFriendCode()}
+          onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+          onClose={() => setFriendsModalOpen(false)}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(previewParty.bgImage)}
+          isLobbyContext
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+        <DiceRollerModal
+          open={diceModalOpen}
+          onRollComplete={user && activePartyId ? handleOwnerRollComplete : undefined}
+          onClose={() => setDiceModalOpen(false)}
+        />
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <SkillCheckOverlay
+          activeCheck={activeSkillCheck}
+          onResolve={handleResolveSkillCheck}
+          onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (previewViewer) {
+    return (
+      <div className={screenShaking ? 'animate-screen-shake' : ''}>
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        <ViewerCard
+          character={character}
+          partyName={groupName.trim() || 'Grupo de RPG'}
+          ownerName={resolvedDisplayName || 'Você'}
+          isLive={Boolean(user && activePartyId)}
+          isPreview
+          isGlobalAdmin={isGlobalAdmin}
+          personalBg={personalBg}
+          onOpenBackground={() => openPersonalModal('bg')}
+          onAdjustEconomy={
+            isGlobalAdmin ? handleChangeActiveEconomy : undefined
+          }
+          onExit={() => setPreviewViewer(false)}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(character.theme?.backgroundImage)}
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+        <SkillCheckOverlay
+          activeCheck={activeSkillCheck}
+          onResolve={handleResolveSkillCheck}
+          onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+      </div>
+    );
+  }
+
+  if (appScreen === 'home') {
+    const ownerHubBg = resolveHomeHubBackground(
+      homeConfig,
+      personalBg,
+      activeCharacter.theme?.backgroundImage ?? null,
+      activeCharacter.theme?.backgroundOverlay ?? 58,
+    );
+    return (
+      <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
+        <AnimatedBackground
+          imageUrl={ownerHubBg.imageUrl}
+          imageFilter={ownerHubBg.imageFilter}
+          sceneBackdrop={ownerHubBg.sceneBackdrop}
+          overlay={ownerHubBg.overlay}
+          effect={ownerHubBg.effect}
+          bgBlur={personalBg.bgBlur}
+          bgBrightness={personalBg.bgBrightness}
+          intensity={personalBg.animationIntensity}
+        />
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        <HomeHubView
+          userDisplayName={resolvedDisplayName}
+          userPhotoUrl={resolvedPhotoUrl}
+          isGlobalAdmin={isGlobalAdmin}
+          hasActiveParty={Boolean(activePartyId)}
+          lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
+          partyName={groupName.trim() || 'Ficha de Status RPG'}
+          partyCode={activePartyId}
+          chatCount={ownerChats.length + directChats.length}
+          unreadNotifications={unreadNotifications}
+          onlineFriendsCount={onlineFriendsCount}
+          pendingFriendRequests={pendingFriendRequests}
+          isOwnerOfParty={Boolean(activePartyId)}
+          soundPrefs={soundPrefs}
+          onToggleSound={handleToggleSound}
+          onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
+          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenEditHomeBackground={
+            isGlobalAdmin ? () => setHomeBgModalOpen(true) : undefined
+          }
+          onOpenFonts={() => openPersonalModal('font')}
+          onOpenNotifications={handleOpenNotifications}
+          onOpenFriends={() => setFriendsModalOpen(true)}
+          onEnterLobby={() => setPreviewLobby(true)}
+          onOpenChats={() => setAppScreen('chats')}
+          onOpenSheet={() => setAppScreen('sheet')}
+          onJoinByCode={handleJoinByCode}
+          onOpenAccount={() => setAccountModalOpen(true)}
+          onSignIn={() => setAccountModalOpen(true)}
+          onSignOut={() => void handleSignOut()}
+        />
+        <NotificationsModal
+          open={notificationsModalOpen}
+          currentUserId={user?.uid ?? null}
+          isOwner
+          hasActiveParty={Boolean(activePartyId)}
+          partyNotifications={notifications}
+          globalNotifications={globalNotifications}
+          onSignIn={() => setAccountModalOpen(true)}
+          onCreateNotification={handleCreateNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onClose={() => setNotificationsModalOpen(false)}
+        />
+        <FriendsModal
+          open={friendsModalOpen}
+          currentUserId={user?.uid ?? null}
+          myFriendCode={myFriendCode}
+          requests={friendRequests}
+          friendProfiles={friendProfiles}
+          onSignIn={() => setAccountModalOpen(true)}
+          onAddByCode={handleAddFriendByCode}
+          onAcceptRequest={handleAcceptFriend}
+          onRemoveRequest={handleRemoveFriend}
+          onCopyCode={() => void handleCopyFriendCode()}
+          onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+          onClose={() => setFriendsModalOpen(false)}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(activeCharacter.theme?.backgroundImage)}
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <HomeBackgroundModal
+          open={homeBgModalOpen}
+          config={homeConfig}
+          adminDisplayName={resolvedDisplayName || 'Admin'}
+          onClose={() => setHomeBgModalOpen(false)}
+          onNotify={showToast}
+        />
+        <SkillCheckOverlay
+          activeCheck={activeSkillCheck}
+          onResolve={handleResolveSkillCheck}
+          onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (appScreen === 'chats') {
+    const ownerChatBg = resolveEffectiveBackground(
+      personalBg,
+      activeCharacter.theme?.backgroundImage ?? null,
+      activeCharacter.theme?.backgroundOverlay ?? 58,
+      'cozy-campfire',
+    );
+    return (
+      <div className={`relative min-h-dvh px-4 py-5 sm:px-6 sm:py-8 ${screenShaking ? 'animate-screen-shake' : ''}`}>
+        <AnimatedBackground
+          imageUrl={ownerChatBg.imageUrl}
+          imageFilter={ownerChatBg.imageFilter}
+          sceneBackdrop={ownerChatBg.sceneBackdrop}
+          overlay={ownerChatBg.overlay}
+          effect={ownerChatBg.effect}
+          bgBlur={personalBg.bgBlur}
+          bgBrightness={personalBg.bgBrightness}
+          intensity={personalBg.animationIntensity}
+        />
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        {user ? (
+          <ChatHubView
+            partyId={activePartyId}
+            partyOwnerId={user.uid}
+            partyOwnerName={resolvedDisplayName || 'Mestre'}
+            currentUserId={user.uid}
+            currentUserName={resolvedDisplayName || 'Mestre'}
+            isOwner={Boolean(activePartyId)}
+            viewers={viewers}
+            chats={ownerChats}
+            directChats={directChats}
+            friends={chatFriends}
+            initialDirectChatId={activeDirectChatId}
+            onClearInitialDirectChat={() => setActiveDirectChatId(null)}
+            onOpenFriends={() => setFriendsModalOpen(true)}
+            onNotify={showToast}
+            onOpenBackground={() => openPersonalModal('bg')}
+            onBack={() => setAppScreen('home')}
+          />
+        ) : (
+          <div className="relative z-10 mx-auto max-w-md theme-card p-6 text-center space-y-4">
+            <h2 className="theme-heading text-lg font-bold">Chats Privados</h2>
+            <p className="text-sm" style={{ color: 'var(--theme-text-muted)' }}>
+              Entre na sua conta para conversar com seus amigos e jogadores por fora da mesa.
+            </p>
+            <div className="flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAppScreen('home')}
+                className="touch-btn theme-btn-ghost h-10 px-4 text-xs font-semibold"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className="touch-btn theme-btn-primary h-10 px-4 text-xs font-bold"
+              >
+                Entrar / Criar Conta
+              </button>
+            </div>
+          </div>
+        )}
+        <FriendsModal
+          open={friendsModalOpen}
+          currentUserId={user?.uid ?? null}
+          myFriendCode={myFriendCode}
+          requests={friendRequests}
+          friendProfiles={friendProfiles}
+          onSignIn={() => setAccountModalOpen(true)}
+          onAddByCode={handleAddFriendByCode}
+          onAcceptRequest={handleAcceptFriend}
+          onRemoveRequest={handleRemoveFriend}
+          onCopyCode={() => void handleCopyFriendCode()}
+          onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+          onClose={() => setFriendsModalOpen(false)}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(activeCharacter.theme?.backgroundImage)}
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <SkillCheckOverlay
+          activeCheck={activeSkillCheck}
+          onResolve={handleResolveSkillCheck}
+          onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const effectiveBg = resolveEffectiveBackground(
+    personalBg,
+    activeCharacter.theme?.backgroundImage ?? null,
+    activeCharacter.theme?.backgroundOverlay ?? 68,
+  );
+  const activeAvatar = activeCharacter.avatar ?? {
+    visualType: 'icon' as const,
+    icon: 'crown' as const,
+    photoDataUrl: null,
+  };
+
+  return (
+    <div className={`relative min-h-dvh pb-safe ${screenShaking ? 'animate-screen-shake' : ''}`}>
+      {hpVignette && (
+        <div
+          key={`vig-${hpVignette.id}`}
+          aria-hidden="true"
+          className={`pointer-events-none fixed inset-0 z-50 ${
+            hpVignette.kind === 'damage'
+              ? 'hp-vignette-damage'
+              : hpVignette.kind === 'shield'
+                ? 'hp-vignette-shield'
+                : 'hp-vignette-heal'
+          }`}
+        />
+      )}
+      <AnimatedBackground
+        imageUrl={effectiveBg.imageUrl}
+        imageFilter={effectiveBg.imageFilter}
+        sceneBackdrop={effectiveBg.sceneBackdrop}
+        overlay={effectiveBg.overlay}
+        effect={effectiveBg.effect}
+        bgBlur={personalBg.bgBlur}
+        bgBrightness={personalBg.bgBrightness}
+        intensity={personalBg.animationIntensity}
+      />
+      <div className="relative z-10 mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
+        {activePreset.id === 'slasher' && (
+          <div
+            className="relative mb-5 h-28 sm:h-36 w-full overflow-hidden rounded-[var(--theme-radius)] border"
+            style={{ borderColor: 'var(--theme-border)' }}
+          >
+            <img
+              src={SLASHER_BANNER_URL}
+              alt="Corredor iluminado por velas de uma capela noturna"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover object-center"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-[#080607] via-[#080607]/45 to-transparent"
+            />
+            <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-3">
+              <span className="theme-heading text-xs sm:text-sm font-semibold tracking-widest text-red-200/95">
+                Acampamento da Capela · Arquivo 1999
+              </span>
+            </div>
+          </div>
+        )}
+
+        <header
+          className="pb-6 border-b"
+          style={{ borderColor: 'var(--theme-divider)' }}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="flex items-end gap-3.5 min-w-0 flex-1">
+              {!isReadOnly ? (
+                <button
+                  type="button"
+                  onClick={() => setThemeModalOpen(true)}
+                  title="Alterar foto ou ícone do personagem"
+                  aria-label="Alterar foto ou ícone do personagem"
+                  className="touch-btn shrink-0 rounded-[var(--theme-radius-sm)] transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2"
+                >
+                  <VisualThumbnail
+                    visualType={activeAvatar.visualType}
+                    icon={activeAvatar.icon}
+                    photoDataUrl={activeAvatar.photoDataUrl}
+                    alt={activeCharacter.name || 'Personagem'}
+                    sizeClass="h-14 w-14 sm:h-16 sm:w-16"
+                  />
+                </button>
+              ) : (
+                <VisualThumbnail
+                  visualType={activeAvatar.visualType}
+                  icon={activeAvatar.icon}
+                  photoDataUrl={activeAvatar.photoDataUrl}
+                  alt={activeCharacter.name || 'Personagem'}
+                  sizeClass="h-14 w-14 sm:h-16 sm:w-16"
+                />
+              )}
+
+              <div className="min-w-0 flex-1">
+                <label
+                  htmlFor="character-name"
+                  className="mb-1.5 flex items-center gap-1.5 text-xs font-medium"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  <span>Personagem</span>
+                  {!isReadOnly && (
+                    <Pencil
+                      className="h-3 w-3"
+                      style={{ color: 'var(--theme-text-subtle)' }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {!isReadOnly && groupName.trim() && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{groupName}</span>
+                    </>
+                  )}
+                </label>
+
+                {isReadOnly ? (
+                  <h1 className="theme-heading text-[26px] sm:text-3xl lg:text-4xl font-bold truncate">
+                    {activeCharacter.name || 'Personagem sem nome'}
+                  </h1>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      id="character-name"
+                      type="text"
+                      value={character.name}
+                      onChange={(e) =>
+                        setCharacter((prev) => ({ ...prev, name: e.target.value }))
+                      }
+                      placeholder="Nome do personagem"
+                      maxLength={60}
+                      className="theme-heading min-w-[180px] flex-1 rounded-[var(--theme-radius-sm)] border border-transparent bg-transparent px-1 -mx-1 py-1 text-[26px] sm:text-3xl lg:text-4xl font-bold outline-none transition-colors focus:px-3 focus:-mx-3 focus:border-[var(--theme-border-strong)] focus:bg-[var(--theme-surface)]"
+                    />
+                    <div
+                      className="theme-card-inset flex items-center gap-1 px-2 py-1 shrink-0"
+                      aria-label="Nível do personagem"
+                    >
+                      <Star
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--theme-accent-text)' }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="text-[11px] font-semibold mr-0.5"
+                        style={{ color: 'var(--theme-text-muted)' }}
+                      >
+                        Nv.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCharacter((prev) => ({
+                            ...prev,
+                            level: clamp((prev.level ?? 1) - 1, 1, 999),
+                          }))
+                        }
+                        disabled={(character.level ?? 1) <= 1}
+                        aria-label="Diminuir nível"
+                        className="touch-btn theme-btn-ghost flex h-7 w-7 items-center justify-center disabled:opacity-35"
+                      >
+                        <Minus className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        max={999}
+                        value={character.level ?? 1}
+                        onChange={(e) => {
+                          const parsed = parseInt(e.target.value, 10);
+                          if (!Number.isNaN(parsed)) {
+                            setCharacter((prev) => ({
+                              ...prev,
+                              level: clamp(parsed, 1, 999),
+                            }));
+                          }
+                        }}
+                        aria-label="Valor do nível"
+                        className="w-10 bg-transparent text-center font-mono text-sm font-bold tabular-nums outline-none"
+                        style={{ color: 'var(--theme-text)' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCharacter((prev) => ({
+                            ...prev,
+                            level: clamp((prev.level ?? 1) + 1, 1, 999),
+                          }))
+                        }
+                        disabled={(character.level ?? 1) >= 999}
+                        aria-label="Aumentar nível"
+                        className="touch-btn theme-btn-ghost flex h-7 w-7 items-center justify-center disabled:opacity-35"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {!isReadOnly && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAppScreen('home')}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <Home className="h-4 w-4" aria-hidden="true" />
+                  <span>Início</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFriendsModalOpen(true)}
+                  aria-label="Abrir amigos e quem está online"
+                  className="touch-btn theme-btn-ghost relative flex h-11 items-center gap-2 px-3 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  <span>Amigos</span>
+                  {(onlineFriendsCount > 0 || pendingFriendRequests > 0) && (
+                    <span
+                      className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
+                      style={{
+                        backgroundColor:
+                          pendingFriendRequests > 0 ? '#ef4444' : '#10b981',
+                      }}
+                    >
+                      {pendingFriendRequests > 0
+                        ? pendingFriendRequests
+                        : onlineFriendsCount}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    handleOpenNotifications();
+                  }}
+                  aria-label="Abrir notificações e eventos"
+                  className="touch-btn theme-btn-ghost relative flex h-11 w-11 items-center justify-center transition-transform active:scale-[0.97]"
+                >
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                  {unreadNotifications > 0 && (
+                    <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                      {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAppScreen('chats')}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                  <span>Chats</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    setSoundboardOpen(true);
+                  }}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  {soundPrefs.enabled ? (
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <VolumeX className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>Sons</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPartyModalOpen(true)}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  {user && activePartyId ? (
+                    <Radio
+                      className="h-4 w-4"
+                      style={{ color: 'var(--theme-accent-text)' }}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Users className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>{user && activePartyId ? 'Ao vivo' : 'Grupo'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStatsModalOpen(true)}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                  <span>Módulos</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openPersonalModal('bg')}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                  <span>Visual</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setThemeModalOpen(true)}
+                  className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <Palette className="h-4 w-4" aria-hidden="true" />
+                  <span>Tema</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Quiet unboxed summary line */}
+          <div
+            className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm"
+            style={{ color: 'var(--theme-text-muted)' }}
+          >
+            <span className="font-mono font-semibold tabular-nums">
+              Nível {activeCharacter.level ?? 1}
+            </span>
+            <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+              ·
+            </span>
+            <span
+              className="font-semibold"
+              style={{ color: activeConditionMeta.color }}
+            >
+              {activeConditionMeta.label}
+            </span>
+            <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+              ·
+            </span>
+            <span
+              className="font-mono tabular-nums"
+              style={{
+                color:
+                  activePossession > 0
+                    ? activePossessionMeta.color
+                    : 'var(--theme-text-muted)',
+              }}
+            >
+              Possessão {activePossession}/5
+            </span>
+            <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+              ·
+            </span>
+            <span className="font-mono tabular-nums">
+              Vida {activeCharacter.hp.current}/{activeCharacter.hp.max}
+              {(activeCharacter.shield ?? 0) > 0 && (
+                <span className="ml-1 text-sky-400">
+                  (+{activeCharacter.shield} Esc.)
+                </span>
+              )}
+            </span>
+            {activeShowMana && (
+              <>
+                <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono tabular-nums">
+                  Mana {activeCharacter.mana.current}/{activeCharacter.mana.max}
+                </span>
+              </>
+            )}
+            <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+              ·
+            </span>
+            <span className="font-mono tabular-nums">
+              Estamina {activeCharacter.stamina.current}/{activeCharacter.stamina.max}
+            </span>
+            <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+              ·
+            </span>
+            <span className="font-mono tabular-nums">
+              Peso {formatWeight(totalWeight)}/{formatWeight(activeCharacter.inventory.maxWeight)} kg
+            </span>
+            <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+              ·
+            </span>
+            <span>{activePreset.name}</span>
+            {!isReadOnly && (
+              <>
+                <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  {user && activePartyId
+                    ? syncStatus === 'syncing'
+                      ? 'Sincronizando...'
+                      : syncStatus === 'error'
+                        ? 'Salvo local (erro ao sincronizar)'
+                        : 'Salvo ao vivo'
+                    : saveMessage}
+                </span>
+              </>
+            )}
+          </div>
+        </header>
+
+        <main className="mt-6 space-y-5 sm:space-y-6">
+          {/* GM Lobby Roster (up to 12) & Turn-based Dice Control */}
+          {!isReadOnly && (
+            <GmLobbyBar
+              roster={roster}
+              activeCharId={activeRosterEntry.id}
+              viewers={viewers}
+              isLive={Boolean(user && activePartyId)}
+              isGlobalAdmin={isGlobalAdmin}
+              skillCheckConfig={skillCheckConfig}
+              diceActivePlayerId={ownerLiveParty?.diceActivePlayerId ?? ''}
+              diceActivePlayerName={ownerLiveParty?.diceActivePlayerName ?? ''}
+              diceStatus={ownerLiveParty?.diceStatus ?? 'idle'}
+              diceLastExpression={ownerLiveParty?.diceLastExpression ?? ''}
+              diceLastTotal={ownerLiveParty?.diceLastTotal ?? 0}
+              diceLastBy={ownerLiveParty?.diceLastBy ?? ''}
+              diceLastFlag={ownerLiveParty?.diceLastFlag ?? ''}
+              onSelectCharacter={setActiveCharId}
+              onAddCharacter={handleAddCharacter}
+              onRemoveCharacter={handleRemoveCharacter}
+              onAssignPlayer={handleAssignPlayer}
+              onGrantDiceTurn={(v) => void handleGrantDiceTurn(v)}
+              onEndDiceTurn={() => void handleEndDiceTurn()}
+              onUpdateSkillCheckConfig={
+                isGlobalAdmin ? handleUpdateSkillCheckConfig : undefined
+              }
+              onTriggerSkillCheck={
+                isGlobalAdmin ? handleTriggerSkillCheck : undefined
+              }
+              onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+              onOpenLobbyPreview={() => setPreviewLobby(true)}
+            />
+          )}
+
+          {/* Primary Vital Meters: HP, Mana (optional), Estamina */}
+          <div
+            className={`grid grid-cols-1 gap-5 ${
+              activeShowMana
+                ? 'md:grid-cols-2 lg:grid-cols-3'
+                : 'md:grid-cols-2'
+            }`}
+          >
+            <StatMeter
+              variant="hp"
+              label="Vida (HP)"
+              current={activeCharacter.hp.current}
+              max={activeCharacter.hp.max}
+              shield={activeCharacter.shield ?? 0}
+              readOnly={isReadOnly}
+              onChangeCurrent={(val) => updateMeterCurrent('hp', val)}
+              onChangeMax={(val) => updateMeterMax('hp', val)}
+              onAdjust={(delta) => adjustMeter('hp', delta)}
+              onChangeShield={handleChangeShield}
+              onAdjustShield={handleAdjustShield}
+              onHpEffect={triggerHpVignette}
+            />
+
+            {activeShowMana && (
+              <StatMeter
+                variant="mana"
+                label="Mana (Energia)"
+                current={activeCharacter.mana.current}
+                max={activeCharacter.mana.max}
+                readOnly={isReadOnly}
+                onChangeCurrent={(val) => updateMeterCurrent('mana', val)}
+                onChangeMax={(val) => updateMeterMax('mana', val)}
+                onAdjust={(delta) => adjustMeter('mana', delta)}
+              />
+            )}
+
+            <div className={activeShowMana ? 'md:col-span-2 lg:col-span-1' : ''}>
+              <StatMeter
+                variant="stamina"
+                label="Estamina"
+                current={activeCharacter.stamina.current}
+                max={activeCharacter.stamina.max}
+                readOnly={isReadOnly}
+                onChangeCurrent={(val) => updateMeterCurrent('stamina', val)}
+                onChangeMax={(val) => updateMeterMax('stamina', val)}
+                onAdjust={(delta) => adjustMeter('stamina', delta)}
+              />
+            </div>
+          </div>
+
+          {/* Character Status, Economy (Dinheiro/Fama) & Possession Level (0..5) */}
+          <StatusPanel
+            condition={activeCondition}
+            possessionLevel={activePossession}
+            money={activeCharacter.money ?? 0}
+            fame={activeCharacter.fame ?? 0}
+            canEditEconomy={isGlobalAdmin && !isReadOnly}
+            readOnly={isReadOnly}
+            onChangeCondition={handleChangeCondition}
+            onChangePossessionLevel={handleChangePossessionLevel}
+            onChangeEconomy={handleChangeActiveEconomy}
+          />
+
+          {/* Editable Attributes Table */}
+          <AttributesPanel
+            attributes={activeCharacter.attributes ?? []}
+            readOnly={isReadOnly}
+            onSaveAttribute={handleSaveAttribute}
+            onUpdateValue={handleUpdateAttributeValue}
+            onRemoveAttribute={handleRemoveAttribute}
+          />
+
+          {/* Survival Trackers (Fome & Sede) + Quick Action (Descanso Longo) */}
+          {(hasSurvivalVisible || !isReadOnly) && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {hasSurvivalVisible && (
+                <div className={isReadOnly ? 'lg:col-span-12' : 'lg:col-span-8'}>
+                  <SurvivalPanel
+                    hunger={activeCharacter.hunger}
+                    thirst={activeCharacter.thirst}
+                    showHunger={activeShowHunger}
+                    showThirst={activeShowThirst}
+                    readOnly={isReadOnly}
+                    onChangeCurrent={(key, val) => updateMeterCurrent(key, val)}
+                    onChangeMax={(key, val) => updateMeterMax(key, val)}
+                    onAdjust={(key, delta) => adjustMeter(key, delta)}
+                  />
+                </div>
+              )}
+
+              {!isReadOnly && (
+                <section
+                  aria-label="Ações rápidas"
+                  className={`theme-card flex flex-col justify-between gap-4 p-5 sm:p-6 ${
+                    hasSurvivalVisible ? 'lg:col-span-4' : 'lg:col-span-12 sm:flex-row sm:items-center'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <span
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)]"
+                      style={{
+                        backgroundColor: 'var(--theme-accent-soft)',
+                        color: 'var(--theme-accent-text)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      <Moon className="h-[18px] w-[18px]" strokeWidth={2} />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="theme-heading text-base font-bold">
+                        Descanso Longo
+                      </h2>
+                      <p
+                        className="mt-0.5 text-sm"
+                        style={{ color: 'var(--theme-text-muted)' }}
+                      >
+                        {isAlreadyFull
+                          ? activeShowMana
+                            ? 'Vida, Mana e Estamina já estão no máximo.'
+                            : 'Vida e Estamina já estão no máximo.'
+                          : activeShowMana
+                            ? 'Restaura Vida, Mana e Estamina ao valor máximo.'
+                            : 'Restaura Vida e Estamina ao valor máximo.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setRestModalOpen(true)}
+                    disabled={isAlreadyFull}
+                    className={`touch-btn theme-btn-primary flex h-12 items-center justify-center gap-2 px-5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.98] ${
+                      hasSurvivalVisible ? 'w-full' : 'w-full sm:w-auto shrink-0'
+                    }`}
+                  >
+                    <Moon className="h-4 w-4" aria-hidden="true" />
+                    {isAlreadyFull ? 'Pontos cheios' : 'Descanso Longo'}
+                  </button>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* Items/Spells & Notes */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7">
+              <InventoryPanel
+                items={activeCharacter.inventory.items}
+                spells={activeCharacter.spells}
+                maxWeight={activeCharacter.inventory.maxWeight}
+                manaCurrent={activeCharacter.mana.current}
+                manaMax={activeCharacter.mana.max}
+                showMana={activeShowMana}
+                readOnly={isReadOnly}
+                onChangeMaxWeight={handleChangeMaxWeight}
+                onSaveItem={handleSaveItem}
+                onUpdateQuantity={handleUpdateItemQuantity}
+                onRemoveItem={handleRemoveItem}
+                onSaveSpell={handleSaveSpell}
+                onCastSpell={handleCastSpell}
+                onRemoveSpell={handleRemoveSpell}
+              />
+            </div>
+
+            <div className="lg:col-span-5">
+              <NotesPanel
+                notes={activeCharacter.notes}
+                readOnly={isReadOnly}
+                onChange={(notes) => setCharacter((prev) => ({ ...prev, notes }))}
+              />
+            </div>
+          </div>
+        </main>
+      </div>
+
+      {/* Modals */}
+      {!isReadOnly && (
+        <>
+          <LongRestModal
+            open={restModalOpen}
+            hpCurrent={character.hp.current}
+            hpMax={character.hp.max}
+            manaCurrent={character.mana.current}
+            manaMax={character.mana.max}
+            staminaCurrent={character.stamina.current}
+            staminaMax={character.stamina.max}
+            showMana={activeShowMana}
+            showHunger={activeShowHunger}
+            showThirst={activeShowThirst}
+            onConfirm={handleConfirmLongRest}
+            onCancel={() => setRestModalOpen(false)}
+          />
+
+          <StatsConfigModal
+            open={statsModalOpen}
+            enabledStats={{
+              mana: activeShowMana,
+              hunger: activeShowHunger,
+              thirst: activeShowThirst,
+            }}
+            onToggleStat={handleToggleStat}
+            onClose={() => setStatsModalOpen(false)}
+          />
+
+          <ThemeModal
+            open={themeModalOpen}
+            theme={character.theme}
+            avatar={activeAvatar}
+            onSelectTheme={handleSelectTheme}
+            onChangeAccent={handleChangeAccent}
+            onChangeBackground={handleChangeBackground}
+            onChangeBackgroundOverlay={handleChangeBackgroundOverlay}
+            onChangeAvatar={handleChangeAvatar}
+            onClose={() => setThemeModalOpen(false)}
+          />
+
+          <PartyModal
+            open={partyModalOpen}
+            user={user}
+            authReady={authReady}
+            activePartyId={activePartyId}
+            groupName={groupName}
+            viewers={viewers}
+            syncStatus={syncStatus}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onChangeGroupName={setGroupName}
+            onCreateLiveParty={handleCreateLiveParty}
+            onDisconnectParty={handleDisconnectParty}
+            onDeleteLiveParty={handleDeleteLiveParty}
+            onJoinByCode={handleJoinByCode}
+            onRemoveViewer={handleRemoveViewer}
+            onOpenPreview={() => setPreviewViewer(true)}
+            onClose={() => setPartyModalOpen(false)}
+          />
+        </>
+      )}
+
+      {/* Floating quick-access Dice Roller button */}
+      <button
+        type="button"
+        onClick={() => setDiceModalOpen(true)}
+        aria-label="Abrir rolador de dados"
+        className="touch-btn theme-btn-primary fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95"
+      >
+        <Dices className="h-5 w-5" aria-hidden="true" />
+        <span>Dados</span>
+      </button>
+
+      <AmbientRainOverlay
+        rainActive={effectiveRain}
+        lightningFlashKey={lightningFlashKey}
+        warmFlashKey={warmFlashKey}
+        jumpscareFlashKey={jumpscareFlashKey}
+        screenEffect={effectiveScreenEffect}
+      />
+
+      {!isReadOnly && (
+        <SoundboardModal
+          open={soundboardOpen}
+          isLive={Boolean(user && activePartyId)}
+          ambientState={ambientState}
+          activeMusic={effectiveMusic}
+          activeScreenEffect={effectiveScreenEffect}
+          onToggleAmbient={handleToggleAmbient}
+          onStopAllAmbient={handleStopAllAmbient}
+          onSelectMusic={handleSelectMusic}
+          onSelectScreenEffect={handleSelectScreenEffect}
+          onTriggerSfx={handleTriggerSfx}
+          onClose={() => setSoundboardOpen(false)}
+        />
+      )}
+
+      <NotificationsModal
+        open={notificationsModalOpen}
+        currentUserId={user?.uid ?? null}
+        isOwner={!isReadOnly}
+        hasActiveParty={Boolean(effectivePartyId)}
+        partyNotifications={notifications}
+        globalNotifications={globalNotifications}
+        onSignIn={() => void handleSignIn()}
+        onCreateNotification={handleCreateNotification}
+        onDeleteNotification={handleDeleteNotification}
+        onClose={() => setNotificationsModalOpen(false)}
+      />
+
+      <FriendsModal
+        open={friendsModalOpen}
+        currentUserId={user?.uid ?? null}
+        myFriendCode={myFriendCode}
+        requests={friendRequests}
+        friendProfiles={friendProfiles}
+        onSignIn={() => void handleSignIn()}
+        onAddByCode={handleAddFriendByCode}
+        onAcceptRequest={handleAcceptFriend}
+        onRemoveRequest={handleRemoveFriend}
+        onCopyCode={() => void handleCopyFriendCode()}
+        onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+        onClose={() => setFriendsModalOpen(false)}
+      />
+
+      <PersonalBackgroundModal
+        open={bgModalOpen}
+        initialTab={bgModalTab}
+        settings={personalBg}
+        fontId={fontId}
+        soundPrefs={soundPrefs}
+        hasTableBackground={Boolean(activeCharacter.theme?.backgroundImage)}
+        onChange={setPersonalBg}
+        onChangeFont={setFontId}
+        onChangeSound={setSoundPrefs}
+        onClose={() => setBgModalOpen(false)}
+      />
+
+      <DiceRollerModal
+        open={diceModalOpen}
+        onRollComplete={user && activePartyId ? handleOwnerRollComplete : undefined}
+        onClose={() => setDiceModalOpen(false)}
+      />
+
+      <AccountProfileModal
+        open={accountModalOpen}
+        user={user}
+        isGlobalAdmin={isGlobalAdmin}
+        userProfile={userProfile}
+        onClose={() => setAccountModalOpen(false)}
+        onNotify={showToast}
+      />
+
+      <SkillCheckOverlay
+        activeCheck={activeSkillCheck}
+        onResolve={handleResolveSkillCheck}
+        onCompleteDisplay={() => setActiveSkillCheck(null)}
+      />
+
+      {/* Ephemeral confirmation toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+          style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

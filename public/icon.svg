@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="75%">
+      <stop offset="0%" stop-color="#221019" />
+      <stop offset="65%" stop-color="#110b12" />
+      <stop offset="100%" stop-color="#090a0e" />
+    </radialGradient>
+    <linearGradient id="shield" x1="256" y1="68" x2="256" y2="444" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#b91c1c" />
+      <stop offset="100%" stop-color="#58101c" />
+    </linearGradient>
+    <linearGradient id="gold" x1="160" y1="120" x2="352" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="50%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#b45309" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <path
+    d="M256 68L404 122V250C404 344 338 412 256 444C174 412 108 344 108 250V122L256 68Z"
+    fill="url(#shield)"
+    stroke="url(#gold)"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <polygon
+    points="256,142 350,196 350,304 256,358 162,304 162,196"
+    fill="rgba(10,10,15,0.55)"
+    stroke="url(#gold)"
+    stroke-width="10"
+    stroke-linejoin="round"
+  />
+  <polygon
+    points="256,162 326,278 186,278"
+    fill="none"
+    stroke="#fde68a"
+    stroke-width="7"
+    stroke-linejoin="round"
+  />
+  <line x1="256" y1="142" x2="256" y2="162" stroke="#fde68a" stroke-width="7" />
+  <line x1="162" y1="196" x2="256" y2="162" stroke="#fde68a" stroke-width="6" />
+  <line x1="350" y1="196" x2="256" y2="162" stroke="#fde68a" stroke-width="6" />
+  <line x1="162" y1="304" x2="186" y2="278" stroke="#fde68a" stroke-width="6" />
+  <line x1="350" y1="304" x2="326" y2="278" stroke="#fde68a" stroke-width="6" />
+  <line x1="256" y1="358" x2="186" y2="278" stroke="#fde68a" stroke-width="6" />
+  <line x1="256" y1="358" x2="326" y2="278" stroke="#fde68a" stroke-width="6" />
+</svg>
