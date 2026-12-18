@@ -919,6 +919,20 @@
           "maxLength": 380000
         },
         "bgOverlay": { "type": "integer" },
+        "activePartyId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional live table party code published to Home so players can join directly."
+        },
+        "activePartyName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional live table display name shown on Home."
+        },
+        "activeLobbyOpen": {
+          "type": "boolean",
+          "description": "Optional live session open/closed flag shown on Home."
+        },
         "updatedByName": {
           "type": "string",
           "minLength": 1,

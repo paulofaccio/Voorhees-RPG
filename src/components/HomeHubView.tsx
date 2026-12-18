@@ -6,8 +6,11 @@ import {
   MessageCircle,
   Radio,
   ScrollText,
+  Settings,
+  Share2,
   ShieldCheck,
   Sparkles,
+  StopCircle,
   Type,
   User as UserIcon,
   UserPlus,
@@ -43,6 +46,11 @@ interface HomeHubViewProps {
   onOpenChats: () => void;
   onOpenSheet: () => void;
   onJoinByCode: (code: string) => void;
+  onInvitePlayers?: () => void;
+  onOpenPartyModal?: () => void;
+  onCreateQuickParty?: () => void;
+  onCloseSession?: () => void;
+  onReopenSession?: () => void;
   onOpenAccount?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -73,11 +81,17 @@ export function HomeHubView({
   onOpenChats,
   onOpenSheet,
   onJoinByCode,
+  onInvitePlayers,
+  onOpenPartyModal,
+  onCreateQuickParty,
+  onCloseSession,
+  onReopenSession,
   onOpenAccount,
   onSignIn,
   onSignOut,
 }: HomeHubViewProps) {
   const [codeDraft, setCodeDraft] = useState('');
+  const [confirmCloseSession, setConfirmCloseSession] = useState(false);
 
   const handleJoinSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -119,11 +133,13 @@ export function HomeHubView({
             <p className="mt-1.5 text-sm" style={{ color: 'var(--theme-text-muted)' }}>
               {hasActiveParty
                 ? !lobbyOpen
-                  ? 'A sessão do lobby está encerrada (salva para a próxima!). Use os chats, amigos e avisos livremente.'
+                  ? 'A sessão da mesa está encerrada (salva para a próxima!). Use os chats, amigos e avisos livremente.'
                   : isOwnerOfParty
-                    ? 'Seu lobby está pronto. Entre na mesa, converse no privado ou edite sua ficha.'
-                    : 'Você está conectado a uma mesa. Converse por fora, veja amigos online ou entre no lobby.'
-                : 'Converse com amigos, veja quem está online ou entre com o código de um lobby.'}
+                    ? 'Sua mesa está pronta. Convide jogadores, gerencie o lobby ou edite a ficha.'
+                    : 'A mesa do Mestre está aberta. Entre no lobby para acompanhar ao vivo ou conversar nos chats.'
+                : isGlobalAdmin
+                  ? 'Abra a mesa ao vivo para convidar jogadores ou edite sua ficha e configure o lobby.'
+                  : 'Aguardando o Mestre abrir a mesa. Você pode conversar nos chats ou entrar pelo código abaixo.'}
             </p>
           </div>
 
@@ -211,8 +227,128 @@ export function HomeHubView({
           </div>
         </header>
 
+        {/* GM Table Controls: Invite & Session Close/Reopen */}
+        {isGlobalAdmin && (
+          <section
+            aria-label="Controle do Mestre"
+            className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-amber-400/35 p-4"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {hasActiveParty
+                    ? lobbyOpen
+                      ? `Mesa ao Vivo · Código ${partyCode}`
+                      : `Sessão Encerrada (Salva) · Código ${partyCode}`
+                    : 'Mesa ainda não publicada ao vivo'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                {hasActiveParty
+                  ? 'Somente sua conta edita a ficha. Os jogadores entram direto pela Central ou pelo link de convite.'
+                  : 'Crie a mesa ao vivo em 1 toque para que os jogadores vejam o botão de entrar e recebam o convite.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onInvitePlayers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onInvitePlayers();
+                  }}
+                  className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
+                >
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {hasActiveParty ? 'Convidar Jogadores' : 'Abrir Mesa e Convidar'}
+                </button>
+              )}
+
+              {!hasActiveParty && onCreateQuickParty && !onInvitePlayers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onCreateQuickParty();
+                  }}
+                  className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
+                >
+                  <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  Abrir Mesa ao Vivo
+                </button>
+              )}
+
+              {onOpenPartyModal && (
+                <button
+                  type="button"
+                  onClick={onOpenPartyModal}
+                  className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+                >
+                  <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                  Grupo
+                </button>
+              )}
+
+              {hasActiveParty && lobbyOpen && onCloseSession && (
+                !confirmCloseSession ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCloseSession(true)}
+                    className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
+                    style={{
+                      backgroundColor: 'var(--danger-bg)',
+                      color: 'var(--danger-text)',
+                      borderColor: 'var(--danger-border)',
+                    }}
+                  >
+                    <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    Encerrar Sessão
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmCloseSession(false);
+                        onCloseSession();
+                      }}
+                      className="touch-btn flex h-10 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
+                    >
+                      Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCloseSession(false)}
+                      className="touch-btn theme-btn-ghost h-10 px-2.5 text-xs font-semibold"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )
+              )}
+
+              {hasActiveParty && !lobbyOpen && onReopenSession && (
+                <button
+                  type="button"
+                  onClick={onReopenSession}
+                  className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+                >
+                  <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  Reabrir Sessão
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
         {/* Main Hub Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            isGlobalAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
@@ -244,18 +380,24 @@ export function HomeHubView({
               <h2 className="theme-heading text-lg font-bold">
                 {hasActiveParty
                   ? lobbyOpen
-                    ? 'Entrar no Lobby'
+                    ? isGlobalAdmin
+                      ? 'Entrar no Lobby'
+                      : 'Entrar na Mesa'
                     : isOwnerOfParty
                       ? 'Gerenciar Lobby (Salvo)'
-                      : 'Lobby Encerrado'
-                  : 'Prévia do Lobby'}
+                      : 'Mesa Encerrada'
+                  : isGlobalAdmin
+                    ? 'Prévia do Lobby'
+                    : 'Aguardando Mesa'}
               </h2>
               <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
                 {hasActiveParty
                   ? lobbyOpen && partyCode
                     ? `Sessão aberta · código ${partyCode.slice(0, 6)}...`
                     : 'Salvo para a próxima sessão. Nenhum dado foi apagado.'
-                  : 'Veja personagens, efeitos e turnos de dado em tempo real.'}
+                  : isGlobalAdmin
+                    ? 'Veja personagens, efeitos e turnos de dado em tempo real.'
+                    : 'Assim que o Mestre abrir a mesa, toque aqui para entrar.'}
               </p>
             </div>
           </button>
@@ -295,30 +437,32 @@ export function HomeHubView({
             </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              soundEngine.unlock();
-              onOpenSheet();
-            }}
-            className="touch-btn theme-card group flex flex-col items-start justify-between gap-4 p-5 text-left transition-all hover:border-[var(--theme-accent)] active:scale-[0.98]"
-          >
-            <span
-              className="flex h-11 w-11 items-center justify-center rounded-[var(--theme-radius-sm)]"
-              style={{
-                backgroundColor: 'var(--theme-surface-inset)',
-                color: 'var(--theme-text)',
+          {isGlobalAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onOpenSheet();
               }}
+              className="touch-btn theme-card group flex flex-col items-start justify-between gap-4 p-5 text-left transition-all hover:border-[var(--theme-accent)] active:scale-[0.98]"
             >
-              <ScrollText className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <div>
-              <h2 className="theme-heading text-lg font-bold">Minha Ficha</h2>
-              <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
-                Edite vida, escudo, atributos, inventário, magias e controle da mesa.
-              </p>
-            </div>
-          </button>
+              <span
+                className="flex h-11 w-11 items-center justify-center rounded-[var(--theme-radius-sm)]"
+                style={{
+                  backgroundColor: 'var(--theme-surface-inset)',
+                  color: 'var(--theme-text)',
+                }}
+              >
+                <ScrollText className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="theme-heading text-lg font-bold">Minha Ficha</h2>
+                <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+                  Edite vida, escudo, atributos, inventário, magias e controle da mesa.
+                </p>
+              </div>
+            </button>
+          )}
         </div>
 
         {/* Join by Code Bar */}

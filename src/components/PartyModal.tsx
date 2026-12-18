@@ -7,6 +7,8 @@ import {
   LogIn,
   LogOut,
   Radio,
+  Share2,
+  StopCircle,
   Trash2,
   Users,
   X,
@@ -23,6 +25,7 @@ interface PartyModalProps {
   user: User | null;
   authReady: boolean;
   activePartyId: string | null;
+  lobbyOpen?: boolean;
   groupName: string;
   viewers: LiveViewer[];
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error';
@@ -30,6 +33,9 @@ interface PartyModalProps {
   onSignOut: () => Promise<void>;
   onChangeGroupName: (name: string) => void;
   onCreateLiveParty: (name: string) => Promise<void>;
+  onShareInvite?: () => Promise<void>;
+  onCloseSession?: () => Promise<void>;
+  onReopenSession?: () => Promise<void>;
   onDisconnectParty: () => void;
   onDeleteLiveParty: () => Promise<void>;
   onJoinByCode: (code: string) => void;
@@ -43,6 +49,7 @@ export function PartyModal({
   user,
   authReady,
   activePartyId,
+  lobbyOpen = true,
   groupName,
   viewers,
   syncStatus,
@@ -50,6 +57,9 @@ export function PartyModal({
   onSignOut,
   onChangeGroupName,
   onCreateLiveParty,
+  onShareInvite,
+  onCloseSession,
+  onReopenSession,
   onDisconnectParty,
   onDeleteLiveParty,
   onJoinByCode,
@@ -62,6 +72,7 @@ export function PartyModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmCloseSession, setConfirmCloseSession] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -76,6 +87,7 @@ export function PartyModal({
     if (!open) {
       setErrorMsg(null);
       setConfirmDelete(false);
+      setConfirmCloseSession(false);
       setCopied(false);
     }
   }, [open]);
@@ -401,7 +413,102 @@ export function PartyModal({
                     </>
                   )}
                 </button>
+                {onShareInvite && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onShareInvite()}
+                    className="touch-btn theme-btn-ghost flex h-11 shrink-0 items-center justify-center gap-2 px-4 text-sm font-semibold whitespace-nowrap"
+                  >
+                    <Share2 className="h-4 w-4" aria-hidden="true" />
+                    Compartilhar
+                  </button>
+                )}
               </div>
+
+              {(onCloseSession || onReopenSession) && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[var(--theme-radius-sm)] border p-2.5" style={{ borderColor: 'var(--theme-border)' }}>
+                  <span className="text-xs font-medium" style={{ color: 'var(--theme-text-muted)' }}>
+                    {lobbyOpen ? 'Sessão aberta aos jogadores' : 'Sessão encerrada (lobby salvo)'}
+                  </span>
+                  {lobbyOpen && onCloseSession ? (
+                    !confirmCloseSession ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmCloseSession(true)}
+                        className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
+                        style={{
+                          backgroundColor: 'var(--danger-bg)',
+                          color: 'var(--danger-text)',
+                          borderColor: 'var(--danger-border)',
+                        }}
+                      >
+                        <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Encerrar sessão
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setErrorMsg(null);
+                            try {
+                              await onCloseSession();
+                              setConfirmCloseSession(false);
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Não foi possível encerrar a sessão.',
+                              );
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="touch-btn flex h-9 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmCloseSession(false)}
+                          className="touch-btn theme-btn-ghost h-9 px-2.5 text-xs font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    )
+                  ) : !lobbyOpen && onReopenSession ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setErrorMsg(null);
+                        try {
+                          await onReopenSession();
+                        } catch (err) {
+                          setErrorMsg(
+                            err instanceof Error
+                              ? err.message
+                              : 'Não foi possível reabrir a sessão.',
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="touch-btn theme-btn-primary flex h-9 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+                    >
+                      <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                      Reabrir sessão
+                    </button>
+                  ) : null}
+                </div>
+              )}
 
               <p
                 className="mt-2.5 text-xs leading-relaxed"

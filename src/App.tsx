@@ -19,6 +19,7 @@ import {
   Pencil,
   Plus,
   Radio,
+  Share2,
   SlidersHorizontal,
   Star,
   UserPlus,
@@ -85,6 +86,7 @@ import {
   UserPresenceProfile,
   acceptFriendRequest,
   broadcastOwnerDiceRoll,
+  buildLivePartyInviteLink,
   closeLobbySession,
   createGlobalNotification,
   createLiveParty,
@@ -104,6 +106,7 @@ import {
   grantDiceTurn,
   livePartyToCharacterState,
   parseLivePartyIdFromHash,
+  publishHomeActiveParty,
   registerAsViewer,
   removePartyViewer,
   reopenLobbySession,
@@ -457,7 +460,7 @@ export default function App() {
   const [bgModalOpen, setBgModalOpen] = useState(false);
   const [bgModalTab, setBgModalTab] = useState<'bg' | 'style' | 'font' | 'sound'>('bg');
   const [soundboardOpen, setSoundboardOpen] = useState(false);
-  const [appScreen, setAppScreen] = useState<'sheet' | 'home' | 'chats'>('sheet');
+  const [appScreen, setAppScreen] = useState<'sheet' | 'home' | 'chats'>('home');
   const [viewerScreen, setViewerScreen] = useState<'home' | 'lobby' | 'chats'>('home');
   const [personalBg, setPersonalBg] = useState<PersonalBackgroundSettings>(() =>
     loadPersonalBackground(),
@@ -554,16 +557,21 @@ export default function App() {
   latestPartyIdRef.current = activePartyId;
   latestUserRef.current = user;
 
+  const effectiveWatchPartyId =
+    watchPartyId ??
+    (!isGlobalAdmin && homeConfig.activePartyId ? homeConfig.activePartyId : null);
+
   const isWatchingOwnParty =
-    watchPartyId !== null &&
+    effectiveWatchPartyId !== null &&
     user !== null &&
     watchedParty !== null &&
     watchedParty.ownerId === user.uid;
 
-  const isLiveViewerMode = watchPartyId !== null && !isWatchingOwnParty;
-  const isLegacyReadOnly = sharedSnapshot !== null && watchPartyId === null;
-  const isReadOnly = isLiveViewerMode || isLegacyReadOnly;
+  const isLiveViewerMode = effectiveWatchPartyId !== null && !isWatchingOwnParty;
+  const isLegacyReadOnly = sharedSnapshot !== null && effectiveWatchPartyId === null;
+  const isReadOnly = !isGlobalAdmin || isLiveViewerMode || isLegacyReadOnly;
   const confirmedOwnedPartyId =
+    isGlobalAdmin &&
     user &&
     activePartyId &&
     ownerLiveParty &&
@@ -659,6 +667,31 @@ export default function App() {
     }
   }, [watchPartyId]);
 
+  // Ensure non-admins cannot retain owner state or remain on editable sheet/preview screens
+  useEffect(() => {
+    if (!authReady || isGlobalAdmin) return;
+    if (activePartyId) {
+      setActivePartyId(null);
+      setOwnerLiveParty(null);
+      setViewers([]);
+    }
+    if (previewLobby) setPreviewLobby(false);
+    if (previewViewer) setPreviewViewer(false);
+    if (appScreen === 'sheet') setAppScreen('home');
+  }, [authReady, isGlobalAdmin, activePartyId, previewLobby, previewViewer, appScreen]);
+
+  // Bind activePartyId when global admin opens their own party via #party= link
+  useEffect(() => {
+    if (!authReady || !isGlobalAdmin || !watchPartyId || !watchedParty || !user) return;
+    if (watchedParty.ownerId === user.uid && activePartyId !== watchPartyId) {
+      setActivePartyId(watchPartyId);
+      if (!groupName.trim() && watchedParty.partyName) {
+        setGroupName(watchedParty.partyName);
+      }
+      liveOwnerReady.current = true;
+    }
+  }, [authReady, isGlobalAdmin, watchPartyId, watchedParty, user, activePartyId, groupName]);
+
   // Subscribe to private chats for owner or live viewer
   useEffect(() => {
     if (!authReady || !user || !confirmedOwnedPartyId || isLiveViewerMode) {
@@ -675,18 +708,18 @@ export default function App() {
   }, [authReady, user, confirmedOwnedPartyId, isLiveViewerMode]);
 
   useEffect(() => {
-    if (!authReady || !user || !watchPartyId || !isLiveViewerMode) {
+    if (!authReady || !user || !effectiveWatchPartyId || !isLiveViewerMode) {
       setWatchedChats([]);
       return;
     }
     return subscribeToPartyChats(
-      watchPartyId,
+      effectiveWatchPartyId,
       user.uid,
       false,
       (list) => setWatchedChats(list),
       () => setWatchedChats([]),
     );
-  }, [authReady, user, watchPartyId, isLiveViewerMode]);
+  }, [authReady, user, effectiveWatchPartyId, isLiveViewerMode]);
 
   // Sync live lobby ambient audio loops (8 loops), music tracks, screen effects & SFX triggers
   const liveAudioParty = isLiveViewerMode ? watchedParty : ownerLiveParty;
@@ -856,7 +889,7 @@ export default function App() {
   }, [authReady, user?.uid]);
 
   // Subscribe to Notifications & Events for the active or watched party
-  const effectivePartyId = isLiveViewerMode ? watchPartyId : activePartyId;
+  const effectivePartyId = isLiveViewerMode ? effectiveWatchPartyId : confirmedOwnedPartyId;
   useEffect(() => {
     if (!effectivePartyId) {
       setNotifications([]);
@@ -1082,7 +1115,7 @@ export default function App() {
 
   // Auto-discover owner's saved or active party after Google Sign-In
   useEffect(() => {
-    if (!authReady || !user || activePartyId || watchPartyId) return;
+    if (!authReady || !user || !isGlobalAdmin || activePartyId || watchPartyId) return;
     let cancelled = false;
     void findMyOwnedParties(user.uid)
       .then((parties) => {
@@ -1100,11 +1133,60 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, activePartyId, watchPartyId, groupName]);
+  }, [authReady, user, isGlobalAdmin, activePartyId, watchPartyId, groupName]);
 
-  // Subscribe to live party when watching via #party=CODE
+  // Publish GM's active table to homeConfig so players find & join it automatically
+  const lastPublishedHomeRef = useRef<string>('');
   useEffect(() => {
-    if (!watchPartyId) {
+    if (
+      !authReady ||
+      !user ||
+      !isGlobalAdmin ||
+      !confirmedOwnedPartyId ||
+      !ownerLiveParty
+    ) {
+      return;
+    }
+    const targetId = confirmedOwnedPartyId;
+    const targetName = (
+      ownerLiveParty.partyName ||
+      groupName.trim() ||
+      'Mesa de RPG'
+    ).slice(0, 60);
+    const targetOpen = ownerLiveParty.lobbyOpen !== false;
+    const sig = `${targetId}|${targetName}|${targetOpen}`;
+    if (
+      homeConfig.activePartyId === targetId &&
+      homeConfig.activePartyName === targetName &&
+      (homeConfig.activeLobbyOpen !== false) === targetOpen
+    ) {
+      lastPublishedHomeRef.current = sig;
+      return;
+    }
+    if (lastPublishedHomeRef.current === sig) return;
+    lastPublishedHomeRef.current = sig;
+    void publishHomeActiveParty({
+      partyId: targetId,
+      partyName: targetName,
+      lobbyOpen: targetOpen,
+      currentConfig: homeConfig,
+      updatedByName: user.displayName || 'Mestre',
+    }).catch(() => {
+      lastPublishedHomeRef.current = '';
+    });
+  }, [
+    authReady,
+    user,
+    isGlobalAdmin,
+    confirmedOwnedPartyId,
+    ownerLiveParty,
+    groupName,
+    homeConfig,
+  ]);
+
+  // Subscribe to live party when watching via #party=CODE or GM's published home table
+  useEffect(() => {
+    if (!effectiveWatchPartyId) {
       setWatchedParty(null);
       setWatchedItems([]);
       setWatchedSpells([]);
@@ -1119,7 +1201,7 @@ export default function App() {
     setWatchMissing(false);
     setWatchError(null);
 
-    const unsub = subscribeToLiveParty(watchPartyId, {
+    const unsub = subscribeToLiveParty(effectiveWatchPartyId, {
       onParty: (partyDoc) => {
         setWatchLoading(false);
         if (!partyDoc) {
@@ -1151,7 +1233,7 @@ export default function App() {
     });
 
     return unsub;
-  }, [watchPartyId]);
+  }, [effectiveWatchPartyId]);
 
   // Notify viewer immediately when the GM grants them a dice roll
   useEffect(() => {
@@ -1196,12 +1278,12 @@ export default function App() {
 
   // Subscribe to viewers list for signed-in viewer inside the lobby
   useEffect(() => {
-    if (!isLiveViewerMode || !watchPartyId || !user) {
+    if (!isLiveViewerMode || !effectiveWatchPartyId || !user) {
       setWatchedViewers([]);
       return;
     }
     const unsub = subscribeToPartyViewers(
-      watchPartyId,
+      effectiveWatchPartyId,
       (list) => {
         setWatchedViewers(list);
         setViewerJoined(list.some((v) => v.viewerId === user.uid));
@@ -1211,7 +1293,7 @@ export default function App() {
       },
     );
     return unsub;
-  }, [isLiveViewerMode, watchPartyId, user]);
+  }, [isLiveViewerMode, effectiveWatchPartyId, user]);
 
   // Verify activePartyId exists & belongs to current user, and subscribe to dice turns
   useEffect(() => {
@@ -1721,29 +1803,84 @@ export default function App() {
   };
 
   const handleCloseSession = async () => {
-    if (!activePartyId) return;
+    if (!isGlobalAdmin || !user) {
+      setAccountModalOpen(true);
+      showToast('Entre com a conta do Mestre para encerrar a sessão.');
+      return;
+    }
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) {
+      showToast('Nenhuma mesa ativa encontrada para encerrar.');
+      return;
+    }
+    const partyLabel =
+      groupName.trim() ||
+      ownerLiveParty?.partyName ||
+      watchedParty?.partyName ||
+      'Lobby de RPG';
     try {
       await closeLobbySession(
-        activePartyId,
-        ownerLiveParty?.lobbyClosedSeq ?? 0,
-        groupName.trim() || ownerLiveParty?.partyName || 'Lobby de RPG',
+        targetPartyId,
+        ownerLiveParty?.lobbyClosedSeq ?? watchedParty?.lobbyClosedSeq ?? 0,
+        partyLabel,
       );
+      lastPublishedHomeRef.current = `${targetPartyId}|${partyLabel}|false`;
+      void publishHomeActiveParty({
+        partyId: targetPartyId,
+        partyName: partyLabel,
+        lobbyOpen: false,
+        currentConfig: homeConfig,
+        updatedByName: user.displayName || 'Mestre',
+      }).catch(() => {});
       showToast('Sessão encerrada! Os jogadores saíram, mas o lobby continua salvo.');
-    } catch {
-      showToast('Não foi possível encerrar a sessão.');
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível encerrar a sessão.',
+      );
     }
   };
 
   const handleReopenSession = async () => {
-    if (!activePartyId) return;
+    if (!isGlobalAdmin || !user) {
+      setAccountModalOpen(true);
+      showToast('Entre com a conta do Mestre para reabrir a sessão.');
+      return;
+    }
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) {
+      showToast('Nenhuma mesa salva encontrada para reabrir.');
+      return;
+    }
+    const partyLabel =
+      groupName.trim() ||
+      ownerLiveParty?.partyName ||
+      watchedParty?.partyName ||
+      'Lobby de RPG';
     try {
-      await reopenLobbySession(
-        activePartyId,
-        groupName.trim() || ownerLiveParty?.partyName || 'Lobby de RPG',
-      );
+      await reopenLobbySession(targetPartyId, partyLabel);
+      lastPublishedHomeRef.current = `${targetPartyId}|${partyLabel}|true`;
+      void publishHomeActiveParty({
+        partyId: targetPartyId,
+        partyName: partyLabel,
+        lobbyOpen: true,
+        currentConfig: homeConfig,
+        updatedByName: user.displayName || 'Mestre',
+      }).catch(() => {});
       showToast('Sessão reaberta! Os jogadores já podem entrar.');
-    } catch {
-      showToast('Não foi possível reabrir a sessão.');
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível reabrir a sessão.',
+      );
     }
   };
 
@@ -1888,9 +2025,9 @@ export default function App() {
       showToast('Dinheiro e Fama atualizados!');
       return;
     }
-    if (watchPartyId) {
+    if (effectiveWatchPartyId) {
       await updateLobbyCharacterEconomy(
-        watchPartyId,
+        effectiveWatchPartyId,
         charId,
         safeMoney,
         safeFame,
@@ -2017,8 +2154,12 @@ export default function App() {
   };
 
   const handleCreateLiveParty = async (partyName: string) => {
-    const newId = await createLiveParty(partyName, character);
-    setGroupName(partyName);
+    if (!isGlobalAdmin) {
+      throw new Error('Apenas a conta do Mestre pode criar uma mesa ao vivo.');
+    }
+    const cleanName = partyName.trim() || 'Mesa de RPG';
+    const newId = await createLiveParty(cleanName, character);
+    setGroupName(cleanName);
     setActivePartyId(newId);
     setSyncStatus('synced');
     liveOwnerReady.current = true;
@@ -2026,7 +2167,103 @@ export default function App() {
     roster.forEach((entry, idx) => {
       void upsertRemoteLobbyCharacter(newId, entry, idx).catch(() => {});
     });
-    showToast('Lobby ao vivo criado! Copie o link para convidar até 12 jogadores.');
+    lastPublishedHomeRef.current = `${newId}|${cleanName}|true`;
+    void publishHomeActiveParty({
+      partyId: newId,
+      partyName: cleanName,
+      lobbyOpen: true,
+      currentConfig: homeConfig,
+      updatedByName: user?.displayName || 'Mestre',
+    }).catch(() => {});
+    showToast('Mesa ao vivo criada! Agora os jogadores podem entrar e você pode convidá-los.');
+  };
+
+  const handleCreateQuickParty = async () => {
+    if (!isGlobalAdmin || !user) {
+      setAccountModalOpen(true);
+      showToast('Entre com a conta do Mestre para abrir a mesa ao vivo.');
+      return;
+    }
+    try {
+      await handleCreateLiveParty(
+        groupName.trim() || character.name.trim() || 'Mesa de RPG',
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível abrir a mesa ao vivo.',
+      );
+    }
+  };
+
+  const handleInvitePlayers = async () => {
+    if (!isGlobalAdmin || !user) {
+      setAccountModalOpen(true);
+      showToast('Entre com sua conta de Mestre para convidar jogadores.');
+      return;
+    }
+    let targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) {
+      try {
+        const cleanName = groupName.trim() || character.name.trim() || 'Mesa de RPG';
+        targetPartyId = await createLiveParty(cleanName, character);
+        setGroupName(cleanName);
+        setActivePartyId(targetPartyId);
+        setSyncStatus('synced');
+        liveOwnerReady.current = true;
+        roster.forEach((entry, idx) => {
+          void upsertRemoteLobbyCharacter(targetPartyId!, entry, idx).catch(() => {});
+        });
+        lastPublishedHomeRef.current = `${targetPartyId}|${cleanName}|true`;
+        void publishHomeActiveParty({
+          partyId: targetPartyId,
+          partyName: cleanName,
+          lobbyOpen: true,
+          currentConfig: homeConfig,
+          updatedByName: user.displayName || 'Mestre',
+        }).catch(() => {});
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível abrir a mesa para convidar.',
+        );
+        return;
+      }
+    }
+    const inviteUrl = buildLivePartyInviteLink(targetPartyId);
+    const tableLabel =
+      groupName.trim() || ownerLiveParty?.partyName || 'Mesa de RPG';
+    let shared = false;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Convite · ${tableLabel}`,
+          text: `Entre na minha mesa "${tableLabel}" (código: ${targetPartyId})`,
+          url: inviteUrl,
+        });
+        shared = true;
+      } catch {
+        // Ignore user cancel or share failure and fall back to clipboard copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      showToast(
+        shared
+          ? `Convite enviado! Código ${targetPartyId} copiado.`
+          : `Link de convite copiado! Código: ${targetPartyId}`,
+      );
+    } catch {
+      if (!shared) {
+        setPartyModalOpen(true);
+        showToast(`Código da mesa: ${targetPartyId}`);
+      }
+    }
   };
 
   const handleDisconnectParty = () => {
@@ -2040,6 +2277,14 @@ export default function App() {
   const handleDeleteLiveParty = async () => {
     if (!activePartyId) return;
     await deleteLiveParty(activePartyId);
+    lastPublishedHomeRef.current = '||true';
+    void publishHomeActiveParty({
+      partyId: '',
+      partyName: '',
+      lobbyOpen: true,
+      currentConfig: homeConfig,
+      updatedByName: user?.displayName || 'Mestre',
+    }).catch(() => {});
     setActivePartyId(null);
     setViewers([]);
     setOwnerLiveParty(null);
@@ -2056,7 +2301,7 @@ export default function App() {
   };
 
   const handleViewerConfirmPresence = async () => {
-    if (!watchPartyId) return;
+    if (!effectiveWatchPartyId) return;
     if (watchedParty?.lobbyOpen === false) {
       showToast('Esta sessão foi encerrada pelo Mestre. Aguarde ele reabrir!');
       return;
@@ -2064,17 +2309,17 @@ export default function App() {
     try {
       if (!auth.currentUser) {
         setAccountModalOpen(true);
-        showToast('Entre ou crie uma conta para confirmar presença no lobby.');
+        showToast('Entre ou crie uma conta para confirmar presença na mesa.');
         return;
       }
-      const seat = await registerAsViewer(watchPartyId);
+      const seat = await registerAsViewer(effectiveWatchPartyId);
       setViewerJoined(true);
-      showToast(`Você entrou no lobby (Vaga #${seat}/12).`);
+      showToast(`Você entrou na mesa (Vaga #${seat}/12).`);
     } catch (err) {
       showToast(
         err instanceof Error
           ? err.message
-          : 'Não foi possível entrar no lobby agora.',
+          : 'Não foi possível entrar na mesa agora.',
       );
     }
   };
@@ -2214,14 +2459,14 @@ export default function App() {
   };
 
   const handleViewerRollComplete = (result: DiceRollResult) => {
-    if (!user || !watchPartyId || !watchedParty) return;
+    if (!user || !effectiveWatchPartyId || !watchedParty) return;
     const flag = result.isCritSuccess
       ? 'crit'
       : result.isCritFailure
         ? 'fail'
         : '';
     void submitTurnDiceRoll(
-      watchPartyId,
+      effectiveWatchPartyId,
       {
         expression: result.expression,
         total: result.total,
@@ -2668,7 +2913,7 @@ export default function App() {
             className="touch-btn theme-btn-primary mt-5 inline-flex h-11 items-center gap-2 px-5 text-sm font-semibold"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Voltar à minha ficha
+            Voltar ao início
           </button>
         </div>
       </div>
@@ -2812,7 +3057,7 @@ export default function App() {
             hasActiveParty
             lobbyOpen={watchedLobbyOpen}
             partyName={watchedParty.partyName}
-            partyCode={watchPartyId}
+            partyCode={effectiveWatchPartyId}
             chatCount={watchedChats.length + directChats.length}
             unreadNotifications={unreadNotifications}
             onlineFriendsCount={onlineFriendsCount}
@@ -2852,8 +3097,8 @@ export default function App() {
           <NotificationsModal
             open={notificationsModalOpen}
             currentUserId={user?.uid ?? null}
-            isOwner={false}
-            hasActiveParty={Boolean(watchPartyId)}
+            isOwner={isGlobalAdmin}
+            hasActiveParty={Boolean(effectiveWatchPartyId)}
             partyNotifications={notifications}
             globalNotifications={globalNotifications}
             onSignIn={() => setAccountModalOpen(true)}
@@ -2944,7 +3189,7 @@ export default function App() {
           />
           {user ? (
             <ChatHubView
-              partyId={watchPartyId}
+              partyId={effectiveWatchPartyId}
               partyOwnerId={watchedParty.ownerId}
               partyOwnerName={watchedParty.ownerName}
               currentUserId={user.uid}
@@ -3066,9 +3311,14 @@ export default function App() {
           onOpenChats={() => setViewerScreen('chats')}
           onOpenNotifications={handleOpenNotifications}
           onOpenFriends={() => setFriendsModalOpen(true)}
+          onInvitePlayers={isGlobalAdmin ? () => void handleInvitePlayers() : undefined}
+          onCloseSession={isGlobalAdmin ? () => void handleCloseSession() : undefined}
+          onReopenSession={isGlobalAdmin ? () => void handleReopenSession() : undefined}
           onConfirmPresence={() => void handleViewerConfirmPresence()}
           onOpenDice={() => setDiceModalOpen(true)}
-          onEndOwnTurn={() => void handleEndDiceTurn(watchPartyId ?? undefined)}
+          onEndOwnTurn={() =>
+            void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
+          }
           onInspectCharacter={(char) => setViewerInspectChar(char)}
           onAdjustCharacterEconomy={
             isGlobalAdmin ? handleAdjustLobbyCharacterEconomy : undefined
@@ -3085,8 +3335,8 @@ export default function App() {
         <NotificationsModal
           open={notificationsModalOpen}
           currentUserId={user?.uid ?? null}
-          isOwner={false}
-          hasActiveParty={Boolean(watchPartyId)}
+          isOwner={isGlobalAdmin}
+          hasActiveParty={Boolean(effectiveWatchPartyId)}
           partyNotifications={notifications}
           globalNotifications={globalNotifications}
           onSignIn={() => setAccountModalOpen(true)}
@@ -3127,7 +3377,9 @@ export default function App() {
           lockReason={viewerLockReason}
           showEndTurn={isMyDiceTurn}
           onRollComplete={handleViewerRollComplete}
-          onEndOwnTurn={() => void handleEndDiceTurn(watchPartyId ?? undefined)}
+          onEndOwnTurn={() =>
+            void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
+          }
           onClose={() => setDiceModalOpen(false)}
         />
         <AccountProfileModal
@@ -3184,7 +3436,7 @@ export default function App() {
     );
   }
 
-  if (previewLobby) {
+  if (previewLobby && isGlobalAdmin) {
     const previewParty: LivePartyDoc = ownerLiveParty ?? {
       partyId: activePartyId ?? 'previa',
       ownerId: user?.uid ?? 'owner',
@@ -3284,6 +3536,7 @@ export default function App() {
           onOpenNotifications={handleOpenNotifications}
           onOpenFriends={() => setFriendsModalOpen(true)}
           onOpenSoundboard={() => setSoundboardOpen(true)}
+          onInvitePlayers={() => void handleInvitePlayers()}
           onCloseSession={activePartyId ? () => void handleCloseSession() : undefined}
           onReopenSession={activePartyId ? () => void handleReopenSession() : undefined}
           onConfirmPresence={() => {}}
@@ -3326,7 +3579,7 @@ export default function App() {
         <NotificationsModal
           open={notificationsModalOpen}
           currentUserId={user?.uid ?? null}
-          isOwner
+          isOwner={isGlobalAdmin}
           hasActiveParty={Boolean(activePartyId)}
           partyNotifications={notifications}
           globalNotifications={globalNotifications}
@@ -3394,7 +3647,7 @@ export default function App() {
     );
   }
 
-  if (previewViewer) {
+  if (previewViewer && isGlobalAdmin) {
     return (
       <div className={screenShaking ? 'animate-screen-shake' : ''}>
         <AmbientRainOverlay
@@ -3439,135 +3692,6 @@ export default function App() {
     );
   }
 
-  if (appScreen === 'home') {
-    const ownerHubBg = resolveHomeHubBackground(
-      homeConfig,
-      personalBg,
-      activeCharacter.theme?.backgroundImage ?? null,
-      activeCharacter.theme?.backgroundOverlay ?? 58,
-    );
-    return (
-      <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
-        <AnimatedBackground
-          imageUrl={ownerHubBg.imageUrl}
-          imageFilter={ownerHubBg.imageFilter}
-          sceneBackdrop={ownerHubBg.sceneBackdrop}
-          overlay={ownerHubBg.overlay}
-          effect={ownerHubBg.effect}
-          bgBlur={personalBg.bgBlur}
-          bgBrightness={personalBg.bgBrightness}
-          intensity={personalBg.animationIntensity}
-        />
-        <AmbientRainOverlay
-          rainActive={effectiveRain}
-          lightningFlashKey={lightningFlashKey}
-          warmFlashKey={warmFlashKey}
-          jumpscareFlashKey={jumpscareFlashKey}
-          screenEffect={effectiveScreenEffect}
-        />
-        <HomeHubView
-          userDisplayName={resolvedDisplayName}
-          userPhotoUrl={resolvedPhotoUrl}
-          isGlobalAdmin={isGlobalAdmin}
-          hasActiveParty={Boolean(activePartyId)}
-          lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
-          partyName={groupName.trim() || 'Ficha de Status RPG'}
-          partyCode={activePartyId}
-          chatCount={ownerChats.length + directChats.length}
-          unreadNotifications={unreadNotifications}
-          onlineFriendsCount={onlineFriendsCount}
-          pendingFriendRequests={pendingFriendRequests}
-          isOwnerOfParty={Boolean(activePartyId)}
-          soundPrefs={soundPrefs}
-          onToggleSound={handleToggleSound}
-          onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
-          onOpenBackground={() => openPersonalModal('bg')}
-          onOpenEditHomeBackground={
-            isGlobalAdmin ? () => setHomeBgModalOpen(true) : undefined
-          }
-          onOpenFonts={() => openPersonalModal('font')}
-          onOpenNotifications={handleOpenNotifications}
-          onOpenFriends={() => setFriendsModalOpen(true)}
-          onEnterLobby={() => setPreviewLobby(true)}
-          onOpenChats={() => setAppScreen('chats')}
-          onOpenSheet={() => setAppScreen('sheet')}
-          onJoinByCode={handleJoinByCode}
-          onOpenAccount={() => setAccountModalOpen(true)}
-          onSignIn={() => setAccountModalOpen(true)}
-          onSignOut={() => void handleSignOut()}
-        />
-        <NotificationsModal
-          open={notificationsModalOpen}
-          currentUserId={user?.uid ?? null}
-          isOwner
-          hasActiveParty={Boolean(activePartyId)}
-          partyNotifications={notifications}
-          globalNotifications={globalNotifications}
-          onSignIn={() => setAccountModalOpen(true)}
-          onCreateNotification={handleCreateNotification}
-          onDeleteNotification={handleDeleteNotification}
-          onClose={() => setNotificationsModalOpen(false)}
-        />
-        <FriendsModal
-          open={friendsModalOpen}
-          currentUserId={user?.uid ?? null}
-          myFriendCode={myFriendCode}
-          requests={friendRequests}
-          friendProfiles={friendProfiles}
-          onSignIn={() => setAccountModalOpen(true)}
-          onAddByCode={handleAddFriendByCode}
-          onAcceptRequest={handleAcceptFriend}
-          onRemoveRequest={handleRemoveFriend}
-          onCopyCode={() => void handleCopyFriendCode()}
-          onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
-          onClose={() => setFriendsModalOpen(false)}
-        />
-        <PersonalBackgroundModal
-          open={bgModalOpen}
-          initialTab={bgModalTab}
-          settings={personalBg}
-          fontId={fontId}
-          soundPrefs={soundPrefs}
-          hasTableBackground={Boolean(activeCharacter.theme?.backgroundImage)}
-          onChange={setPersonalBg}
-          onChangeFont={setFontId}
-          onChangeSound={setSoundPrefs}
-          onClose={() => setBgModalOpen(false)}
-        />
-        <AccountProfileModal
-          open={accountModalOpen}
-          user={user}
-          isGlobalAdmin={isGlobalAdmin}
-          userProfile={userProfile}
-          onClose={() => setAccountModalOpen(false)}
-          onNotify={showToast}
-        />
-        <HomeBackgroundModal
-          open={homeBgModalOpen}
-          config={homeConfig}
-          adminDisplayName={resolvedDisplayName || 'Admin'}
-          onClose={() => setHomeBgModalOpen(false)}
-          onNotify={showToast}
-        />
-        <SkillCheckOverlay
-          activeCheck={activeSkillCheck}
-          onResolve={handleResolveSkillCheck}
-          onCompleteDisplay={() => setActiveSkillCheck(null)}
-        />
-        {toast && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
-            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
-          >
-            {toast}
-          </div>
-        )}
-      </div>
-    );
-  }
-
   if (appScreen === 'chats') {
     const ownerChatBg = resolveEffectiveBackground(
       personalBg,
@@ -3596,14 +3720,14 @@ export default function App() {
         />
         {user ? (
           <ChatHubView
-            partyId={activePartyId}
+            partyId={isGlobalAdmin ? activePartyId : null}
             partyOwnerId={user.uid}
             partyOwnerName={resolvedDisplayName || 'Mestre'}
             currentUserId={user.uid}
             currentUserName={resolvedDisplayName || 'Mestre'}
-            isOwner={Boolean(activePartyId)}
+            isOwner={Boolean(isGlobalAdmin && activePartyId)}
             viewers={viewers}
-            chats={ownerChats}
+            chats={isGlobalAdmin ? ownerChats : []}
             directChats={directChats}
             friends={chatFriends}
             initialDirectChatId={activeDirectChatId}
@@ -3671,6 +3795,194 @@ export default function App() {
           onClose={() => setAccountModalOpen(false)}
           onNotify={showToast}
         />
+        <SkillCheckOverlay
+          activeCheck={activeSkillCheck}
+          onResolve={handleResolveSkillCheck}
+          onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (appScreen === 'home' || !isGlobalAdmin) {
+    const ownerHubBg = resolveHomeHubBackground(
+      homeConfig,
+      personalBg,
+      activeCharacter.theme?.backgroundImage ?? null,
+      activeCharacter.theme?.backgroundOverlay ?? 58,
+    );
+    return (
+      <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
+        <AnimatedBackground
+          imageUrl={ownerHubBg.imageUrl}
+          imageFilter={ownerHubBg.imageFilter}
+          sceneBackdrop={ownerHubBg.sceneBackdrop}
+          overlay={ownerHubBg.overlay}
+          effect={ownerHubBg.effect}
+          bgBlur={personalBg.bgBlur}
+          bgBrightness={personalBg.bgBrightness}
+          intensity={personalBg.animationIntensity}
+        />
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        <HomeHubView
+          userDisplayName={resolvedDisplayName}
+          userPhotoUrl={resolvedPhotoUrl}
+          isGlobalAdmin={isGlobalAdmin}
+          hasActiveParty={isGlobalAdmin ? Boolean(activePartyId) : Boolean(homeConfig.activePartyId)}
+          lobbyOpen={
+            isGlobalAdmin
+              ? ownerLiveParty
+                ? ownerLiveParty.lobbyOpen !== false
+                : true
+              : homeConfig.activeLobbyOpen !== false
+          }
+          partyName={
+            isGlobalAdmin
+              ? groupName.trim() || 'Ficha de Status RPG'
+              : homeConfig.activePartyName || 'Ficha de Status RPG'
+          }
+          partyCode={isGlobalAdmin ? activePartyId : homeConfig.activePartyId || null}
+          chatCount={isGlobalAdmin ? ownerChats.length + directChats.length : directChats.length}
+          unreadNotifications={unreadNotifications}
+          onlineFriendsCount={onlineFriendsCount}
+          pendingFriendRequests={pendingFriendRequests}
+          isOwnerOfParty={Boolean(isGlobalAdmin && activePartyId)}
+          soundPrefs={soundPrefs}
+          onToggleSound={handleToggleSound}
+          onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
+          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenEditHomeBackground={
+            isGlobalAdmin ? () => setHomeBgModalOpen(true) : undefined
+          }
+          onOpenFonts={() => openPersonalModal('font')}
+          onOpenNotifications={handleOpenNotifications}
+          onOpenFriends={() => setFriendsModalOpen(true)}
+          onEnterLobby={() => {
+            if (isGlobalAdmin) {
+              setPreviewLobby(true);
+              return;
+            }
+            if (!homeConfig.activePartyId) {
+              showToast('Aguarde o Mestre abrir a mesa ou cole um código abaixo.');
+              return;
+            }
+            handleJoinByCode(homeConfig.activePartyId);
+            setViewerScreen('lobby');
+          }}
+          onOpenChats={() => setAppScreen('chats')}
+          onOpenSheet={() => {
+            if (isGlobalAdmin) {
+              setAppScreen('sheet');
+            }
+          }}
+          onJoinByCode={handleJoinByCode}
+          onInvitePlayers={isGlobalAdmin ? () => void handleInvitePlayers() : undefined}
+          onOpenPartyModal={isGlobalAdmin ? () => setPartyModalOpen(true) : undefined}
+          onCreateQuickParty={isGlobalAdmin ? () => void handleCreateQuickParty() : undefined}
+          onCloseSession={
+            isGlobalAdmin && activePartyId ? () => void handleCloseSession() : undefined
+          }
+          onReopenSession={
+            isGlobalAdmin && activePartyId ? () => void handleReopenSession() : undefined
+          }
+          onOpenAccount={() => setAccountModalOpen(true)}
+          onSignIn={() => setAccountModalOpen(true)}
+          onSignOut={() => void handleSignOut()}
+        />
+        <NotificationsModal
+          open={notificationsModalOpen}
+          currentUserId={user?.uid ?? null}
+          isOwner={isGlobalAdmin}
+          hasActiveParty={Boolean(activePartyId)}
+          partyNotifications={notifications}
+          globalNotifications={globalNotifications}
+          onSignIn={() => setAccountModalOpen(true)}
+          onCreateNotification={handleCreateNotification}
+          onDeleteNotification={handleDeleteNotification}
+          onClose={() => setNotificationsModalOpen(false)}
+        />
+        <FriendsModal
+          open={friendsModalOpen}
+          currentUserId={user?.uid ?? null}
+          myFriendCode={myFriendCode}
+          requests={friendRequests}
+          friendProfiles={friendProfiles}
+          onSignIn={() => setAccountModalOpen(true)}
+          onAddByCode={handleAddFriendByCode}
+          onAcceptRequest={handleAcceptFriend}
+          onRemoveRequest={handleRemoveFriend}
+          onCopyCode={() => void handleCopyFriendCode()}
+          onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+          onClose={() => setFriendsModalOpen(false)}
+        />
+        <PersonalBackgroundModal
+          open={bgModalOpen}
+          initialTab={bgModalTab}
+          settings={personalBg}
+          fontId={fontId}
+          soundPrefs={soundPrefs}
+          hasTableBackground={Boolean(activeCharacter.theme?.backgroundImage)}
+          onChange={setPersonalBg}
+          onChangeFont={setFontId}
+          onChangeSound={setSoundPrefs}
+          onClose={() => setBgModalOpen(false)}
+        />
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <HomeBackgroundModal
+          open={homeBgModalOpen}
+          config={homeConfig}
+          adminDisplayName={resolvedDisplayName || 'Admin'}
+          onClose={() => setHomeBgModalOpen(false)}
+          onNotify={showToast}
+        />
+        {isGlobalAdmin && (
+          <PartyModal
+            open={partyModalOpen}
+            user={user}
+            authReady={authReady}
+            activePartyId={activePartyId}
+            lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
+            groupName={groupName}
+            viewers={viewers}
+            syncStatus={syncStatus}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onChangeGroupName={setGroupName}
+            onCreateLiveParty={handleCreateLiveParty}
+            onShareInvite={handleInvitePlayers}
+            onCloseSession={activePartyId ? handleCloseSession : undefined}
+            onReopenSession={activePartyId ? handleReopenSession : undefined}
+            onDisconnectParty={handleDisconnectParty}
+            onDeleteLiveParty={handleDeleteLiveParty}
+            onJoinByCode={handleJoinByCode}
+            onRemoveViewer={handleRemoveViewer}
+            onOpenPreview={() => setPreviewViewer(true)}
+            onClose={() => setPartyModalOpen(false)}
+          />
+        )}
         <SkillCheckOverlay
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
@@ -3967,6 +4279,15 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => void handleInvitePlayers()}
+                  className="touch-btn theme-btn-primary flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Convidar</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setPartyModalOpen(true)}
                   className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
                 >
@@ -4108,6 +4429,7 @@ export default function App() {
               activeCharId={activeRosterEntry.id}
               viewers={viewers}
               isLive={Boolean(user && activePartyId)}
+              lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
               isGlobalAdmin={isGlobalAdmin}
               skillCheckConfig={skillCheckConfig}
               diceActivePlayerId={ownerLiveParty?.diceActivePlayerId ?? ''}
@@ -4131,6 +4453,10 @@ export default function App() {
               }
               onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
               onOpenLobbyPreview={() => setPreviewLobby(true)}
+              onInvitePlayers={() => void handleInvitePlayers()}
+              onOpenPartyModal={() => setPartyModalOpen(true)}
+              onCloseSession={activePartyId ? () => void handleCloseSession() : undefined}
+              onReopenSession={activePartyId ? () => void handleReopenSession() : undefined}
             />
           )}
 
@@ -4355,6 +4681,7 @@ export default function App() {
             user={user}
             authReady={authReady}
             activePartyId={activePartyId}
+            lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
             groupName={groupName}
             viewers={viewers}
             syncStatus={syncStatus}
@@ -4362,6 +4689,9 @@ export default function App() {
             onSignOut={handleSignOut}
             onChangeGroupName={setGroupName}
             onCreateLiveParty={handleCreateLiveParty}
+            onShareInvite={handleInvitePlayers}
+            onCloseSession={activePartyId ? handleCloseSession : undefined}
+            onReopenSession={activePartyId ? handleReopenSession : undefined}
             onDisconnectParty={handleDisconnectParty}
             onDeleteLiveParty={handleDeleteLiveParty}
             onJoinByCode={handleJoinByCode}
@@ -4410,7 +4740,7 @@ export default function App() {
       <NotificationsModal
         open={notificationsModalOpen}
         currentUserId={user?.uid ?? null}
-        isOwner={!isReadOnly}
+        isOwner={isGlobalAdmin}
         hasActiveParty={Boolean(effectivePartyId)}
         partyNotifications={notifications}
         globalNotifications={globalNotifications}

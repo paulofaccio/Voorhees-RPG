@@ -144,6 +144,9 @@ export interface HomeConfigDoc {
   presetId: string;
   bgImage: string;
   bgOverlay: number;
+  activePartyId?: string;
+  activePartyName?: string;
+  activeLobbyOpen?: boolean;
   updatedByName: string;
   updatedAt?: Timestamp;
 }
@@ -153,6 +156,9 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   presetId: '',
   bgImage: '',
   bgOverlay: 42,
+  activePartyId: '',
+  activePartyName: '',
+  activeLobbyOpen: true,
   updatedByName: 'Admin',
 };
 
@@ -515,7 +521,10 @@ export async function createLiveParty(
   character: CharacterState,
 ): Promise<string> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Entre na sua conta para criar um grupo ao vivo.');
+  if (!user) throw new Error('Entre com sua conta para criar uma mesa ao vivo.');
+  if (!isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode criar ou editar a mesa.');
+  }
 
   const partyId = generatePartyCode();
   const partyPath = `parties/${partyId}`;
@@ -1671,7 +1680,12 @@ export async function closeLobbySession(
   partyName: string,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) return;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Entre com a conta administradora para encerrar a sessão.');
+  }
+  if (!isValidPartyCode(partyId)) {
+    throw new Error('Nenhuma mesa ativa encontrada para encerrar.');
+  }
   const path = `parties/${partyId}`;
   try {
     const [viewersSnap, seatsSnap] = await Promise.all([
@@ -1690,15 +1704,19 @@ export async function closeLobbySession(
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 
+  try {
     await createPartyNotification(partyId, {
       title: 'Sessão encerrada',
-      message: `O lobby "${partyName.slice(0, 50)}" foi encerrado por hoje, mas continua salvo com todos os personagens e chats para a próxima sessão!`,
+      message: `O lobby "${(partyName || 'Mesa de RPG').slice(0, 50)}" foi encerrado por hoje, mas continua salvo com todos os personagens e chats para a próxima sessão!`,
       kind: 'session',
       eventDate: '',
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+  } catch {
+    // Notification is best-effort and must not fail session closure
   }
 }
 
@@ -1707,21 +1725,31 @@ export async function reopenLobbySession(
   partyName: string,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) return;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Entre com a conta administradora para reabrir a sessão.');
+  }
+  if (!isValidPartyCode(partyId)) {
+    throw new Error('Nenhuma mesa ativa encontrada para reabrir.');
+  }
   const path = `parties/${partyId}`;
   try {
     await updateDoc(doc(db, 'parties', partyId), {
       lobbyOpen: true,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+
+  try {
     await createPartyNotification(partyId, {
       title: 'Sessão aberta!',
-      message: `O lobby "${partyName.slice(0, 50)}" foi reaberto pelo Mestre. Você já pode entrar novamente!`,
+      message: `O lobby "${(partyName || 'Mesa de RPG').slice(0, 50)}" foi reaberto pelo Mestre. Você já pode entrar novamente!`,
       kind: 'session',
       eventDate: 'Agora',
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+  } catch {
+    // Notification is best-effort and must not fail session reopen
   }
 }
 
@@ -1833,8 +1861,8 @@ export async function createGlobalNotification(payload: {
   imageUrl?: string;
 }): Promise<string> {
   const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Entre na sua conta para enviar notificações para todos.');
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode enviar notificações globais.');
   }
   const notifId = `gntf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const path = `appNotifications/${notifId}`;
@@ -1842,7 +1870,7 @@ export async function createGlobalNotification(payload: {
     await setDoc(doc(db, 'appNotifications', notifId), {
       id: notifId,
       authorUid: user.uid,
-      authorName: (user.displayName || 'Jogador').slice(0, 80),
+      authorName: (user.displayName || 'Mestre').slice(0, 80),
       kind: payload.kind,
       title: payload.title.trim().slice(0, 80),
       message: payload.message.trim().slice(0, 400),
@@ -1858,7 +1886,7 @@ export async function createGlobalNotification(payload: {
 
 export async function deleteGlobalNotification(notifId: string): Promise<void> {
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || !isGlobalAdminUser(user)) return;
   const safeId = sanitizeRemoteId(notifId);
   const path = `appNotifications/${safeId}`;
   try {
@@ -1961,6 +1989,14 @@ export function subscribeToHomeConfig(
         presetId: typeof data.presetId === 'string' ? data.presetId.slice(0, 64) : '',
         bgImage: safeHomeBgImageUrl(data.bgImage),
         bgOverlay: clamp(data.bgOverlay ?? 42, 20, 90),
+        activePartyId:
+          typeof data.activePartyId === 'string' && isValidPartyCode(data.activePartyId)
+            ? data.activePartyId
+            : '',
+        activePartyName:
+          typeof data.activePartyName === 'string' ? data.activePartyName.slice(0, 60) : '',
+        activeLobbyOpen:
+          typeof data.activeLobbyOpen === 'boolean' ? data.activeLobbyOpen : true,
         updatedByName:
           typeof data.updatedByName === 'string' && data.updatedByName.trim()
             ? data.updatedByName.slice(0, 80)
@@ -1985,25 +2021,83 @@ export async function updateHomeConfig(payload: {
   presetId?: string;
   bgImage?: string;
   bgOverlay: number;
+  activePartyId?: string;
+  activePartyName?: string;
+  activeLobbyOpen?: boolean;
   updatedByName?: string;
 }): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
-    throw new Error('Apenas a conta administradora pode editar o fundo da tela inicial.');
+    throw new Error('Apenas a conta administradora pode editar a tela inicial.');
   }
   const path = 'appConfig/home';
   try {
+    let existingPartyId = '';
+    let existingPartyName = '';
+    let existingLobbyOpen = true;
+    if (payload.activePartyId === undefined) {
+      const snap = await getDoc(doc(db, 'appConfig', 'home'));
+      if (snap.exists()) {
+        const prev = snap.data() as Partial<HomeConfigDoc>;
+        existingPartyId =
+          typeof prev.activePartyId === 'string' && isValidPartyCode(prev.activePartyId)
+            ? prev.activePartyId
+            : '';
+        existingPartyName =
+          typeof prev.activePartyName === 'string' ? prev.activePartyName.slice(0, 60) : '';
+        existingLobbyOpen =
+          typeof prev.activeLobbyOpen === 'boolean' ? prev.activeLobbyOpen : true;
+      }
+    }
+    const nextPartyId =
+      payload.activePartyId !== undefined
+        ? isValidPartyCode(payload.activePartyId)
+          ? payload.activePartyId
+          : ''
+        : existingPartyId;
+    const nextPartyName =
+      payload.activePartyName !== undefined
+        ? payload.activePartyName.trim().slice(0, 60)
+        : existingPartyName;
+    const nextLobbyOpen =
+      payload.activeLobbyOpen !== undefined ? payload.activeLobbyOpen : existingLobbyOpen;
+
     await setDoc(doc(db, 'appConfig', 'home'), {
       bgMode: payload.bgMode,
       presetId: (payload.presetId ?? '').trim().slice(0, 64),
       bgImage: safeHomeBgImageUrl(payload.bgImage),
       bgOverlay: clamp(payload.bgOverlay, 20, 90),
+      activePartyId: nextPartyId,
+      activePartyName: nextPartyName,
+      activeLobbyOpen: nextLobbyOpen,
       updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function publishHomeActiveParty(payload: {
+  partyId: string;
+  partyName: string;
+  lobbyOpen: boolean;
+  currentConfig?: HomeConfigDoc;
+  updatedByName?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) return;
+  const base = payload.currentConfig ?? DEFAULT_HOME_CONFIG;
+  return updateHomeConfig({
+    bgMode: base.bgMode,
+    presetId: base.presetId,
+    bgImage: base.bgImage,
+    bgOverlay: base.bgOverlay,
+    activePartyId: payload.partyId,
+    activePartyName: payload.partyName,
+    activeLobbyOpen: payload.lobbyOpen,
+    updatedByName: payload.updatedByName || user.displayName || 'Admin',
+  });
 }
 
 export async function resetHomeConfig(updatedByName?: string): Promise<void> {

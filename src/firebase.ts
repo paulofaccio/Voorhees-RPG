@@ -112,6 +112,9 @@ export function formatAuthErrorMessage(err: unknown): string {
   ) {
     return 'Apelido ou senha incorretos.';
   }
+  if (code === 'auth/unauthorized-domain') {
+    return 'Este endereço do site ainda não foi autorizado no Firebase Console (Authentication → Configurações → Domínios autorizados).';
+  }
   if (code === 'auth/popup-closed-by-user') {
     return 'Login com Google cancelado.';
   }

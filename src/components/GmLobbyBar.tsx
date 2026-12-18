@@ -4,7 +4,9 @@ import {
   Eye,
   Play,
   Plus,
+  Radio,
   RotateCw,
+  Share2,
   Shield,
   ShieldCheck,
   Star,
@@ -34,6 +36,7 @@ interface GmLobbyBarProps {
   activeCharId: string;
   viewers: LiveViewer[];
   isLive: boolean;
+  lobbyOpen?: boolean;
   isGlobalAdmin?: boolean;
   skillCheckConfig?: SkillCheckConfigDoc;
   diceActivePlayerId: string;
@@ -76,6 +79,10 @@ interface GmLobbyBarProps {
     speed?: SkillCheckSpeed,
   ) => void;
   onOpenLobbyPreview: () => void;
+  onInvitePlayers?: () => void;
+  onOpenPartyModal?: () => void;
+  onCloseSession?: () => void;
+  onReopenSession?: () => void;
 }
 
 export function GmLobbyBar({
@@ -83,6 +90,7 @@ export function GmLobbyBar({
   activeCharId,
   viewers,
   isLive,
+  lobbyOpen = true,
   isGlobalAdmin = false,
   skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
   diceActivePlayerId,
@@ -102,9 +110,14 @@ export function GmLobbyBar({
   onTriggerSkillCheck,
   onTestSkillCheck,
   onOpenLobbyPreview,
+  onInvitePlayers,
+  onOpenPartyModal,
+  onCloseSession,
+  onReopenSession,
 }: GmLobbyBarProps) {
   const [scPrompt, setScPrompt] = useState(skillCheckConfig.prompt);
   const [scBusy, setScBusy] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
 
   useEffect(() => {
     setScPrompt(skillCheckConfig.prompt);
@@ -128,7 +141,78 @@ export function GmLobbyBar({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isGlobalAdmin && onInvitePlayers && (
+            <button
+              type="button"
+              onClick={onInvitePlayers}
+              className="touch-btn theme-btn-primary flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {isLive ? 'Convidar' : 'Abrir e Convidar'}
+            </button>
+          )}
+
+          {isGlobalAdmin && !isLive && onOpenPartyModal && !onInvitePlayers && (
+            <button
+              type="button"
+              onClick={onOpenPartyModal}
+              className="touch-btn theme-btn-primary flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              Abrir ao vivo
+            </button>
+          )}
+
+          {isGlobalAdmin && isLive && lobbyOpen && onCloseSession && (
+            !confirmClose ? (
+              <button
+                type="button"
+                onClick={() => setConfirmClose(true)}
+                className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--danger-bg)',
+                  color: 'var(--danger-text)',
+                  borderColor: 'var(--danger-border)',
+                }}
+              >
+                <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                Encerrar sessão
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmClose(false);
+                    onCloseSession();
+                  }}
+                  className="touch-btn flex h-9 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
+                >
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClose(false)}
+                  className="touch-btn theme-btn-ghost h-9 px-2.5 text-xs font-semibold"
+                >
+                  Cancelar
+                </button>
+              </div>
+            )
+          )}
+
+          {isGlobalAdmin && isLive && !lobbyOpen && onReopenSession && (
+            <button
+              type="button"
+              onClick={onReopenSession}
+              className="touch-btn theme-btn-primary flex h-9 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+            >
+              <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+              Reabrir sessão
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenLobbyPreview}

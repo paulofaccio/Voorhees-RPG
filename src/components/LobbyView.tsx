@@ -21,6 +21,7 @@ import {
   Play,
   Plus,
   Radio,
+  Share2,
   Shield,
   ShieldCheck,
   Skull,
@@ -82,6 +83,7 @@ interface LobbyViewProps {
   onOpenNotifications?: () => void;
   onOpenFriends?: () => void;
   onOpenSoundboard?: () => void;
+  onInvitePlayers?: () => void;
   onCloseSession?: () => void;
   onReopenSession?: () => void;
   onConfirmPresence: () => void;
@@ -649,6 +651,7 @@ export function LobbyView({
   onOpenNotifications,
   onOpenFriends,
   onOpenSoundboard,
+  onInvitePlayers,
   onCloseSession,
   onReopenSession,
   onConfirmPresence,
@@ -818,7 +821,17 @@ export function LobbyView({
               <Home className="h-3.5 w-3.5" aria-hidden="true" />
               Início
             </button>
-            {isPreview && lobbyOpen && onCloseSession && (
+            {isGlobalAdmin && onInvitePlayers && (
+              <button
+                type="button"
+                onClick={onInvitePlayers}
+                className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+              >
+                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Convidar
+              </button>
+            )}
+            {isGlobalAdmin && lobbyOpen && onCloseSession && (
               !confirmClose ? (
                 <button
                   type="button"
@@ -855,7 +868,7 @@ export function LobbyView({
                 </div>
               )
             )}
-            {isPreview && !lobbyOpen && onReopenSession && (
+            {isGlobalAdmin && !lobbyOpen && onReopenSession && (
               <button
                 type="button"
                 onClick={onReopenSession}
@@ -865,7 +878,7 @@ export function LobbyView({
                 Reabrir sessão
               </button>
             )}
-            {!isPreview && !viewerJoined && (
+            {!isGlobalAdmin && !isPreview && !viewerJoined && (
               <button
                 type="button"
                 onClick={() => {
@@ -875,14 +888,14 @@ export function LobbyView({
                 className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3.5 text-xs font-semibold whitespace-nowrap"
               >
                 <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                Entrar no lobby
+                Entrar na Mesa
               </button>
             )}
-            {isPreview && (
+            {isGlobalAdmin && (
               <button
                 type="button"
                 onClick={onExit}
-                className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
               >
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                 Editar ficha
@@ -891,7 +904,7 @@ export function LobbyView({
           </div>
         </header>
 
-        {isPreview && !lobbyOpen && (
+        {(isPreview || isGlobalAdmin) && !lobbyOpen && (
           <div
             role="status"
             className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"

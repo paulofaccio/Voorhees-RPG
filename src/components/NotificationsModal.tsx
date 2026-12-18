@@ -232,7 +232,9 @@ export function NotificationsModal({
                 Notificações & Eventos
               </h2>
               <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                Veja avisos e eventos dos jogadores ou envie recados com texto e foto para todos no app.
+                {isOwner
+                  ? 'Veja avisos e eventos ou envie recados com texto e foto para todos no app.'
+                  : 'Acompanhe os avisos, datas de sessão e recados do Mestre.'}
               </p>
             </div>
           </div>
@@ -247,13 +249,14 @@ export function NotificationsModal({
           </button>
         </div>
 
-        {/* Create notification CTA / form (available on Home screen too) */}
-        <div className="mt-4">
-          {!currentUserId ? (
-            <div className="theme-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5">
-              <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                Entre na sua conta para publicar notificações com texto ou fotos.
-              </p>
+        {/* Create notification CTA / form (Admin only) */}
+        {isOwner ? (
+          <div className="mt-4">
+            {!currentUserId ? (
+              <div className="theme-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5">
+                <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                  Entre na sua conta para publicar notificações com texto ou fotos.
+                </p>
               <button
                 type="button"
                 onClick={onSignIn}
@@ -488,9 +491,16 @@ export function NotificationsModal({
                   {submitting ? 'Enviando...' : 'Publicar'}
                 </button>
               </div>
-            </form>
-          )}
-        </div>
+              </form>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 theme-card-inset px-3.5 py-2.5">
+            <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+              Apenas a conta do Mestre pode criar ou remover avisos e eventos.
+            </p>
+          </div>
+        )}
 
         {/* Unified Feed */}
         <div className="mt-4 space-y-2.5">
@@ -498,17 +508,16 @@ export function NotificationsModal({
             <div className="theme-card-inset p-5 text-center space-y-1">
               <p className="text-sm font-semibold">Nenhuma notificação ainda</p>
               <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                Crie um aviso em texto ou com foto acima para todos verem no sininho.
+                {isOwner
+                  ? 'Crie um aviso em texto ou com foto acima para todos verem no sininho.'
+                  : 'Quando o Mestre publicar um aviso ou horário de sessão, aparecerá aqui.'}
               </p>
             </div>
           ) : (
             unifiedList.map((n) => {
               const meta = KIND_META[n.kind] ?? KIND_META.message;
               const Icon = meta.icon;
-              const canDelete =
-                n.scope === 'global'
-                  ? Boolean(currentUserId && n.authorUid === currentUserId)
-                  : isOwner;
+              const canDelete = isOwner;
               return (
                 <article
                   key={`${n.scope}-${n.id}`}

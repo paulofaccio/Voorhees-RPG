@@ -30,7 +30,7 @@ service cloud.firestore {
     }
 
     function isPartyOwner(partyId) {
-      return isSignedIn()
+      return isAdmin()
         && exists(/databases/$(database)/documents/parties/$(partyId))
         && get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid;
     }
@@ -457,11 +457,22 @@ service cloud.firestore {
     // Validation blueprint: HomeConfig
     function isValidHomeConfig(data) {
       return data.keys().hasAll(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
-        && data.keys().hasOnly(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
+        && data.keys().hasOnly([
+          'bgMode', 'presetId', 'bgImage', 'bgOverlay',
+          'activePartyId', 'activePartyName', 'activeLobbyOpen',
+          'updatedByName', 'updatedAt'
+        ])
         && data.bgMode is string && data.bgMode in ['default', 'preset', 'upload', 'url']
         && data.presetId is string && data.presetId.size() <= 64
         && isValidHomeBgUrl(data.bgImage)
         && data.bgOverlay is int && data.bgOverlay >= 20 && data.bgOverlay <= 90
+        && (!('activePartyId' in data) || (
+          data.activePartyId is string
+          && data.activePartyId.size() <= 64
+          && (data.activePartyId.size() == 0 || isValidId(data.activePartyId))
+        ))
+        && (!('activePartyName' in data) || (data.activePartyName is string && data.activePartyName.size() <= 60))
+        && (!('activeLobbyOpen' in data) || data.activeLobbyOpen is bool)
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
         && data.updatedAt is timestamp;
     }
@@ -534,12 +545,12 @@ service cloud.firestore {
     }
 
     match /parties/{partyId} {
-      // Anyone with the exact invite code (partyId) may watch live (no PII stored).
+      // Anyone with the exact invite code (partyId) or published Home table may watch live (no PII stored).
       allow get: if isValidId(partyId);
-      // Prevent scraping/listing other users' parties.
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      // Only admin may list their owned parties.
+      allow list: if isAdmin() && existing().ownerId == request.auth.uid;
 
-      allow create: if isSignedIn()
+      allow create: if isAdmin()
         && isValidId(partyId)
         && isValidParty(incoming(), partyId)
         && incoming().ownerId == request.auth.uid
@@ -554,8 +565,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Party owner can update all mutable sheet and dice-turn fields
-          (existing().ownerId == request.auth.uid
+          // Tier 1: Verified admin owner can update all mutable sheet, lobby, soundboard, and dice-turn fields
+          (isAdmin()
+            && existing().ownerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'ownerName', 'partyName', 'characterName', 'level',
               'themeId', 'customAccent', 'condition', 'possessionLevel',
@@ -594,7 +606,7 @@ service cloud.firestore {
             ]))
         );
 
-      allow delete: if isSignedIn()
+      allow delete: if isAdmin()
         && isValidId(partyId)
         && existing().ownerId == request.auth.uid;
 
@@ -1160,7 +1172,7 @@ service cloud.firestore {
       allow get: if isValidId(notifId);
       allow list: if isSignedIn() || request.auth == null;
 
-      allow create: if isSignedIn()
+      allow create: if isAdmin()
         && isValidId(notifId)
         && isValidGlobalNotification(incoming(), notifId)
         && incoming().authorUid == request.auth.uid
@@ -1168,7 +1180,7 @@ service cloud.firestore {
 
       allow update: if false;
 
-      allow delete: if isSignedIn()
+      allow delete: if isAdmin()
         && isValidId(notifId)
         && existing().authorUid == request.auth.uid;
     }
