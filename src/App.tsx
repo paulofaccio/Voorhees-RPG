@@ -178,6 +178,7 @@ import {
   SkillCheckOverlay,
   SkillCheckResolution,
 } from './components/SkillCheckOverlay';
+import { SkillCheckBroadcastBanner } from './components/SkillCheckBroadcastBanner';
 import {
   EffectiveBackground,
   PersonalBackgroundSettings,
@@ -510,6 +511,9 @@ export default function App() {
   const [homeBgModalOpen, setHomeBgModalOpen] = useState(false);
   const [activeSkillCheck, setActiveSkillCheck] =
     useState<ActiveSkillCheckInstance | null>(null);
+  const [broadcastSkillResults, setBroadcastSkillResults] = useState<
+    SkillCheckResultDoc[]
+  >([]);
 
   const [ownerChats, setOwnerChats] = useState<PartyChatDoc[]>([]);
   const [watchedChats, setWatchedChats] = useState<PartyChatDoc[]>([]);
@@ -543,7 +547,8 @@ export default function App() {
   const prevClosedSeqRef = useRef<number | null>(null);
   const lastSeenSkillCheckSeqRef = useRef<number | null>(null);
   const localSkillCheckKeyRef = useRef(0);
-  const prevTopSkillResultIdRef = useRef<string | null>(null);
+  const seenSkillResultIdsRef = useRef<Set<string> | null>(null);
+  const broadcastSkillTimerRef = useRef<number | null>(null);
   const latestCharacterRef = useRef<CharacterState>(character);
   const latestRosterRef = useRef<LobbyRosterEntry[]>(roster);
   const latestGroupNameRef = useRef<string>(groupName);
@@ -916,13 +921,15 @@ export default function App() {
     if (!effectivePartyId) {
       setSkillCheckConfig(DEFAULT_SKILL_CHECK_CONFIG);
       setSkillCheckResults([]);
+      setBroadcastSkillResults([]);
       lastSeenSkillCheckSeqRef.current = null;
-      prevTopSkillResultIdRef.current = null;
+      seenSkillResultIdsRef.current = null;
       return;
     }
 
     lastSeenSkillCheckSeqRef.current = null;
-    prevTopSkillResultIdRef.current = null;
+    seenSkillResultIdsRef.current = null;
+    setBroadcastSkillResults([]);
 
     const unsubCfg = subscribeToSkillCheckConfig(
       effectivePartyId,
@@ -961,20 +968,31 @@ export default function App() {
       effectivePartyId,
       (list) => {
         setSkillCheckResults(list);
-        const top = list[0];
-        if (prevTopSkillResultIdRef.current === null) {
-          prevTopSkillResultIdRef.current = top ? top.id : '';
+        if (seenSkillResultIdsRef.current === null) {
+          seenSkillResultIdsRef.current = new Set(list.map((r) => r.id));
           return;
         }
-        if (top && top.id !== prevTopSkillResultIdRef.current) {
-          prevTopSkillResultIdRef.current = top.id;
-          const currentUid = latestUserRef.current?.uid ?? '';
-          if (top.playerUid !== currentUid) {
-            showToast(
-              `${top.playerName} ${top.passed ? 'passou na' : 'falhou na'} Skill Check!`,
-            );
-          }
+        const seen = seenSkillResultIdsRef.current;
+        const fresh = list.filter((r) => !seen.has(r.id));
+        if (fresh.length === 0) return;
+
+        fresh.forEach((r) => seen.add(r.id));
+        const currentUid = latestUserRef.current?.uid ?? '';
+        const peerResult = fresh.find((r) => r.playerUid !== currentUid);
+        if (peerResult) {
+          soundEngine.playCue(peerResult.passed ? 'skill_pass' : 'skill_fail');
         }
+        setBroadcastSkillResults((prev) => {
+          const freshIds = new Set(fresh.map((r) => r.id));
+          return [...fresh, ...prev.filter((r) => !freshIds.has(r.id))].slice(0, 6);
+        });
+        if (broadcastSkillTimerRef.current !== null) {
+          window.clearTimeout(broadcastSkillTimerRef.current);
+        }
+        broadcastSkillTimerRef.current = window.setTimeout(() => {
+          setBroadcastSkillResults([]);
+          broadcastSkillTimerRef.current = null;
+        }, 6500);
       },
       () => setSkillCheckResults([]),
     );
@@ -982,6 +1000,10 @@ export default function App() {
     return () => {
       unsubCfg();
       unsubResults();
+      if (broadcastSkillTimerRef.current !== null) {
+        window.clearTimeout(broadcastSkillTimerRef.current);
+        broadcastSkillTimerRef.current = null;
+      }
     };
   }, [effectivePartyId]);
 
@@ -2136,20 +2158,30 @@ export default function App() {
   };
 
   const handleResolveSkillCheck = (res: SkillCheckResolution) => {
-    if (!res.isLocalTest && effectivePartyId && res.seq > 0 && user) {
-      void submitSkillCheckResult(effectivePartyId, {
-        seq: res.seq,
-        mode: res.mode,
-        speed: res.speed,
-        passed: res.passed,
-        reactionMs: res.reactionMs,
-        playerName: resolvedDisplayName || character.name || 'Jogador',
-      }).catch(() => {});
+    if (!res.isLocalTest && effectivePartyId && res.seq > 0) {
+      if (!user) {
+        showToast('Entre na sua conta para registrar seu resultado na mesa!');
+      } else {
+        void submitSkillCheckResult(effectivePartyId, {
+          seq: res.seq,
+          mode: res.mode,
+          speed: res.speed,
+          passed: res.passed,
+          reactionMs: res.reactionMs,
+          playerName: resolvedDisplayName || character.name || 'Jogador',
+        }).catch((err) => {
+          showToast(
+            err instanceof Error && err.message
+              ? err.message
+              : 'Não foi possível enviar o resultado da Skill Check para a mesa.',
+          );
+        });
+      }
     }
     showToast(
       res.passed
-        ? 'Você passou na Skill Check!'
-        : 'Você falhou na Skill Check!',
+        ? 'Você acertou a Skill Check!'
+        : 'Você errou a Skill Check!',
     );
   };
 
@@ -2418,34 +2450,53 @@ export default function App() {
   };
 
   const handleGrantDiceTurn = async (viewer: LiveViewer) => {
-    if (!activePartyId) return;
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) {
+      showToast('Abra uma mesa ao vivo para liberar o dado.');
+      return;
+    }
     try {
-      await grantDiceTurn(activePartyId, viewer.viewerId, viewer.displayName);
+      await grantDiceTurn(targetPartyId, viewer.viewerId, viewer.displayName);
       showToast(`Dado liberado para ${viewer.displayName}!`);
-    } catch {
-      showToast('Não foi possível liberar o dado agora.');
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível liberar o dado agora.',
+      );
     }
   };
 
   const handleEndDiceTurn = async (partyIdOverride?: string) => {
-    const pid = partyIdOverride ?? activePartyId;
+    const pid =
+      partyIdOverride ??
+      confirmedOwnedPartyId ??
+      activePartyId ??
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
     if (!pid) return;
     try {
       await endDiceTurn(pid);
       showToast('Turno encerrado.');
-    } catch {
-      showToast('Não foi possível encerrar o turno.');
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível encerrar o turno.',
+      );
     }
   };
 
-  const handleOwnerRollComplete = (result: DiceRollResult) => {
+  const handleOwnerRollComplete = async (result: DiceRollResult) => {
     if (!user || !activePartyId) return;
     const flag = result.isCritSuccess
       ? 'crit'
       : result.isCritFailure
         ? 'fail'
         : '';
-    void broadcastOwnerDiceRoll(
+    await broadcastOwnerDiceRoll(
       activePartyId,
       {
         expression: result.expression,
@@ -2455,33 +2506,39 @@ export default function App() {
       },
       user.displayName || 'Mestre',
       ownerLiveParty?.diceLastSeq ?? 0,
-    ).catch(() => {});
+    );
   };
 
-  const handleViewerRollComplete = (result: DiceRollResult) => {
-    if (!user || !effectiveWatchPartyId || !watchedParty) return;
+  const handleViewerRollComplete = async (result: DiceRollResult) => {
+    if (!user || !effectiveWatchPartyId || !watchedParty) {
+      throw new Error('Entre na sua conta e conecte-se à mesa para jogar o dado.');
+    }
     const flag = result.isCritSuccess
       ? 'crit'
       : result.isCritFailure
         ? 'fail'
         : '';
-    void submitTurnDiceRoll(
-      effectiveWatchPartyId,
-      {
-        expression: result.expression,
-        total: result.total,
-        breakdown: formatRollBreakdown(result),
-        flag,
-      },
-      user.displayName || 'Jogador',
-      watchedParty.diceLastSeq ?? 0,
-    )
-      .then(() => {
-        showToast('Rolagem enviada para a mesa!');
-      })
-      .catch(() => {
-        showToast('Não foi possível enviar a rolagem.');
-      });
+    try {
+      await submitTurnDiceRoll(
+        effectiveWatchPartyId,
+        {
+          expression: result.expression,
+          total: result.total,
+          breakdown: formatRollBreakdown(result),
+          flag,
+        },
+        resolvedDisplayName || user.displayName || 'Jogador',
+        watchedParty.diceLastSeq ?? 0,
+      );
+      showToast('Rolagem enviada para a mesa!');
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível enviar a rolagem para a mesa.';
+      showToast(msg);
+      throw new Error(msg);
+    }
   };
 
   // Character mutations
@@ -2922,6 +2979,17 @@ export default function App() {
 
   // Single-card unified read-only consultation view OR Lobby view (live viewers, legacy link, or owner preview)
   if (isLiveViewerMode && watchedParty) {
+    const isMyDiceTurn = Boolean(
+      user && watchedParty.diceActivePlayerId === user.uid,
+    );
+    const canViewerRoll =
+      isMyDiceTurn && watchedParty.diceStatus === 'allowed';
+    const viewerLockReason = !user
+      ? 'Entre na sua conta para participar dos dados.'
+      : isMyDiceTurn && watchedParty.diceStatus === 'rolled'
+        ? 'Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar novamente.'
+        : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
+
     if (viewerInspectChar) {
       const liveInspectedChar =
         watchedCharacters.find((c) => c.id === viewerInspectChar.id) ??
@@ -3011,6 +3079,11 @@ export default function App() {
             activeCheck={activeSkillCheck}
             onResolve={handleResolveSkillCheck}
             onCompleteDisplay={() => setActiveSkillCheck(null)}
+          />
+          <SkillCheckBroadcastBanner
+            results={broadcastSkillResults}
+            currentUserId={user?.uid ?? null}
+            onDismiss={() => setBroadcastSkillResults([])}
           />
         </div>
       );
@@ -3148,16 +3221,43 @@ export default function App() {
             onClose={() => setHomeBgModalOpen(false)}
             onNotify={showToast}
           />
+          {canViewerRoll && (
+            <button
+              type="button"
+              onClick={() => setDiceModalOpen(true)}
+              aria-label="Sua vez! Jogar dado"
+              className="animate-turn-glow touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full bg-amber-500 px-5 text-sm font-bold text-zinc-950 shadow-lg transition-transform active:scale-95"
+            >
+              <Dices className="h-5 w-5" aria-hidden="true" />
+              <span>Jogar dado!</span>
+            </button>
+          )}
+          <DiceRollerModal
+            open={diceModalOpen}
+            canRoll={canViewerRoll}
+            lockReason={viewerLockReason}
+            showEndTurn={isMyDiceTurn}
+            onRollComplete={handleViewerRollComplete}
+            onEndOwnTurn={() =>
+              void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
+            }
+            onClose={() => setDiceModalOpen(false)}
+          />
           <SkillCheckOverlay
             activeCheck={activeSkillCheck}
             onResolve={handleResolveSkillCheck}
             onCompleteDisplay={() => setActiveSkillCheck(null)}
           />
+          <SkillCheckBroadcastBanner
+            results={broadcastSkillResults}
+            currentUserId={user?.uid ?? null}
+            onDismiss={() => setBroadcastSkillResults([])}
+          />
           {toast && (
             <div
               role="status"
               aria-live="polite"
-              className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+              className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
               style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
             >
               {toast}
@@ -3253,16 +3353,43 @@ export default function App() {
             onClose={() => setAccountModalOpen(false)}
             onNotify={showToast}
           />
+          {canViewerRoll && (
+            <button
+              type="button"
+              onClick={() => setDiceModalOpen(true)}
+              aria-label="Sua vez! Jogar dado"
+              className="animate-turn-glow touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full bg-amber-500 px-5 text-sm font-bold text-zinc-950 shadow-lg transition-transform active:scale-95"
+            >
+              <Dices className="h-5 w-5" aria-hidden="true" />
+              <span>Jogar dado!</span>
+            </button>
+          )}
+          <DiceRollerModal
+            open={diceModalOpen}
+            canRoll={canViewerRoll}
+            lockReason={viewerLockReason}
+            showEndTurn={isMyDiceTurn}
+            onRollComplete={handleViewerRollComplete}
+            onEndOwnTurn={() =>
+              void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
+            }
+            onClose={() => setDiceModalOpen(false)}
+          />
           <SkillCheckOverlay
             activeCheck={activeSkillCheck}
             onResolve={handleResolveSkillCheck}
             onCompleteDisplay={() => setActiveSkillCheck(null)}
           />
+          <SkillCheckBroadcastBanner
+            results={broadcastSkillResults}
+            currentUserId={user?.uid ?? null}
+            onDismiss={() => setBroadcastSkillResults([])}
+          />
           {toast && (
             <div
               role="status"
               aria-live="polite"
-              className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+              className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
               style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
             >
               {toast}
@@ -3271,17 +3398,6 @@ export default function App() {
         </div>
       );
     }
-
-    const isMyDiceTurn = Boolean(
-      user && watchedParty.diceActivePlayerId === user.uid,
-    );
-    const canViewerRoll =
-      isMyDiceTurn && watchedParty.diceStatus === 'allowed';
-    const viewerLockReason = !user
-      ? 'Clique em "Entrar no lobby" com sua conta para participar dos dados.'
-      : isMyDiceTurn && watchedParty.diceStatus === 'rolled'
-        ? 'Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar novamente.'
-        : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
 
     return (
       <div className={screenShaking ? 'animate-screen-shake' : ''}>
@@ -3330,6 +3446,12 @@ export default function App() {
             isGlobalAdmin ? handleTriggerSkillCheck : undefined
           }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+          onGrantDiceTurn={isGlobalAdmin ? (v) => void handleGrantDiceTurn(v) : undefined}
+          onEndDiceTurn={
+            isGlobalAdmin
+              ? () => void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
+              : undefined
+          }
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -3395,11 +3517,16 @@ export default function App() {
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
         />
+        <SkillCheckBroadcastBanner
+          results={broadcastSkillResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastSkillResults([])}
+        />
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
             style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
           >
             {toast}
@@ -3558,6 +3685,14 @@ export default function App() {
             isGlobalAdmin ? handleTriggerSkillCheck : undefined
           }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+          onGrantDiceTurn={
+            isGlobalAdmin && activePartyId
+              ? (v) => void handleGrantDiceTurn(v)
+              : undefined
+          }
+          onEndDiceTurn={
+            isGlobalAdmin && activePartyId ? () => void handleEndDiceTurn() : undefined
+          }
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -3633,11 +3768,16 @@ export default function App() {
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
         />
+        <SkillCheckBroadcastBanner
+          results={broadcastSkillResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastSkillResults([])}
+        />
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
             style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
           >
             {toast}
@@ -3687,6 +3827,11 @@ export default function App() {
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        <SkillCheckBroadcastBanner
+          results={broadcastSkillResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastSkillResults([])}
         />
       </div>
     );
@@ -3800,11 +3945,16 @@ export default function App() {
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
         />
+        <SkillCheckBroadcastBanner
+          results={broadcastSkillResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastSkillResults([])}
+        />
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
             style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
           >
             {toast}
@@ -3988,11 +4138,16 @@ export default function App() {
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
         />
+        <SkillCheckBroadcastBanner
+          results={broadcastSkillResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastSkillResults([])}
+        />
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
             style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
           >
             {toast}
@@ -4432,6 +4587,7 @@ export default function App() {
               lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
               isGlobalAdmin={isGlobalAdmin}
               skillCheckConfig={skillCheckConfig}
+              skillCheckResults={skillCheckResults}
               diceActivePlayerId={ownerLiveParty?.diceActivePlayerId ?? ''}
               diceActivePlayerName={ownerLiveParty?.diceActivePlayerName ?? ''}
               diceStatus={ownerLiveParty?.diceStatus ?? 'idle'}
@@ -4799,12 +4955,18 @@ export default function App() {
         onCompleteDisplay={() => setActiveSkillCheck(null)}
       />
 
+      <SkillCheckBroadcastBanner
+        results={broadcastSkillResults}
+        currentUserId={user?.uid ?? null}
+        onDismiss={() => setBroadcastSkillResults([])}
+      />
+
       {/* Ephemeral confirmation toast */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-40 -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+          className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
           style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
         >
           {toast}

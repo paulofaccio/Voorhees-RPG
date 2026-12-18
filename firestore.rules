@@ -165,7 +165,7 @@ service cloud.firestore {
         && data.mode is string && data.mode in ['needle', 'tap', 'shrink']
         && (!('speed' in data) || (data.speed is string && data.speed in ['normal', 'fast', 'extreme']))
         && data.passed is bool
-        && data.reactionMs is int && data.reactionMs >= 0 && data.reactionMs <= 2500
+        && data.reactionMs is int && data.reactionMs >= 0 && data.reactionMs <= 5000
         && data.createdAt is timestamp;
     }
 
@@ -982,7 +982,7 @@ service cloud.firestore {
           && isValidSkillCheckResult(incoming(), partyId, resultId)
           && incoming().playerUid == request.auth.uid
           && incoming().createdAt == request.time
-          && (isPartyMember(partyId) || isAdmin());
+          && exists(/databases/$(database)/documents/parties/$(partyId));
 
         allow update: if false;
 

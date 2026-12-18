@@ -7,7 +7,9 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -846,13 +848,16 @@ export async function grantDiceTurn(
   playerName: string,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) return;
+  if (!user || !isValidPartyCode(partyId)) {
+    throw new Error('Entre com sua conta de Mestre para liberar o dado.');
+  }
   const safeUid = sanitizeRemoteId(playerUid);
+  const safePlayerName = (playerName ?? '').trim().slice(0, 80) || 'Jogador';
   const path = `parties/${partyId}`;
   try {
     await updateDoc(doc(db, 'parties', partyId), {
       diceActivePlayerId: safeUid,
-      diceActivePlayerName: safeOwnerName(playerName),
+      diceActivePlayerName: safePlayerName,
       diceStatus: 'allowed',
       updatedAt: serverTimestamp(),
     });
@@ -888,24 +893,58 @@ export async function submitTurnDiceRoll(
   partyId: string,
   roll: TurnRollPayload,
   playerName: string,
-  currentSeq: number,
+  _currentSeq?: number,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) return;
+  if (!user || !isValidPartyCode(partyId)) {
+    throw new Error('Entre na sua conta para jogar o dado na mesa.');
+  }
   const path = `parties/${partyId}`;
-  const nextSeq = clamp((currentSeq ?? 0) + 1, 1, 1000000);
+  const partyRef = doc(db, 'parties', partyId);
+  const safePlayerName =
+    (playerName ?? user.displayName ?? '').trim().slice(0, 80) || 'Jogador';
+  const safeTotal = clamp(Math.round(roll.total), -99999, 99999);
+
   try {
-    await updateDoc(doc(db, 'parties', partyId), {
-      diceStatus: 'rolled',
-      diceLastExpression: roll.expression.slice(0, 60),
-      diceLastTotal: clamp(roll.total, -99999, 99999),
-      diceLastBreakdown: roll.breakdown.slice(0, 240),
-      diceLastBy: safeOwnerName(playerName),
-      diceLastFlag: roll.flag,
-      diceLastSeq: nextSeq,
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(partyRef);
+      if (!snap.exists()) {
+        throw new Error('A mesa não foi encontrada.');
+      }
+      const data = snap.data() as LivePartyDoc;
+      if (data.diceActivePlayerId !== user.uid) {
+        throw new Error('Não é o seu turno de dado no momento.');
+      }
+      if ((data.diceStatus ?? 'idle') !== 'allowed') {
+        throw new Error(
+          'Você já jogou neste turno ou o Mestre ainda não liberou o dado.',
+        );
+      }
+      const freshSeq =
+        typeof data.diceLastSeq === 'number' && Number.isFinite(data.diceLastSeq)
+          ? Math.max(0, Math.round(data.diceLastSeq))
+          : 0;
+      const nextSeq = clamp(freshSeq + 1, 1, 1000000);
+      tx.update(partyRef, {
+        diceStatus: 'rolled',
+        diceLastExpression: (roll.expression || '1d20').slice(0, 60),
+        diceLastTotal: safeTotal,
+        diceLastBreakdown: (roll.breakdown || '').slice(0, 240),
+        diceLastBy: safePlayerName,
+        diceLastFlag: roll.flag,
+        diceLastSeq: nextSeq,
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('A mesa') ||
+        error.message.startsWith('Não é o seu') ||
+        error.message.startsWith('Você já jogou'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -914,21 +953,33 @@ export async function broadcastOwnerDiceRoll(
   partyId: string,
   roll: TurnRollPayload,
   ownerName: string,
-  currentSeq: number,
+  _currentSeq?: number,
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isValidPartyCode(partyId)) return;
   const path = `parties/${partyId}`;
-  const nextSeq = clamp((currentSeq ?? 0) + 1, 1, 1000000);
+  const partyRef = doc(db, 'parties', partyId);
+  const safeTotal = clamp(Math.round(roll.total), -99999, 99999);
+
   try {
-    await updateDoc(doc(db, 'parties', partyId), {
-      diceLastExpression: roll.expression.slice(0, 60),
-      diceLastTotal: clamp(roll.total, -99999, 99999),
-      diceLastBreakdown: roll.breakdown.slice(0, 240),
-      diceLastBy: safeOwnerName(ownerName),
-      diceLastFlag: roll.flag,
-      diceLastSeq: nextSeq,
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(partyRef);
+      if (!snap.exists()) return;
+      const data = snap.data() as LivePartyDoc;
+      const freshSeq =
+        typeof data.diceLastSeq === 'number' && Number.isFinite(data.diceLastSeq)
+          ? Math.max(0, Math.round(data.diceLastSeq))
+          : 0;
+      const nextSeq = clamp(freshSeq + 1, 1, 1000000);
+      tx.update(partyRef, {
+        diceLastExpression: (roll.expression || '1d20').slice(0, 60),
+        diceLastTotal: safeTotal,
+        diceLastBreakdown: (roll.breakdown || '').slice(0, 240),
+        diceLastBy: safeOwnerName(ownerName),
+        diceLastFlag: roll.flag,
+        diceLastSeq: nextSeq,
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2850,7 +2901,11 @@ export function subscribeToSkillCheckResults(
   }
   const path = `parties/${partyId}/skillCheckResults`;
   return onSnapshot(
-    query(collection(db, 'parties', partyId, 'skillCheckResults'), limit(30)),
+    query(
+      collection(db, 'parties', partyId, 'skillCheckResults'),
+      orderBy('createdAt', 'desc'),
+      limit(30),
+    ),
     (snap) => {
       const list = snap.docs
         .map((d) => {
@@ -2862,8 +2917,8 @@ export function subscribeToSkillCheckResults(
         })
         .sort((a, b) => {
           if ((b.seq ?? 0) !== (a.seq ?? 0)) return (b.seq ?? 0) - (a.seq ?? 0);
-          const at = a.createdAt?.toMillis?.() ?? 0;
-          const bt = b.createdAt?.toMillis?.() ?? 0;
+          const at = a.createdAt?.toMillis?.() ?? Date.now();
+          const bt = b.createdAt?.toMillis?.() ?? Date.now();
           return bt - at;
         });
       onResults(list);
@@ -2892,7 +2947,9 @@ export async function submitSkillCheckResult(
   },
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) return;
+  if (!user || !isValidPartyCode(partyId)) {
+    throw new Error('Entre na sua conta para registrar o resultado na mesa.');
+  }
   const safeSeq = clamp(payload.seq, 1, 1000000);
   const resultId = sanitizeRemoteId(`${user.uid}_${safeSeq}`);
   const path = `parties/${partyId}/skillCheckResults/${resultId}`;
@@ -2906,7 +2963,7 @@ export async function submitSkillCheckResult(
       mode: VALID_SKILL_FORMATS.includes(payload.mode) ? payload.mode : 'needle',
       speed: normalizeSkillCheckSpeed(payload.speed),
       passed: Boolean(payload.passed),
-      reactionMs: clamp(Math.round(payload.reactionMs), 0, 2500),
+      reactionMs: clamp(Math.round(payload.reactionMs), 0, 5000),
       createdAt: serverTimestamp(),
     });
   } catch (error) {

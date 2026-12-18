@@ -21,6 +21,7 @@ import {
   Play,
   Plus,
   Radio,
+  RotateCw,
   Share2,
   Shield,
   ShieldCheck,
@@ -121,6 +122,8 @@ interface LobbyViewProps {
     prompt: string,
     speed?: SkillCheckSpeed,
   ) => void;
+  onGrantDiceTurn?: (viewer: LiveViewer) => void;
+  onEndDiceTurn?: () => void;
   onExit: () => void;
 }
 
@@ -662,6 +665,8 @@ export function LobbyView({
   onUpdateSkillCheckConfig,
   onTriggerSkillCheck,
   onTestSkillCheck,
+  onGrantDiceTurn,
+  onEndDiceTurn,
   onExit,
 }: LobbyViewProps) {
   const [confirmClose, setConfirmClose] = useState(false);
@@ -1060,6 +1065,63 @@ export function LobbyView({
           </div>
         )}
 
+        {/* Prominent Skill Check Results Feed */}
+        {skillCheckResults.length > 0 && (
+          <section
+            className="theme-card p-3.5 sm:p-4 space-y-2.5 border border-white/15"
+            aria-label="Resultados de Skill Check"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
+                style={{ color: 'var(--theme-text)' }}
+              >
+                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                Últimas Skill Checks da Mesa
+              </h2>
+              <span className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                Visível para todos
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {skillCheckResults.slice(0, 9).map((res) => (
+                <div
+                  key={res.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    res.passed
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                      : 'border-red-400/40 bg-red-500/15 text-red-100'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {res.passed ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <XCircle className="h-4 w-4 text-red-400 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-bold truncate">{res.playerName}</p>
+                      <p className="text-[10px] opacity-80 tabular-nums">
+                        {res.speed ? `${SKILL_CHECK_SPEED_META[res.speed].shortLabel} · ` : ''}
+                        {(res.reactionMs / 1000).toFixed(2)}s
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                      res.passed
+                        ? 'bg-emerald-500 text-zinc-950'
+                        : 'bg-red-500 text-white'
+                    }`}
+                  >
+                    {res.passed ? 'Acertou' : 'Errou'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Admin-Only Skill Check Control Panel */}
         {isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTestSkillCheck) && (() => {
           const targetMap = new Map<string, string>();
@@ -1379,49 +1441,6 @@ export function LobbyView({
           );
         })()}
 
-        {/* Recent Skill Check Results Feed */}
-        {skillCheckResults.length > 0 && (
-          <section className="theme-card p-3.5 space-y-2" aria-label="Resultados de Skill Check">
-            <div className="flex items-center justify-between">
-              <h2
-                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
-                style={{ color: 'var(--theme-text-muted)' }}
-              >
-                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                Últimas Skill Checks
-              </h2>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {skillCheckResults.slice(0, 8).map((res) => (
-                <span
-                  key={res.id}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold ${
-                    res.passed
-                      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
-                      : 'border-red-400/35 bg-red-500/15 text-red-200'
-                  }`}
-                >
-                  {res.passed ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  ) : (
-                    <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
-                  )}
-                  <span className="truncate max-w-[120px]">{res.playerName}</span>
-                  <span>· {res.passed ? 'Passou!' : 'Falhou!'}</span>
-                  {res.speed && (
-                    <span className="text-[10px] opacity-80 tabular-nums">
-                      ({SKILL_CHECK_SPEED_META[res.speed].shortLabel})
-                    </span>
-                  )}
-                  <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                    {(res.reactionMs / 1000).toFixed(2)}s
-                  </span>
-                </span>
-              ))}
-            </div>
-          </section>
-        )}
-
         {/* Characters Lobby Grid (up to 12) */}
         <section aria-label="Lista de personagens no lobby" className="space-y-3">
           <div className="flex items-center justify-between">
@@ -1463,33 +1482,88 @@ export function LobbyView({
             <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
               Jogadores na mesa ({viewers.length}/{MAX_LOBBY_PLAYERS})
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
               {viewers.map((v) => {
                 const isTurn = activePlayerId === v.viewerId;
+                const isWaitingRoll = isTurn && diceStatus === 'allowed';
+                const hasRolled = isTurn && diceStatus === 'rolled';
                 return (
                   <div
                     key={v.viewerId}
-                    className="theme-card-inset flex items-center gap-2 px-3 py-2 text-xs"
+                    className="theme-card-inset flex items-center justify-between gap-2 px-3 py-2 text-xs"
                     style={
                       isTurn
                         ? { borderColor: 'rgba(245, 158, 11, 0.7)' }
                         : undefined
                     }
                   >
-                    <span
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold"
-                      style={{
-                        backgroundColor: isTurn
-                          ? '#f59e0b'
-                          : 'var(--theme-accent-soft)',
-                        color: isTurn ? '#111827' : 'var(--theme-accent-text)',
-                      }}
-                    >
-                      {v.seatNumber ?? '?'}
-                    </span>
-                    <span className="truncate font-medium" style={{ color: 'var(--theme-text)' }}>
-                      {v.displayName}
-                    </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold"
+                        style={{
+                          backgroundColor: isTurn
+                            ? '#f59e0b'
+                            : 'var(--theme-accent-soft)',
+                          color: isTurn ? '#111827' : 'var(--theme-accent-text)',
+                        }}
+                      >
+                        {v.seatNumber ?? '?'}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold" style={{ color: 'var(--theme-text)' }}>
+                          {v.displayName}
+                        </p>
+                        {isTurn && (
+                          <p className="text-[10px] text-amber-300">
+                            {isWaitingRoll ? 'Pode jogar o dado' : hasRolled ? 'Já rolou neste turno' : ''}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {isGlobalAdmin && !isPreview && onGrantDiceTurn && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isWaitingRoll && onEndDiceTurn ? (
+                          <button
+                            type="button"
+                            onClick={onEndDiceTurn}
+                            className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2 text-[11px] font-semibold"
+                          >
+                            <StopCircle className="h-3 w-3" aria-hidden="true" />
+                            Encerrar
+                          </button>
+                        ) : hasRolled ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onGrantDiceTurn(v)}
+                              className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[11px] font-bold text-zinc-950"
+                            >
+                              <RotateCw className="h-3 w-3" aria-hidden="true" />
+                              De novo
+                            </button>
+                            {onEndDiceTurn && (
+                              <button
+                                type="button"
+                                onClick={onEndDiceTurn}
+                                className="touch-btn theme-btn-ghost flex h-8 items-center px-2 text-[11px] font-semibold"
+                              >
+                                Fim
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onGrantDiceTurn(v)}
+                            className="touch-btn theme-btn-primary flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold"
+                          >
+                            <Dices className="h-3 w-3" aria-hidden="true" />
+                            Liberar dado
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

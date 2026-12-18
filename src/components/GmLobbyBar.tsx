@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   Dices,
   Eye,
   Play,
@@ -14,6 +15,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  XCircle,
   Zap,
 } from 'lucide-react';
 import {
@@ -28,6 +30,7 @@ import {
   SKILL_CHECK_SPEED_META,
   SkillCheckConfigDoc,
   SkillCheckModeSetting,
+  SkillCheckResultDoc,
   SkillCheckSpeed,
 } from '../services/partyService';
 
@@ -39,6 +42,7 @@ interface GmLobbyBarProps {
   lobbyOpen?: boolean;
   isGlobalAdmin?: boolean;
   skillCheckConfig?: SkillCheckConfigDoc;
+  skillCheckResults?: SkillCheckResultDoc[];
   diceActivePlayerId: string;
   diceActivePlayerName: string;
   diceStatus: DiceTurnStatus;
@@ -93,6 +97,7 @@ export function GmLobbyBar({
   lobbyOpen = true,
   isGlobalAdmin = false,
   skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
+  skillCheckResults = [],
   diceActivePlayerId,
   diceActivePlayerName,
   diceStatus,
@@ -862,6 +867,43 @@ export function GmLobbyBar({
                 </button>
               )}
             </div>
+
+            {skillCheckResults.length > 0 && (
+              <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
+                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+                  Últimos resultados na mesa
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {skillCheckResults.slice(0, 6).map((res) => (
+                    <span
+                      key={res.id}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                        res.passed
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                          : 'border-red-400/40 bg-red-500/15 text-red-100'
+                      }`}
+                    >
+                      {res.passed ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                      )}
+                      <span className="truncate max-w-[110px]">{res.playerName}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                          res.passed ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
+                        }`}
+                      >
+                        {res.passed ? 'Acertou' : 'Errou'}
+                      </span>
+                      <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                        {(res.reactionMs / 1000).toFixed(2)}s
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}

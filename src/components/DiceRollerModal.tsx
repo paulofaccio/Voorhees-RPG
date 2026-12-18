@@ -23,7 +23,7 @@ interface DiceRollerModalProps {
   canRoll?: boolean;
   lockReason?: string;
   showEndTurn?: boolean;
-  onRollComplete?: (result: DiceRollResult) => void;
+  onRollComplete?: (result: DiceRollResult) => void | Promise<void>;
   onEndOwnTurn?: () => void;
   onClose: () => void;
 }
@@ -49,9 +49,12 @@ export function DiceRollerModal({
     loadDiceHistory(),
   );
   const [rollAnimKey, setRollAnimKey] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setError(null);
+    setSubmitting(false);
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -65,21 +68,34 @@ export function DiceRollerModal({
 
   if (!open) return null;
 
-  const executeRoll = (expr: string) => {
-    if (!canRoll) return;
+  const executeRoll = async (expr: string) => {
+    if (!canRoll || submitting) return;
     const outcome = rollDiceExpression(expr);
     if (!outcome.ok) {
       setError(outcome.error);
       return;
     }
     setError(null);
-    setExpression(outcome.result.expression);
-    setLastResult(outcome.result);
-    setRollAnimKey((prev) => prev + 1);
-    setHistory((prev) => [outcome.result, ...prev].slice(0, 20));
-    soundEngine.unlock();
-    soundEngine.playCue('dice');
-    onRollComplete?.(outcome.result);
+    setSubmitting(true);
+    try {
+      if (onRollComplete) {
+        await onRollComplete(outcome.result);
+      }
+      setExpression(outcome.result.expression);
+      setLastResult(outcome.result);
+      setRollAnimKey((prev) => prev + 1);
+      setHistory((prev) => [outcome.result, ...prev].slice(0, 20));
+      soundEngine.unlock();
+      soundEngine.playCue('dice');
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível enviar a rolagem para a mesa. Tente novamente.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const buildExpr = (q: number, s: number, m: number) => {
@@ -90,12 +106,12 @@ export function DiceRollerModal({
   const handlePresetClick = (sides: number) => {
     setCustomSides(sides);
     const expr = buildExpr(quantity, sides, modifier);
-    executeRoll(expr);
+    void executeRoll(expr);
   };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    executeRoll(expression);
+    void executeRoll(expression);
   };
 
   const handleChangeQty = (next: number) => {
@@ -294,7 +310,7 @@ export function DiceRollerModal({
           />
           <button
             type="submit"
-            disabled={!canRoll}
+            disabled={!canRoll || submitting}
             className="touch-btn theme-btn-primary flex h-12 shrink-0 items-center gap-2 px-5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97] disabled:opacity-45"
           >
             {canRoll ? (
@@ -302,7 +318,7 @@ export function DiceRollerModal({
             ) : (
               <Lock className="h-4 w-4" aria-hidden="true" />
             )}
-            Rolar
+            {submitting ? 'Enviando...' : 'Rolar'}
           </button>
         </form>
 
@@ -425,7 +441,7 @@ export function DiceRollerModal({
                 <button
                   key={sides}
                   type="button"
-                  disabled={!canRoll}
+                  disabled={!canRoll || submitting}
                   onClick={() => handlePresetClick(sides)}
                   className="touch-btn flex h-12 flex-col items-center justify-center rounded-[var(--theme-radius-sm)] border font-mono text-sm font-bold tabular-nums transition-transform active:scale-95 disabled:opacity-40"
                   style={
@@ -511,8 +527,8 @@ export function DiceRollerModal({
                     </span>
                     <button
                       type="button"
-                      disabled={!canRoll}
-                      onClick={() => executeRoll(item.expression)}
+                      disabled={!canRoll || submitting}
+                      onClick={() => void executeRoll(item.expression)}
                       title={`Rolar ${item.expression} novamente`}
                       aria-label={`Rolar ${item.expression} novamente`}
                       className="touch-btn flex h-8 w-8 items-center justify-center rounded-[var(--theme-radius-sm)] disabled:opacity-35"
