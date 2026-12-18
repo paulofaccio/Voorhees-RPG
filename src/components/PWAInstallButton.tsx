@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Download,
+  RefreshCw,
   Share2,
   Smartphone,
   WifiOff,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { usePWAUpdate } from '../hooks/usePWAUpdate';
 
 export function PWAInstallButton() {
   const {
@@ -20,6 +22,14 @@ export function PWAInstallButton() {
     shareUrl,
     install,
   } = usePWAInstall();
+  const {
+    needRefresh,
+    checking,
+    updating,
+    statusMessage,
+    checkForUpdates,
+    applyUpdate,
+  } = usePWAUpdate();
   const [modalOpen, setModalOpen] = useState(false);
   const [platformTab, setPlatformTab] = useState<'android' | 'ios'>(() =>
     isIOS ? 'ios' : 'android',
@@ -53,7 +63,7 @@ export function PWAInstallButton() {
     try {
       await navigator.share({
         title: 'Ficha de Status RPG',
-        text: 'Abra este link no navegador do celular e toque em Instalar App:',
+        text: 'Abra este link no navegador do celular e toque em Instalar:',
         url: shareUrl,
       });
     } catch {
@@ -110,13 +120,13 @@ export function PWAInstallButton() {
                   <h2 className="theme-heading text-base font-bold truncate">
                     {isInstalled
                       ? 'Enviar App para Amigos'
-                      : 'Instalar no Celular'}
+                      : 'Como Instalar no Celular'}
                   </h2>
                   <p
                     className="text-xs leading-snug"
                     style={{ color: 'var(--theme-text-muted)' }}
                   >
-                    Abre em tela cheia com ícone, sem precisar de Play Store ou App Store.
+                    Cria o ícone na tela e abre em tela cheia sem Play Store.
                   </p>
                 </div>
               </div>
@@ -130,7 +140,27 @@ export function PWAInstallButton() {
               </button>
             </div>
 
-            {/* 1-tap direct install when supported */}
+            {/* 1-tap update ready inside modal */}
+            {needRefresh && (
+              <button
+                type="button"
+                disabled={updating}
+                onClick={() => void applyUpdate()}
+                className="touch-btn theme-btn-primary flex min-h-[44px] w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-bold whitespace-nowrap"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 shrink-0 ${updating ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {updating
+                    ? 'Atualizando...'
+                    : 'Nova Versão — Atualizar em 1 Toque'}
+                </span>
+              </button>
+            )}
+
+            {/* 1-tap direct install when ready */}
             {isInstallable && !isInstalled && (
               <button
                 type="button"
@@ -145,50 +175,145 @@ export function PWAInstallButton() {
               </button>
             )}
 
-            {/* Embedded preview notice */}
-            {isInIframe && !isInstalled && (
-              <p
-                className="text-xs leading-relaxed"
-                style={{ color: 'var(--theme-text-muted)' }}
-              >
-                Você está vendo a prévia dentro do editor. Copie o link abaixo e abra no{' '}
-                <strong style={{ color: 'var(--theme-text)' }}>Chrome</strong> (Android) ou{' '}
-                <strong style={{ color: 'var(--theme-text)' }}>Safari</strong> (iPhone) para instalar no celular.
-              </p>
+            {/* Platform install steps FIRST */}
+            {!isInstalled && (
+              <div className="space-y-3">
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-xl p-1"
+                  style={{ backgroundColor: 'var(--theme-surface-inset)' }}
+                  role="tablist"
+                  aria-label="Instruções por celular"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={platformTab === 'android'}
+                    onClick={() => setPlatformTab('android')}
+                    className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors"
+                    style={
+                      platformTab === 'android'
+                        ? {
+                            backgroundColor: 'var(--theme-accent)',
+                            color: 'var(--theme-accent-contrast)',
+                          }
+                        : { color: 'var(--theme-text-muted)' }
+                    }
+                  >
+                    <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Android (Chrome)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={platformTab === 'ios'}
+                    onClick={() => setPlatformTab('ios')}
+                    className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors"
+                    style={
+                      platformTab === 'ios'
+                        ? {
+                            backgroundColor: 'var(--theme-accent)',
+                            color: 'var(--theme-accent-contrast)',
+                          }
+                        : { color: 'var(--theme-text-muted)' }
+                    }
+                  >
+                    <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>iPhone (Safari)</span>
+                  </button>
+                </div>
+
+                {platformTab === 'android' ? (
+                  <div className="theme-card-inset p-3.5 space-y-2">
+                    <ol
+                      className="space-y-1.5 text-xs leading-relaxed"
+                      style={{ color: 'var(--theme-text-secondary)' }}
+                    >
+                      <li>
+                        1. Toque nos <strong style={{ color: 'var(--theme-text)' }}>3 pontinhos (⋮)</strong> no canto superior direito do Chrome.
+                      </li>
+                      <li>
+                        2. Toque em <strong style={{ color: 'var(--theme-text)' }}>Adicionar à tela inicial</strong> ou <strong style={{ color: 'var(--theme-text)' }}>Instalar aplicativo</strong>.
+                      </li>
+                      <li>
+                        3. Se aparecer duas opções, escolha <strong style={{ color: 'var(--theme-text)' }}>Instalar</strong> (e não &quot;Criar atalho&quot;).
+                      </li>
+                    </ol>
+                    {!isInstallable && !isInIframe && (
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="touch-btn theme-btn-primary mt-1 flex min-h-[40px] w-full items-center justify-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Recarregar para liberar 1-toque</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="theme-card-inset p-3.5">
+                    <ol
+                      className="space-y-1.5 text-xs leading-relaxed"
+                      style={{ color: 'var(--theme-text-secondary)' }}
+                    >
+                      <li>
+                        1. Abra este link no navegador <strong style={{ color: 'var(--theme-text)' }}>Safari</strong>.
+                      </li>
+                      <li>
+                        2. Toque em <strong style={{ color: 'var(--theme-text)' }}>Compartilhar</strong> na barra inferior do Safari.
+                      </li>
+                      <li>
+                        3. Role e toque em <strong style={{ color: 'var(--theme-text)' }}>Adicionar à Tela de Início</strong> e confirme.
+                      </li>
+                    </ol>
+                  </div>
+                )}
+
+                {isInIframe && (
+                  <p
+                    className="text-xs leading-relaxed"
+                    style={{ color: 'var(--theme-text-muted)' }}
+                  >
+                    Você está na prévia do editor. Copie o link abaixo e abra no Chrome ou Safari para instalar no celular.
+                  </p>
+                )}
+              </div>
             )}
 
-            {/* Copy & share link block */}
-            <div className="space-y-2">
+            {/* Secondary friend-share / copy link section */}
+            <div
+              className="border-t pt-3.5 space-y-2"
+              style={{ borderColor: 'var(--theme-divider)' }}
+            >
               <label
                 htmlFor="pwa-share-url"
                 className="block text-xs font-semibold"
-                style={{ color: 'var(--theme-text-secondary)' }}
+                style={{ color: 'var(--theme-text-muted)' }}
               >
-                Link direto para instalar e enviar aos amigos
+                Enviar link do app para os amigos
               </label>
-              <input
-                id="pwa-share-url"
-                type="text"
-                readOnly
-                value={shareUrl}
-                onFocus={(e) => e.currentTarget.select()}
-                className="theme-input h-11 w-full px-3 font-mono text-xs"
-              />
               <div className="flex flex-wrap gap-2">
+                <input
+                  id="pwa-share-url"
+                  type="text"
+                  readOnly
+                  value={shareUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="theme-input h-10 flex-1 min-w-[160px] px-3 font-mono text-xs"
+                />
                 <button
                   type="button"
                   onClick={() => void handleCopyLink()}
-                  className="touch-btn theme-btn-primary flex min-h-[44px] flex-1 items-center justify-center gap-2 px-4 text-xs font-bold whitespace-nowrap"
+                  className="touch-btn theme-btn-ghost flex min-h-[40px] items-center justify-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
                 >
                   {copied ? (
                     <>
-                      <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>Link copiado!</span>
+                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                      <span>Copiado!</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>Copiar Link do App</span>
+                      <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Copiar</span>
                     </>
                   )}
                 </button>
@@ -196,96 +321,100 @@ export function PWAInstallButton() {
                   <button
                     type="button"
                     onClick={() => void handleNativeShare()}
-                    className="touch-btn theme-btn-ghost flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs font-semibold whitespace-nowrap"
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center justify-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
                   >
-                    <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Compartilhar</span>
+                    <Share2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Enviar</span>
                   </button>
                 )}
               </div>
             </div>
-
-            {/* Platform install instructions */}
-            <div
-              className="border-t pt-4 space-y-3"
-              style={{ borderColor: 'var(--theme-divider)' }}
-            >
+            {/* Check for new app version */}
+            {!needRefresh && (
               <div
-                className="grid grid-cols-2 gap-1 rounded-xl p-1"
-                style={{ backgroundColor: 'var(--theme-surface-inset)' }}
-                role="tablist"
-                aria-label="Instruções por celular"
+                className="border-t pt-3 flex flex-wrap items-center justify-between gap-2"
+                style={{ borderColor: 'var(--theme-divider)' }}
               >
+                <span
+                  className="text-xs leading-snug"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  {statusMessage ?? 'Atualizações do site'}
+                </span>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={platformTab === 'android'}
-                  onClick={() => setPlatformTab('android')}
-                  className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors"
-                  style={
-                    platformTab === 'android'
-                      ? {
-                          backgroundColor: 'var(--theme-accent)',
-                          color: 'var(--theme-accent-contrast)',
-                        }
-                      : { color: 'var(--theme-text-muted)' }
-                  }
+                  disabled={checking}
+                  onClick={() => void checkForUpdates()}
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] items-center justify-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap shrink-0"
                 >
-                  <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Android</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={platformTab === 'ios'}
-                  onClick={() => setPlatformTab('ios')}
-                  className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors"
-                  style={
-                    platformTab === 'ios'
-                      ? {
-                          backgroundColor: 'var(--theme-accent)',
-                          color: 'var(--theme-accent-contrast)',
-                        }
-                      : { color: 'var(--theme-text-muted)' }
-                  }
-                >
-                  <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>iPhone / iPad</span>
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 shrink-0 ${checking ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {checking ? 'Verificando...' : 'Verificar atualização'}
+                  </span>
                 </button>
               </div>
-
-              {platformTab === 'android' ? (
-                <ol
-                  className="space-y-1.5 text-xs leading-relaxed"
-                  style={{ color: 'var(--theme-text-secondary)' }}
-                >
-                  <li>1. Abra o link acima no Google Chrome do Android.</li>
-                  <li>
-                    2. Toque no botão <strong style={{ color: 'var(--theme-text)' }}>Instalar App</strong> (ou no menu ⋮ do Chrome).
-                  </li>
-                  <li>
-                    3. Escolha <strong style={{ color: 'var(--theme-text)' }}>Instalar aplicativo</strong> para criar o ícone em tela cheia.
-                  </li>
-                </ol>
-              ) : (
-                <ol
-                  className="space-y-1.5 text-xs leading-relaxed"
-                  style={{ color: 'var(--theme-text-secondary)' }}
-                >
-                  <li>1. Abra o link acima no navegador Safari do iPhone ou iPad.</li>
-                  <li>
-                    2. Toque em <strong style={{ color: 'var(--theme-text)' }}>Compartilhar</strong> na barra inferior do Safari.
-                  </li>
-                  <li>
-                    3. Role e toque em <strong style={{ color: 'var(--theme-text)' }}>Adicionar à Tela de Início</strong> e confirme.
-                  </li>
-                </ol>
-              )}
-            </div>
+            )}
           </div>
         </div>
       )}
     </>
+  );
+}
+
+export function AppUpdateBanner() {
+  const { needRefresh, dismissed, updating, applyUpdate, dismissBanner } =
+    usePWAUpdate();
+
+  if (!needRefresh || dismissed) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-x-3 bottom-3 z-[92] mx-auto max-w-md animate-sheet-up"
+      style={{
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
+    >
+      <div className="theme-card flex items-center justify-between gap-3 px-3.5 py-2.5 shadow-xl">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-bold leading-tight truncate">
+            Nova versão disponível
+          </p>
+          <p
+            className="text-[11px] leading-tight truncate"
+            style={{ color: 'var(--theme-text-muted)' }}
+          >
+            Atualize em 1 toque sem perder sua ficha.
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={updating}
+            onClick={() => void applyUpdate()}
+            className="touch-btn theme-btn-primary flex min-h-[44px] items-center justify-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 shrink-0 ${updating ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{updating ? 'Atualizando...' : 'Atualizar agora'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={dismissBanner}
+            aria-label="Fechar aviso de atualização"
+            className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

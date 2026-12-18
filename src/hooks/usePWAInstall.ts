@@ -5,6 +5,12 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+declare global {
+  interface Window {
+    __deferredPWAInstallPrompt?: BeforeInstallPromptEvent | null;
+  }
+}
+
 export function getShareableAppUrl(): string {
   if (typeof window === 'undefined') return '';
   const origin = window.location.origin;
@@ -16,7 +22,11 @@ export function getShareableAppUrl(): string {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
+    useState<BeforeInstallPromptEvent | null>(() =>
+      typeof window !== 'undefined'
+        ? (window.__deferredPWAInstallPrompt ?? null)
+        : null,
+    );
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isAndroid, setIsAndroid] = useState(false);
@@ -46,31 +56,48 @@ export function usePWAInstall() {
       setIsInIframe(true);
     }
 
+    if (window.__deferredPWAInstallPrompt) {
+      setDeferredPrompt(window.__deferredPWAInstallPrompt);
+    }
+
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      const promptEv = e as BeforeInstallPromptEvent;
+      window.__deferredPWAInstallPrompt = promptEv;
+      setDeferredPrompt(promptEv);
+    };
+
+    const handlePromptReady = () => {
+      if (window.__deferredPWAInstallPrompt) {
+        setDeferredPrompt(window.__deferredPWAInstallPrompt);
+      }
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
+      window.__deferredPWAInstallPrompt = null;
       setDeferredPrompt(null);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('pwa-prompt-ready', handlePromptReady);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('pwa-prompt-ready', handlePromptReady);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
   const install = async (): Promise<boolean> => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    const promptEv = deferredPrompt ?? window.__deferredPWAInstallPrompt ?? null;
+    if (!promptEv) return false;
+    await promptEv.prompt();
+    const { outcome } = await promptEv.userChoice;
     if (outcome === 'accepted') {
       setIsInstalled(true);
+      window.__deferredPWAInstallPrompt = null;
       setDeferredPrompt(null);
       return true;
     }

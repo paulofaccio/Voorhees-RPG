@@ -1,15 +1,19 @@
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { OfflineIndicator } from './components/PWAInstallButton.tsx';
+import {
+  AppUpdateBanner,
+  OfflineIndicator,
+} from './components/PWAInstallButton.tsx';
+import { initPWAUpdater } from './hooks/usePWAUpdate.ts';
 import './index.css';
 
-registerSW({ immediate: true });
+initPWAUpdater();
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />
+    <AppUpdateBanner />
     <OfflineIndicator />
   </ErrorBoundary>,
 );
