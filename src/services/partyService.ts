@@ -988,9 +988,10 @@ export async function submitTurnDiceRoll(
       if (data.diceActivePlayerId !== user.uid) {
         throw new Error('Não é o seu turno de dado no momento.');
       }
-      if ((data.diceStatus ?? 'idle') !== 'allowed') {
+      const currentStatus = data.diceStatus ?? 'idle';
+      if (currentStatus !== 'allowed' && currentStatus !== 'rolled') {
         throw new Error(
-          'Você já jogou neste turno ou o Mestre ainda não liberou o dado.',
+          'O Mestre ainda não liberou seu turno de dado.',
         );
       }
       const freshSeq =
@@ -3434,6 +3435,8 @@ export function subscribeToTugDuel(
   );
 }
 
+export const TUG_PREP_COUNTDOWN_MS = 3000;
+
 export async function triggerLiveTugDuel(
   partyId: string,
   payload: {
@@ -3461,7 +3464,7 @@ export async function triggerLiveTugDuel(
   const speed = normalizeSkillCheckSpeed(payload.speed);
   const durationMs = SKILL_CHECK_SPEED_META[speed].tugDurationMs;
   const nextSeq = clamp((payload.prevSeq ?? 0) + 1, 1, 1000000);
-  const endsAtMs = Date.now() + durationMs;
+  const endsAtMs = Date.now() + TUG_PREP_COUNTDOWN_MS + durationMs;
   const path = `parties/${partyId}/skillCheck/duel`;
   try {
     await setDoc(doc(db, 'parties', partyId, 'skillCheck', 'duel'), {

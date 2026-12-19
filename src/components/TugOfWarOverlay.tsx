@@ -3,6 +3,7 @@ import { Swords, Timer, Trophy, Zap } from 'lucide-react';
 import {
   SKILL_CHECK_SPEED_META,
   SkillCheckSpeed,
+  TUG_PREP_COUNTDOWN_MS,
   TugDuelDoc,
 } from '../services/partyService';
 import { soundEngine } from '../utils/soundEngine';
@@ -19,15 +20,18 @@ interface TugOfWarOverlayProps {
     seq: number;
     speed: SkillCheckSpeed;
     passed: boolean;
+    isTie?: boolean;
     reactionMs: number;
     isLocalTest?: boolean;
   }) => void;
   onCompleteDisplay: () => void;
 }
 
-const SYNC_SETTLE_MS = 450;
-const RESULT_BANNER_MS = 2300;
-const FLUSH_INTERVAL_MS = 160;
+type TugPhase = 'countdown' | 'playing' | 'settling' | 'finished';
+
+const SYNC_SETTLE_MS = 700;
+const RESULT_BANNER_MS = 2500;
+const FLUSH_INTERVAL_MS = 150;
 
 export function TugOfWarOverlay({
   duel,
@@ -36,7 +40,8 @@ export function TugOfWarOverlay({
   onResolveDuelParticipant,
   onCompleteDisplay,
 }: TugOfWarOverlayProps) {
-  const [phase, setPhase] = useState<'playing' | 'settling' | 'finished'>('playing');
+  const [phase, setPhase] = useState<TugPhase>('countdown');
+  const [prepRemainingMs, setPrepRemainingMs] = useState(TUG_PREP_COUNTDOWN_MS);
   const [remainingMs, setRemainingMs] = useState(0);
   const [optimisticLocalTaps, setOptimisticLocalTaps] = useState(0);
   const [botTaps, setBotTaps] = useState(0);
@@ -103,45 +108,72 @@ export function TugOfWarOverlay({
     finalizedSeqRef.current = null;
     setOptimisticLocalTaps(0);
     setBotTaps(0);
-    setPhase('playing');
+    setPhase('countdown');
+    setPrepRemainingMs(TUG_PREP_COUNTDOWN_MS);
 
-    const initialDuration = activeDuel.isLocalTest
-      ? activeDuel.durationMs
-      : activeDuel.endsAtMs > 0
-        ? Math.min(activeDuel.durationMs, Math.max(2500, activeDuel.endsAtMs - Date.now()))
-        : activeDuel.durationMs;
+    // Always use monotonic local durationMs after the 3s prep so clock differences
+    // between mobile/desktop devices never shorten a player's duel time.
+    const duelDuration = Math.max(2500, activeDuel.durationMs);
+    setRemainingMs(duelDuration);
 
-    setRemainingMs(initialDuration);
     soundEngine.unlock();
     soundEngine.playCue('skill_alert');
 
-    const startPerf = performance.now();
+    const countdownStartPerf = performance.now();
+    let playStartPerf: number | null = null;
     let rafId = 0;
+    let flushTimer: number | null = null;
+    let botTimer: number | null = null;
     let settleTimer: number | null = null;
     let closeTimer: number | null = null;
+    let settled = false;
 
-    const flushTimer = window.setInterval(() => {
-      void flushPendingTaps();
-    }, FLUSH_INTERVAL_MS);
+    const startPlayingLoop = (now: number) => {
+      playStartPerf = now;
+      setPhase('playing');
+      setPrepRemainingMs(0);
+      soundEngine.playCue('dice');
 
-    let botTimer: number | null = null;
-    if (activeDuel.isLocalTest) {
-      const botIntervalMs =
-        activeDuel.speed === 'extreme' ? 145 : activeDuel.speed === 'fast' ? 175 : 210;
-      botTimer = window.setInterval(() => {
-        botTapsRef.current += 1;
-        setBotTaps(botTapsRef.current);
-      }, botIntervalMs);
-    }
+      flushTimer = window.setInterval(() => {
+        void flushPendingTaps();
+      }, FLUSH_INTERVAL_MS);
+
+      if (activeDuel.isLocalTest) {
+        const botIntervalMs =
+          activeDuel.speed === 'extreme' ? 145 : activeDuel.speed === 'fast' ? 175 : 210;
+        botTimer = window.setInterval(() => {
+          botTapsRef.current += 1;
+          setBotTaps(botTapsRef.current);
+        }, botIntervalMs);
+      }
+    };
 
     const tick = (now: number) => {
-      const elapsed = now - startPerf;
-      const left = Math.max(0, initialDuration - elapsed);
+      if (playStartPerf === null) {
+        const prepElapsed = now - countdownStartPerf;
+        const prepLeft = Math.max(0, TUG_PREP_COUNTDOWN_MS - prepElapsed);
+        setPrepRemainingMs(prepLeft);
+        if (prepLeft <= 0) {
+          startPlayingLoop(now);
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      const elapsed = now - playStartPerf;
+      const left = Math.max(0, duelDuration - elapsed);
       setRemainingMs(left);
 
-      if (left <= 0) {
-        if (botTimer !== null) window.clearInterval(botTimer);
-        window.clearInterval(flushTimer);
+      if (left <= 0 && !settled) {
+        settled = true;
+        if (botTimer !== null) {
+          window.clearInterval(botTimer);
+          botTimer = null;
+        }
+        if (flushTimer !== null) {
+          window.clearInterval(flushTimer);
+          flushTimer = null;
+        }
         void flushPendingTaps();
         setPhase('settling');
 
@@ -158,26 +190,28 @@ export function TugOfWarOverlay({
           const finalB = latestDuel.isLocalTest
             ? botTapsRef.current
             : Math.max(tapsBRef.current, activeSide === 'B' ? optimisticTapsRef.current : 0);
+          const isTie = finalA === finalB;
 
           if (activeSide) {
             const didWin =
-              activeSide === 'A' ? finalA > finalB : finalB > finalA;
-            soundEngine.playCue(didWin ? 'skill_pass' : 'skill_fail');
+              !isTie && (activeSide === 'A' ? finalA > finalB : finalB > finalA);
+            soundEngine.playCue(isTie ? 'dice' : didWin ? 'skill_pass' : 'skill_fail');
             onResolveRef.current?.({
               seq: latestDuel.seq,
               speed: latestDuel.speed,
               passed: didWin,
-              reactionMs: latestDuel.durationMs,
+              isTie,
+              reactionMs: duelDuration,
               isLocalTest: latestDuel.isLocalTest,
             });
           } else {
-            soundEngine.playCue('skill_pass');
+            soundEngine.playCue(isTie ? 'dice' : 'skill_pass');
           }
 
           closeTimer = window.setTimeout(() => {
             onCompleteDisplayRef.current();
           }, RESULT_BANNER_MS);
-        }, activeDuel.isLocalTest ? 120 : SYNC_SETTLE_MS);
+        }, activeDuel.isLocalTest ? 140 : SYNC_SETTLE_MS);
         return;
       }
 
@@ -188,7 +222,7 @@ export function TugOfWarOverlay({
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.clearInterval(flushTimer);
+      if (flushTimer !== null) window.clearInterval(flushTimer);
       if (botTimer !== null) window.clearInterval(botTimer);
       if (settleTimer !== null) window.clearTimeout(settleTimer);
       if (closeTimer !== null) window.clearTimeout(closeTimer);
@@ -229,6 +263,7 @@ export function TugOfWarOverlay({
   const markerPct = Math.max(4, Math.min(96, 50 + diff * 3.2));
   const speedMeta = SKILL_CHECK_SPEED_META[duel.speed];
   const remainingSec = (remainingMs / 1000).toFixed(2);
+  const countdownStep = Math.max(1, Math.ceil(prepRemainingMs / 1000));
 
   const winnerSide: 'A' | 'B' | 'tie' =
     displayTapsA > displayTapsB ? 'A' : displayTapsB > displayTapsA ? 'B' : 'tie';
@@ -265,7 +300,7 @@ export function TugOfWarOverlay({
 
           <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 py-1 font-mono text-sm font-bold tabular-nums text-amber-200">
             <Timer className="h-3.5 w-3.5" aria-hidden="true" />
-            {remainingSec}s
+            {phase === 'countdown' ? `Largada ${countdownStep}s` : `${remainingSec}s`}
           </span>
         </div>
 
@@ -321,18 +356,31 @@ export function TugOfWarOverlay({
           </div>
 
           <p className="text-center text-[11px] font-semibold text-zinc-300 tabular-nums">
-            {phase === 'finished'
-              ? winnerSide === 'tie'
-                ? 'Empate exato no meio da corda!'
-                : `Vencedor: ${winnerName} (${Math.max(displayTapsA, displayTapsB)} × ${Math.min(displayTapsA, displayTapsB)})`
-              : winnerSide === 'tie'
-                ? 'Empatados exatamente no risco do meio!'
-                : `Puxando para ${winnerSide === 'A' ? duel.playerAName : duel.playerBName} (+${Math.abs(diff)})`}
+            {phase === 'countdown'
+              ? `Prepare-se! As puxadas liberam em ${countdownStep}...`
+              : phase === 'finished'
+                ? winnerSide === 'tie'
+                  ? 'Empate exato no meio da corda!'
+                  : `Vencedor: ${winnerName} (${Math.max(displayTapsA, displayTapsB)} × ${Math.min(displayTapsA, displayTapsB)})`
+                : winnerSide === 'tie'
+                  ? 'Empatados exatamente no risco do meio!'
+                  : `Puxando para ${winnerSide === 'A' ? duel.playerAName : duel.playerBName} (+${Math.abs(diff)})`}
           </p>
         </div>
 
         {/* Action or Spectator Area */}
-        {phase === 'finished' ? (
+        {phase === 'countdown' ? (
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 px-4 py-4 text-center space-y-1.5">
+            <p className="font-mono text-3xl font-black tabular-nums text-amber-300">
+              {countdownStep}
+            </p>
+            <p className="text-xs font-semibold text-amber-100">
+              {canPull
+                ? 'Prepare os dedos! Aguarde a contagem zerar para puxar.'
+                : 'Largada sincronizada — o duelo já vai começar!'}
+            </p>
+          </div>
+        ) : phase === 'finished' ? (
           <div
             className={`flex items-center justify-center gap-3 rounded-xl border px-4 py-4 text-center ${
               winnerSide === 'tie'

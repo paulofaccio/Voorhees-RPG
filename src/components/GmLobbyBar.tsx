@@ -7,7 +7,6 @@ import {
   Play,
   Plus,
   Radio,
-  RotateCw,
   Share2,
   Shield,
   ShieldCheck,
@@ -372,7 +371,7 @@ export function GmLobbyBar({
                     </button>
                   )}
 
-                  {assignedViewer && charWaitingRoll && (
+                  {assignedViewer && (charWaitingRoll || charHasRolled) && (
                     <button
                       type="button"
                       onClick={onEndDiceTurn}
@@ -381,18 +380,6 @@ export function GmLobbyBar({
                     >
                       <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
                       Encerrar
-                    </button>
-                  )}
-
-                  {assignedViewer && charHasRolled && (
-                    <button
-                      type="button"
-                      onClick={() => onGrantDiceTurn(assignedViewer)}
-                      title={`Liberar dado novamente para ${assignedViewer.displayName}`}
-                      className="touch-btn flex h-8 shrink-0 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[11px] font-bold text-zinc-950 whitespace-nowrap"
-                    >
-                      <RotateCw className="h-3 w-3" aria-hidden="true" />
-                      De novo
                     </button>
                   )}
                 </div>
@@ -502,7 +489,7 @@ export function GmLobbyBar({
                             {isWaitingRoll
                               ? 'Pode rolar agora'
                               : hasRolled
-                                ? `Já rolou · aguarda você`
+                                ? 'Em turno · pode continuar rolando'
                                 : 'Ver perfil'}
                           </p>
                         </div>
@@ -528,7 +515,7 @@ export function GmLobbyBar({
                             {isWaitingRoll
                               ? 'Pode rolar agora'
                               : hasRolled
-                                ? `Já rolou · aguarda você`
+                                ? 'Em turno · pode continuar rolando'
                                 : 'Aguardando liberação'}
                           </p>
                         </div>
@@ -547,7 +534,7 @@ export function GmLobbyBar({
                         </button>
                       )}
 
-                      {isWaitingRoll && (
+                      {(isWaitingRoll || hasRolled) && (
                         <button
                           type="button"
                           onClick={onEndDiceTurn}
@@ -556,27 +543,6 @@ export function GmLobbyBar({
                           <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
                           Encerrar turno
                         </button>
-                      )}
-
-                      {hasRolled && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onGrantDiceTurn(v)}
-                            className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2.5 text-[11px] font-bold text-zinc-950 whitespace-nowrap"
-                          >
-                            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-                            Liberar de novo
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onEndDiceTurn}
-                            className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold whitespace-nowrap"
-                          >
-                            <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Encerrar
-                          </button>
-                        </>
                       )}
 
                       {isGlobalAdmin && onRemoveViewer && v.viewerId !== currentUserId && (

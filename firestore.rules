@@ -42,6 +42,27 @@ service cloud.firestore {
         && (!('timerSeq' in data) || (data.timerSeq is int && data.timerSeq >= 0 && data.timerSeq <= 1000000));
     }
 
+    // Validation blueprint: Party dice turn roll (Tier 2a)
+    function isValidPartyDiceTurnRoll(data) {
+      return data.diceStatus in ['allowed', 'rolled']
+        && data.diceActivePlayerId is string && isValidId(data.diceActivePlayerId)
+        && data.diceLastExpression is string && data.diceLastExpression.size() >= 1 && data.diceLastExpression.size() <= 60
+        && data.diceLastTotal is int && data.diceLastTotal >= -99999 && data.diceLastTotal <= 99999
+        && data.diceLastBreakdown is string && data.diceLastBreakdown.size() <= 240
+        && data.diceLastBy is string && data.diceLastBy.size() >= 1 && data.diceLastBy.size() <= 80
+        && data.diceLastFlag is string && data.diceLastFlag in ['', 'crit', 'fail']
+        && data.diceLastSeq is int && data.diceLastSeq >= 1 && data.diceLastSeq <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: Party dice turn end (Tier 2b)
+    function isValidPartyDiceTurnEnd(data) {
+      return data.diceActivePlayerId == ''
+        && data.diceActivePlayerName == ''
+        && data.diceStatus == 'idle'
+        && data.updatedAt is timestamp;
+    }
+
     // Validation blueprint: Party
     function isValidParty(data, partyId) {
       return data.keys().hasAll([
@@ -661,19 +682,20 @@ service cloud.firestore {
             && isValidPartyTimer(incoming())
             && (!('partyId' in incoming()) || incoming().partyId == partyId)
             && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
-          // Tier 2a / 2b: Strict rules for non-admin players during their granted dice turn
-          || (isValidParty(incoming(), partyId)
-            && incoming().ownerId == existing().ownerId
-            && incoming().partyId == existing().partyId
-            && incoming().createdAt == existing().createdAt
+          // Tier 2a / 2b: Strict scoped rules for non-admin players during their granted dice turn
+          || (
+            (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
+            && (!('partyId' in existing()) || incoming().partyId == existing().partyId)
+            && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
             && incoming().updatedAt == request.time
             && (
-              // Tier 2a: Active turn player may submit exactly one dice roll when status is 'allowed' and lobby is open
-              (existing().get('lobbyOpen', true) == true
+              // Tier 2a: Active turn player may roll multiple times while turn is active and lobby is open
+              (isValidPartyDiceTurnRoll(incoming())
+                && existing().get('lobbyOpen', true) == true
                 && existing().get('diceActivePlayerId', '') == request.auth.uid
-                && existing().get('diceStatus', 'idle') == 'allowed'
+                && existing().get('diceStatus', 'idle') in ['allowed', 'rolled']
                 && incoming().diceStatus == 'rolled'
-                && incoming().diceActivePlayerId == existing().diceActivePlayerId
+                && incoming().diceActivePlayerId == request.auth.uid
                 && incoming().diceLastSeq == existing().get('diceLastSeq', 0) + 1
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'diceStatus', 'diceLastExpression', 'diceLastTotal',
@@ -681,14 +703,13 @@ service cloud.firestore {
                   'diceLastSeq', 'updatedAt'
                 ]))
               // Tier 2b: Active turn player may end their own turn
-              || (existing().get('diceActivePlayerId', '') == request.auth.uid
-                && incoming().diceActivePlayerId == ''
-                && incoming().diceActivePlayerName == ''
-                && incoming().diceStatus == 'idle'
+              || (isValidPartyDiceTurnEnd(incoming())
+                && existing().get('diceActivePlayerId', '') == request.auth.uid
                 && incoming().diff(existing()).affectedKeys().hasOnly([
                   'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus', 'updatedAt'
                 ]))
-            ))
+            )
+          )
         );
 
       allow delete: if isAdmin()
@@ -1076,7 +1097,9 @@ service cloud.firestore {
             (isAdmin() && incoming().isGm == true)
             || (
               incoming().isGm == false
-              && get(/databases/$(database)/documents/parties/$(partyId)).data.diceActivePlayerId == request.auth.uid
+              && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && get(/databases/$(database)/documents/parties/$(partyId)).data.get('diceActivePlayerId', '') == request.auth.uid
+              && get(/databases/$(database)/documents/parties/$(partyId)).data.get('diceStatus', 'idle') in ['allowed', 'rolled']
             )
           );
 

@@ -22,7 +22,6 @@ import {
   Play,
   Plus,
   Radio,
-  RotateCw,
   Share2,
   Shield,
   ShieldCheck,
@@ -736,8 +735,11 @@ export function LobbyView({
   const activePlayerId = party.diceActivePlayerId ?? '';
   const activePlayerName = party.diceActivePlayerName ?? '';
   const isMyTurn = Boolean(currentUserId && activePlayerId === currentUserId);
-  const isPlayerTurnToRoll = !isGlobalAdmin && isMyTurn && diceStatus === 'allowed' && lobbyOpen;
-  const alreadyRolledMyTurn = !isGlobalAdmin && isMyTurn && diceStatus === 'rolled' && lobbyOpen;
+  const isPlayerTurnToRoll =
+    !isGlobalAdmin &&
+    isMyTurn &&
+    (diceStatus === 'allowed' || diceStatus === 'rolled') &&
+    lobbyOpen;
   const canRollNow = isGlobalAdmin || isPlayerTurnToRoll;
   const hasLastRoll = (party.diceLastSeq ?? 0) > 0 && Boolean(party.diceLastExpression);
   const sessionClosedForPlayer = !lobbyOpen && !isGlobalAdmin && !isPreview;
@@ -1068,7 +1070,9 @@ export function LobbyView({
                   O Mestre liberou você para jogar o dado!
                 </p>
                 <p className="text-xs text-amber-100/80">
-                  Você pode fazer 1 rolagem agora. Depois, encerre o turno ou aguarde nova liberação.
+                  {diceStatus === 'rolled'
+                    ? 'Rolagem registrada — continue rolando quantas vezes precisar ou encerre seu turno.'
+                    : 'Você pode rolar quantas vezes precisar neste turno até o Mestre (ou você) encerrar.'}
                 </p>
               </div>
             </div>
@@ -1093,39 +1097,13 @@ export function LobbyView({
           </div>
         )}
 
-        {alreadyRolledMyTurn && (
-          <div
-            role="status"
-            className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
-            style={{
-              backgroundColor: 'var(--theme-surface-elevated)',
-              borderColor: 'var(--theme-border-strong)',
-            }}
-          >
-            <div className="flex items-center gap-2.5">
-              <Lock className="h-4 w-4 shrink-0" style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
-              <p className="text-xs sm:text-sm" style={{ color: 'var(--theme-text-secondary)' }}>
-                Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar outro dado.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onEndOwnTurn}
-              className="touch-btn theme-btn-ghost flex h-10 shrink-0 items-center justify-center gap-1.5 px-4 text-xs font-semibold"
-            >
-              <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              Encerrar turno
-            </button>
-          </div>
-        )}
-
         {!isMyTurn && activePlayerId && (
           <div className="theme-card-inset flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
             <span className="flex items-center gap-2" style={{ color: 'var(--theme-text-secondary)' }}>
               <Dices className="h-4 w-4 shrink-0" style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
               <span>
                 Turno de <strong>{activePlayerName || 'Jogador'}</strong> ·{' '}
-                {diceStatus === 'allowed' ? 'pode rolar o dado' : 'já rolou (aguardando Mestre)'}
+                {diceStatus === 'rolled' ? 'em turno (pode continuar rolando)' : 'pode rolar o dado'}
               </span>
             </span>
           </div>
@@ -1930,7 +1908,7 @@ export function LobbyView({
                               ? isWaitingRoll
                                 ? 'Pode jogar'
                                 : hasRolled
-                                  ? 'Já rolou'
+                                  ? 'Em turno (rolou)'
                                   : 'Ver perfil'
                               : 'Ver perfil'}
                           </p>
@@ -1955,7 +1933,7 @@ export function LobbyView({
                           </p>
                           {isTurn && (
                             <p className="text-[10px] text-amber-300 truncate">
-                              {isWaitingRoll ? 'Pode jogar' : hasRolled ? 'Já rolou' : ''}
+                              {isWaitingRoll ? 'Pode jogar' : hasRolled ? 'Em turno (rolou)' : ''}
                             </p>
                           )}
                         </div>
@@ -1965,7 +1943,7 @@ export function LobbyView({
                     {isGlobalAdmin && (onGrantDiceTurn || onRemoveViewer) && (
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
                         {onGrantDiceTurn && (
-                          isWaitingRoll && onEndDiceTurn ? (
+                          (isWaitingRoll || hasRolled) && onEndDiceTurn ? (
                             <button
                               type="button"
                               onClick={onEndDiceTurn}
@@ -1974,26 +1952,6 @@ export function LobbyView({
                               <StopCircle className="h-3 w-3" aria-hidden="true" />
                               Encerrar
                             </button>
-                          ) : hasRolled ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => onGrantDiceTurn(v)}
-                                className="touch-btn flex h-7 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[10px] font-bold text-zinc-950"
-                              >
-                                <RotateCw className="h-3 w-3" aria-hidden="true" />
-                                De novo
-                              </button>
-                              {onEndDiceTurn && (
-                                <button
-                                  type="button"
-                                  onClick={onEndDiceTurn}
-                                  className="touch-btn theme-btn-ghost flex h-7 items-center px-1.5 text-[10px] font-semibold"
-                                >
-                                  Fim
-                                </button>
-                              )}
-                            </>
                           ) : (
                             <button
                               type="button"

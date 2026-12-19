@@ -85,6 +85,7 @@ import {
   SkillCheckModeSetting,
   SkillCheckResultDoc,
   SkillCheckSpeed,
+  TUG_PREP_COUNTDOWN_MS,
   TugDuelDoc,
   UserPresenceProfile,
   acceptFriendRequest,
@@ -1431,9 +1432,10 @@ export default function App() {
     if (!isLiveViewerMode || !watchedParty || !user) return;
     const isMine = watchedParty.diceActivePlayerId === user.uid;
     const status = watchedParty.diceStatus ?? 'idle';
-    const key = `${isMine ? 'me' : 'other'}:${status}`;
+    const isTurnActive = isMine && (status === 'allowed' || status === 'rolled');
+    const key = isTurnActive ? `active:${watchedParty.partyId}` : 'inactive';
     if (key !== prevViewerTurnStatus.current) {
-      if (isMine && status === 'allowed') {
+      if (isTurnActive) {
         showToast('O Mestre liberou você para jogar o dado!');
       }
       prevViewerTurnStatus.current = key;
@@ -2486,7 +2488,7 @@ export default function App() {
         tapsA: 0,
         tapsB: 0,
         durationMs,
-        endsAtMs: Date.now() + durationMs,
+        endsAtMs: Date.now() + TUG_PREP_COUNTDOWN_MS + durationMs,
         active: true,
         isLocalTest: true,
       });
@@ -2587,10 +2589,11 @@ export default function App() {
     seq: number;
     speed: SkillCheckSpeed;
     passed: boolean;
+    isTie?: boolean;
     reactionMs: number;
     isLocalTest?: boolean;
   }) => {
-    if (!res.isLocalTest && effectivePartyId && res.seq > 0 && user) {
+    if (!res.isLocalTest && !res.isTie && effectivePartyId && res.seq > 0 && user) {
       void submitSkillCheckResult(effectivePartyId, {
         seq: res.seq,
         mode: 'tug',
@@ -2607,9 +2610,11 @@ export default function App() {
       });
     }
     showToast(
-      res.passed
-        ? 'Você venceu o Cabo de Guerra!'
-        : 'Você perdeu no Cabo de Guerra!',
+      res.isTie
+        ? 'Empate no Cabo de Guerra!'
+        : res.passed
+          ? 'Você venceu o Cabo de Guerra!'
+          : 'Você perdeu no Cabo de Guerra!',
     );
   };
 
@@ -3464,14 +3469,14 @@ export default function App() {
       user && watchedParty.diceActivePlayerId === user.uid,
     );
     const canViewerRoll =
-      isMyDiceTurn && watchedParty.diceStatus === 'allowed' && watchedLobbyOpen;
+      isMyDiceTurn &&
+      (watchedParty.diceStatus === 'allowed' || watchedParty.diceStatus === 'rolled') &&
+      watchedLobbyOpen;
     const viewerLockReason = !watchedLobbyOpen
       ? 'A sessão foi encerrada pelo Mestre.'
       : !user
         ? 'Entre na sua conta para participar dos dados.'
-        : isMyDiceTurn && watchedParty.diceStatus === 'rolled'
-          ? 'Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar novamente.'
-          : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
+        : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
 
     if (viewerInspectChar) {
       const liveInspectedChar =
