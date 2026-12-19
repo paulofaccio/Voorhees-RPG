@@ -116,7 +116,8 @@ export type CueSoundId =
   | 'effect_ash'
   | 'skill_alert'
   | 'skill_pass'
-  | 'skill_fail';
+  | 'skill_fail'
+  | 'timer_end';
 
 export interface AmbientLoopMeta {
   id: AmbientLoopId;
@@ -325,6 +326,8 @@ class RpgSoundEngine {
   private desiredMusic: MusicTrackId | '' = '';
   private activeMusic: ActiveLoop | null = null;
   private activeMusicId: MusicTrackId | '' = '';
+  private autoUnlockBound = false;
+  private statusListeners = new Set<() => void>();
   private desiredLoops: Record<AmbientLoopId, boolean> = {
     rain: false,
     wind: false,
@@ -336,6 +339,63 @@ class RpgSoundEngine {
     dark_drone: false,
   };
 
+  private notifyStatus() {
+    this.statusListeners.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // ignore listener errors
+      }
+    });
+  }
+
+  public initAutoUnlock() {
+    if (typeof window === 'undefined' || this.autoUnlockBound) return;
+    this.autoUnlockBound = true;
+    const handleGesture = () => {
+      if (!this.enabled) return;
+      const ctx = this.ensureContext();
+      if (ctx && ctx.state === 'suspended') {
+        void ctx
+          .resume()
+          .then(() => {
+            this.reconcileLoops();
+            this.notifyStatus();
+          })
+          .catch(() => {});
+      } else {
+        this.reconcileLoops();
+        this.notifyStatus();
+      }
+    };
+    window.addEventListener('pointerdown', handleGesture, { capture: true, passive: true });
+    window.addEventListener('touchstart', handleGesture, { capture: true, passive: true });
+    window.addEventListener('keydown', handleGesture, { capture: true, passive: true });
+    window.addEventListener('click', handleGesture, { capture: true, passive: true });
+  }
+
+  public subscribeAudioStatus(listener: () => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  public hasDesiredAudio(): boolean {
+    return Boolean(this.desiredMusic) || ALL_LOOPS.some((id) => this.desiredLoops[id]);
+  }
+
+  public isAudioBlocked(): boolean {
+    if (!this.hasDesiredAudio()) return false;
+    if (!this.enabled || this.volume <= 0) return true;
+    if (!this.ctx) return true;
+    return this.ctx.state !== 'running';
+  }
+
+  public isMutedOrDisabled(): boolean {
+    return !this.enabled || this.volume <= 0;
+  }
+
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
@@ -345,14 +405,21 @@ class RpgSoundEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.enabled ? this.volume * 0.65 : 0;
+      this.masterGain.gain.value = this.enabled ? this.volume * 0.72 : 0;
       this.masterGain.connect(this.ctx.destination);
+      this.ctx.addEventListener('statechange', () => {
+        if (this.ctx?.state === 'running') {
+          this.reconcileLoops();
+        }
+        this.notifyStatus();
+      });
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx
         .resume()
         .then(() => {
           this.reconcileLoops();
+          this.notifyStatus();
         })
         .catch(() => {});
     }
@@ -380,18 +447,55 @@ class RpgSoundEngine {
 
   public unlock() {
     if (!this.enabled) return;
-    this.ensureContext();
-    this.reconcileLoops();
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          this.reconcileLoops();
+          this.notifyStatus();
+        })
+        .catch(() => {});
+    } else {
+      this.reconcileLoops();
+      this.notifyStatus();
+    }
+  }
+
+  public forceEnableAndUnlock() {
+    this.enabled = true;
+    if (this.volume <= 0) this.volume = 0.45;
+    saveSoundPreferences({
+      enabled: true,
+      volume: Math.round(this.volume * 100),
+    });
+    const ctx = this.ensureContext();
+    if (this.masterGain && ctx) {
+      this.masterGain.gain.setTargetAtTime(this.volume * 0.72, ctx.currentTime, 0.06);
+    }
+    if (ctx && ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          this.reconcileLoops();
+          this.notifyStatus();
+        })
+        .catch(() => {});
+    } else {
+      this.reconcileLoops();
+      this.notifyStatus();
+    }
   }
 
   public setPreferences(prefs: SoundPreferences) {
     this.enabled = prefs.enabled;
     this.volume = Math.min(1, Math.max(0, prefs.volume / 100));
     if (this.masterGain && this.ctx) {
-      const target = this.enabled ? this.volume * 0.65 : 0;
+      const target = this.enabled ? this.volume * 0.72 : 0;
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
     }
     this.reconcileLoops();
+    this.notifyStatus();
   }
 
   public syncAmbientLoops(next: Partial<Record<AmbientLoopId, boolean>>) {
@@ -399,11 +503,13 @@ class RpgSoundEngine {
       if (typeof next[id] === 'boolean') this.desiredLoops[id] = Boolean(next[id]);
     });
     this.reconcileLoops();
+    this.notifyStatus();
   }
 
   public syncMusicTrack(track: MusicTrackId | '' | undefined) {
     this.desiredMusic = track || '';
     this.reconcileLoops();
+    this.notifyStatus();
   }
 
   private reconcileLoops() {
@@ -697,19 +803,19 @@ class RpgSoundEngine {
     const now = ctx.currentTime;
     const outGain = ctx.createGain();
     outGain.gain.setValueAtTime(0.001, now);
-    outGain.gain.setTargetAtTime(0.38, now, 0.28);
+    outGain.gain.setTargetAtTime(0.62, now, 0.24);
     outGain.connect(this.masterGain);
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value =
       track === 'gothic_organ'
-        ? 1300
+        ? 1650
         : track === 'horror_ambience'
-          ? 1050
+          ? 1350
           : track === 'epic_battle'
-            ? 1650
-            : 2400;
+            ? 2100
+            : 2900;
     lp.connect(outGain);
 
     const patterns: Record<
@@ -824,7 +930,7 @@ class RpgSoundEngine {
     const padGain = ctx.createGain();
     padOsc.type = p.padType;
     padOsc.frequency.setValueAtTime(p.padFreq, now);
-    padGain.gain.setValueAtTime(p.padPeak, now);
+    padGain.gain.setValueAtTime(p.padPeak * 1.45, now);
     padOsc.connect(padGain);
     padGain.connect(lp);
     padOsc.start(now);
@@ -837,10 +943,6 @@ class RpgSoundEngine {
       delay = 0,
     ) => {
       if (!this.ctx) return;
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
-        return;
-      }
       if (this.ctx.state !== 'running') return;
       const t = this.ctx.currentTime + delay;
       const osc = this.ctx.createOscillator();
@@ -848,7 +950,7 @@ class RpgSoundEngine {
       osc.type = type;
       osc.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.0005, t);
-      g.gain.linearRampToValueAtTime(peak, t + Math.min(0.16, duration * 0.2));
+      g.gain.linearRampToValueAtTime(peak * 1.28, t + Math.min(0.16, duration * 0.2));
       g.gain.exponentialRampToValueAtTime(0.0005, t + duration);
       osc.connect(g);
       g.connect(lp);
@@ -858,23 +960,32 @@ class RpgSoundEngine {
 
     let step = 0;
     let stopped = false;
+    let playedInitialStep = false;
     const playStep = () => {
-      if (stopped) return;
+      if (stopped || !this.ctx || this.ctx.state !== 'running') return;
+      playedInitialStep = true;
       const chord = p.notes[step % p.notes.length];
       chord.forEach((f, idx) => {
         playNote(f, p.dur, p.type, p.peak, idx * 0.03);
       });
-      if (track === 'epic_battle' && this.ctx && this.ctx.state === 'running' && step % 2 === 0) {
-        this.playNoiseBurst(this.ctx, outGain, this.ctx.currentTime, 0.16, 'lowpass', 180, 55, 0.26, 1);
+      if (track === 'epic_battle' && step % 2 === 0) {
+        this.playNoiseBurst(this.ctx, outGain, this.ctx.currentTime, 0.16, 'lowpass', 180, 55, 0.34, 1);
       }
       step += 1;
     };
+
+    const onContextStateChange = () => {
+      if (!stopped && !playedInitialStep && ctx.state === 'running') {
+        playStep();
+      }
+    };
+    ctx.addEventListener('statechange', onContextStateChange);
 
     if (ctx.state === 'running') {
       playStep();
     } else {
       void ctx.resume().then(() => {
-        if (!stopped) playStep();
+        if (!stopped && !playedInitialStep && ctx.state === 'running') playStep();
       }).catch(() => {});
     }
     const timer = window.setInterval(playStep, p.stepMs);
@@ -883,6 +994,7 @@ class RpgSoundEngine {
       stop: () => {
         stopped = true;
         window.clearInterval(timer);
+        ctx.removeEventListener('statechange', onContextStateChange);
         if (this.ctx) {
           const t = this.ctx.currentTime;
           outGain.gain.setTargetAtTime(0.0001, t, 0.25);
@@ -2131,6 +2243,20 @@ class RpgSoundEngine {
         g.connect(out);
         osc.start(now + i * 0.09);
         osc.stop(now + i * 0.09 + 0.22);
+      });
+    } else if (id === 'timer_end') {
+      [0, 0.22, 0.44].forEach((offset, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(idx === 2 ? 1174.66 : 880, now + offset);
+        g.gain.setValueAtTime(0.001, now + offset);
+        g.gain.linearRampToValueAtTime(0.34, now + offset + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0008, now + offset + (idx === 2 ? 0.55 : 0.18));
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now + offset);
+        osc.stop(now + offset + (idx === 2 ? 0.6 : 0.2));
       });
     }
   }

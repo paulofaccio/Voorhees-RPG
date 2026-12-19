@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlarmClock,
   ArrowLeft,
   Award,
   Bell,
@@ -33,6 +34,7 @@ import {
   Utensils,
   Volume2,
   VolumeX,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -45,6 +47,7 @@ import {
 } from '../types/character';
 import {
   DEFAULT_SKILL_CHECK_CONFIG,
+  DiceRollResultDoc,
   LiveLobbyCharacter,
   LivePartyDoc,
   LiveViewer,
@@ -57,6 +60,7 @@ import {
 } from '../services/partyService';
 import { VisualThumbnail } from './IconLibrary';
 import { AnimatedBackground } from './AnimatedBackground';
+import { AudioUnlockBanner } from './SessionTimerBanner';
 import {
   PersonalBackgroundSettings,
   resolveEffectiveBackground,
@@ -77,6 +81,15 @@ interface LobbyViewProps {
   unreadNotifications?: number;
   skillCheckConfig?: SkillCheckConfigDoc;
   skillCheckResults?: SkillCheckResultDoc[];
+  diceRollResults?: DiceRollResultDoc[];
+  closingSession?: boolean;
+  showAudioBanner?: boolean;
+  audioMuted?: boolean;
+  audioTrackLabel?: string;
+  onEnableAudio?: () => void;
+  onStartTimer?: (seconds: number) => void | Promise<void>;
+  onStopTimer?: () => void | Promise<void>;
+  onLeaveClosedRoom?: () => void;
   onToggleSound: () => void;
   onOpenBackground: () => void;
   onOpenHome: () => void;
@@ -291,7 +304,7 @@ function LobbyCharacterCard({
   return (
     <article
       onClick={onClick}
-      className={`theme-card relative flex flex-col gap-3 p-4 transition-colors ${
+      className={`theme-card relative flex flex-col gap-2 sm:gap-2.5 p-2.5 sm:p-3.5 transition-colors ${
         onClick ? 'cursor-pointer hover:border-[var(--theme-border-strong)]' : ''
       } ${cardFxClass}`}
       style={
@@ -303,87 +316,101 @@ function LobbyCharacterCard({
       {floatBadge}
 
       {/* Header: Avatar + Name + Level + Condition */}
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <VisualThumbnail
-            visualType={char.avatarType}
-            icon={char.avatarIcon}
-            photoDataUrl={char.avatarPhotoUrl || null}
-            alt={char.name || 'Personagem'}
-            sizeClass="h-11 w-11"
-          />
-          <div className="min-w-0 flex-1">
-            <h3 className="theme-heading text-base font-bold leading-tight truncate">
-              {char.name || 'Personagem'}
-            </h3>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-bold tabular-nums"
-                style={{
-                  backgroundColor: 'var(--theme-accent-soft)',
-                  color: 'var(--theme-accent-text)',
-                }}
-              >
-                <Star className="h-3 w-3" aria-hidden="true" />
-                Nv. {char.level}
-              </span>
-              {isMine ? (
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-start justify-between gap-1.5">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <VisualThumbnail
+              visualType={char.avatarType}
+              icon={char.avatarIcon}
+              photoDataUrl={char.avatarPhotoUrl || null}
+              alt={char.name || 'Personagem'}
+              sizeClass="h-8 w-8 sm:h-10 sm:w-10"
+            />
+            <div className="min-w-0 flex-1">
+              <h3 className="theme-heading text-xs sm:text-sm font-bold leading-tight truncate">
+                {char.name || 'Personagem'}
+              </h3>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
                 <span
-                  className="font-semibold"
-                  style={{ color: 'var(--theme-accent-text)' }}
+                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-mono font-bold tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--theme-accent-soft)',
+                    color: 'var(--theme-accent-text)',
+                  }}
                 >
-                  Seu perfil
+                  <Star className="h-2.5 w-2.5" aria-hidden="true" />
+                  Nv.{char.level}
                 </span>
-              ) : (
-                char.assignedPlayerName && (
+                {isMine ? (
                   <span
-                    className="truncate max-w-[120px]"
-                    style={{ color: 'var(--theme-text-muted)' }}
+                    className="font-semibold truncate"
+                    style={{ color: 'var(--theme-accent-text)' }}
                   >
-                    {char.assignedPlayerName}
+                    Seu perfil
                   </span>
-                )
-              )}
+                ) : (
+                  char.assignedPlayerName && (
+                    <span
+                      className="truncate max-w-[85px] sm:max-w-[120px]"
+                      style={{ color: 'var(--theme-text-muted)' }}
+                    >
+                      {char.assignedPlayerName}
+                    </span>
+                  )
+                )}
+              </div>
             </div>
           </div>
+
+          <span
+            className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-[var(--theme-radius-sm)] border px-1.5 py-0.5 text-[10px] font-bold"
+            style={{
+              backgroundColor: `color-mix(in srgb, ${conditionMeta.color} 15%, var(--theme-surface-inset))`,
+              borderColor: `color-mix(in srgb, ${conditionMeta.color} 45%, var(--theme-border))`,
+              color: conditionMeta.color,
+            }}
+          >
+            <ConditionIcon className="h-3 w-3" aria-hidden="true" />
+            {conditionMeta.label}
+          </span>
         </div>
 
         <span
-          className="inline-flex shrink-0 items-center gap-1 rounded-[var(--theme-radius-sm)] border px-2 py-0.5 text-[11px] font-bold"
+          className="inline-flex sm:hidden self-start items-center gap-1 rounded-[var(--theme-radius-sm)] border px-1.5 py-0.5 text-[10px] font-bold"
           style={{
             backgroundColor: `color-mix(in srgb, ${conditionMeta.color} 15%, var(--theme-surface-inset))`,
             borderColor: `color-mix(in srgb, ${conditionMeta.color} 45%, var(--theme-border))`,
             color: conditionMeta.color,
           }}
         >
-          <ConditionIcon className="h-3 w-3" aria-hidden="true" />
+          <ConditionIcon className="h-2.5 w-2.5" aria-hidden="true" />
           {conditionMeta.label}
         </span>
       </div>
 
       {/* HP Bar with Shield overlay */}
       <div className="space-y-1">
-        <div className="flex items-center justify-between text-xs">
+        <div className="flex items-center justify-between text-[11px]">
           <span
             className="flex items-center gap-1 font-semibold"
             style={{ color: 'var(--theme-text-secondary)' }}
           >
-            <Heart className="h-3.5 w-3.5" style={{ color: hpColor }} aria-hidden="true" />
+            <Heart className="h-3 w-3" style={{ color: hpColor }} aria-hidden="true" />
             Vida
           </span>
           <span className="font-mono font-bold tabular-nums">
             <span style={{ color: 'var(--theme-text)' }}>{char.hpCurrent}</span>
             <span style={{ color: 'var(--theme-text-subtle)' }}>/{char.hpMax}</span>
             {char.shield > 0 && (
-              <span className="ml-1.5 inline-flex items-center gap-0.5 text-sky-400">
-                <Shield className="h-3 w-3" aria-hidden="true" />
+              <span className="ml-1 inline-flex items-center gap-0.5 text-sky-400">
+                <Shield className="h-2.5 w-2.5" aria-hidden="true" />
                 +{char.shield}
               </span>
             )}
           </span>
         </div>
         <div
-          className="relative h-2.5 w-full overflow-hidden rounded-full"
+          className="relative h-2 w-full overflow-hidden rounded-full"
           style={{ backgroundColor: 'var(--theme-track)' }}
         >
           <div
@@ -400,15 +427,15 @@ function LobbyCharacterCard({
       </div>
 
       {/* Compact Mana + Stamina */}
-      <div className={`grid gap-2 ${char.showMana ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      <div className={`grid gap-1.5 ${char.showMana ? 'grid-cols-2' : 'grid-cols-1'}`}>
         {char.showMana && (
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between text-[10px]">
               <span
-                className="flex items-center gap-1 font-medium"
+                className="flex items-center gap-0.5 font-medium truncate"
                 style={{ color: 'var(--theme-text-muted)' }}
               >
-                <Gem className="h-3 w-3" style={{ color: 'var(--mana-good)' }} aria-hidden="true" />
+                <Gem className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--mana-good)' }} aria-hidden="true" />
                 Mana
               </span>
               <span className="font-mono font-semibold tabular-nums">
@@ -427,14 +454,14 @@ function LobbyCharacterCard({
           </div>
         )}
 
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px]">
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between text-[10px]">
             <span
-              className="flex items-center gap-1 font-medium"
+              className="flex items-center gap-0.5 font-medium truncate"
               style={{ color: 'var(--theme-text-muted)' }}
             >
-              <Zap className="h-3 w-3" style={{ color: 'var(--stamina-good)' }} aria-hidden="true" />
-              Estamina
+              <Zap className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--stamina-good)' }} aria-hidden="true" />
+              Est.
             </span>
             <span className="font-mono font-semibold tabular-nums">
               {char.staminaCurrent}/{char.staminaMax}
@@ -458,28 +485,28 @@ function LobbyCharacterCard({
       {/* Survival & Possession Footer */}
       {(char.showHunger || char.showThirst || possession > 0) && (
         <div
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-[11px] font-mono tabular-nums"
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t pt-1.5 text-[10px] font-mono tabular-nums"
           style={{ borderColor: 'var(--theme-divider)', color: 'var(--theme-text-muted)' }}
         >
           {char.showHunger && (
-            <span className="inline-flex items-center gap-1">
-              <Utensils className="h-3 w-3" style={{ color: 'var(--hunger-good)' }} aria-hidden="true" />
+            <span className="inline-flex items-center gap-0.5">
+              <Utensils className="h-2.5 w-2.5" style={{ color: 'var(--hunger-good)' }} aria-hidden="true" />
               {char.hungerCurrent}/{char.hungerMax}
             </span>
           )}
           {char.showThirst && (
-            <span className="inline-flex items-center gap-1">
-              <Droplets className="h-3 w-3" style={{ color: 'var(--thirst-good)' }} aria-hidden="true" />
+            <span className="inline-flex items-center gap-0.5">
+              <Droplets className="h-2.5 w-2.5" style={{ color: 'var(--thirst-good)' }} aria-hidden="true" />
               {char.thirstCurrent}/{char.thirstMax}
             </span>
           )}
           {possession > 0 && (
             <span
-              className="inline-flex items-center gap-1 font-semibold"
+              className="inline-flex items-center gap-0.5 font-semibold"
               style={{ color: stageMeta.color }}
             >
-              <Eye className="h-3 w-3" aria-hidden="true" />
-              Poss. {possession}/5
+              <Eye className="h-2.5 w-2.5" aria-hidden="true" />
+              Poss.{possession}/5
             </span>
           )}
         </div>
@@ -487,17 +514,17 @@ function LobbyCharacterCard({
 
       {/* Money & Fame Strip */}
       <div
-        className="border-t pt-2 space-y-2"
+        className="border-t pt-1.5 space-y-1.5"
         style={{ borderColor: 'var(--theme-divider)' }}
       >
-        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-[11px] font-mono tabular-nums">
+          <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
-              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+              <Coins className="h-3 w-3" aria-hidden="true" />
               {char.money ?? 0}
             </span>
             <span className="inline-flex items-center gap-1 font-semibold text-purple-300">
-              <Award className="h-3.5 w-3.5" aria-hidden="true" />
+              <Award className="h-3 w-3" aria-hidden="true" />
               {char.fame ?? 0}
             </span>
           </div>
@@ -509,9 +536,9 @@ function LobbyCharacterCard({
                 e.stopPropagation();
                 setEditingEco((v) => !v);
               }}
-              className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-sans text-[10px] font-bold text-amber-200"
+              className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-200"
             >
-              {editingEco ? 'Fechar' : 'Editar $/Fama'}
+              {editingEco ? 'Fechar' : '$/Fama'}
             </button>
           )}
         </div>
@@ -647,6 +674,15 @@ export function LobbyView({
   unreadNotifications = 0,
   skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
   skillCheckResults = [],
+  diceRollResults = [],
+  closingSession = false,
+  showAudioBanner = false,
+  audioMuted = false,
+  audioTrackLabel,
+  onEnableAudio,
+  onStartTimer,
+  onStopTimer,
+  onLeaveClosedRoom,
   onToggleSound,
   onOpenBackground,
   onOpenHome,
@@ -669,9 +705,11 @@ export function LobbyView({
   onEndDiceTurn,
   onExit,
 }: LobbyViewProps) {
-  const [confirmClose, setConfirmClose] = useState(false);
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
   const [scBusy, setScBusy] = useState(false);
+  const [timerBusy, setTimerBusy] = useState(false);
+  const [showSkillCheckHistory, setShowSkillCheckHistory] = useState(true);
+  const [showDiceHistory, setShowDiceHistory] = useState(true);
   useEffect(() => {
     setScPromptDraft(skillCheckConfig.prompt);
   }, [skillCheckConfig.prompt]);
@@ -680,9 +718,10 @@ export function LobbyView({
   const activePlayerId = party.diceActivePlayerId ?? '';
   const activePlayerName = party.diceActivePlayerName ?? '';
   const isMyTurn = Boolean(currentUserId && activePlayerId === currentUserId);
-  const canRollNow = isMyTurn && diceStatus === 'allowed';
-  const alreadyRolledMyTurn = isMyTurn && diceStatus === 'rolled';
+  const canRollNow = isMyTurn && diceStatus === 'allowed' && lobbyOpen;
+  const alreadyRolledMyTurn = isMyTurn && diceStatus === 'rolled' && lobbyOpen;
   const hasLastRoll = (party.diceLastSeq ?? 0) > 0 && Boolean(party.diceLastExpression);
+  const sessionClosedForPlayer = !lobbyOpen && !isGlobalAdmin && !isPreview;
 
   const effectiveBg = resolveEffectiveBackground(
     personalBg,
@@ -692,7 +731,7 @@ export function LobbyView({
   );
 
   return (
-    <div className="relative min-h-dvh px-4 py-5 pb-24 sm:px-6 sm:py-8">
+    <div className="relative min-h-dvh px-3 sm:px-6 py-4 sm:py-8 pb-24">
       <AnimatedBackground
         imageUrl={effectiveBg.imageUrl}
         imageFilter={effectiveBg.imageFilter}
@@ -704,7 +743,16 @@ export function LobbyView({
         intensity={personalBg.animationIntensity}
       />
 
-      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-5">
+      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-4">
+        {onEnableAudio && (
+          <AudioUnlockBanner
+            visible={showAudioBanner}
+            isMuted={audioMuted}
+            trackLabel={audioTrackLabel}
+            onEnableAudio={onEnableAudio}
+          />
+        )}
+
         {/* Top Bar */}
         <header className="theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 sm:p-5">
           <div className="min-w-0">
@@ -837,41 +885,20 @@ export function LobbyView({
               </button>
             )}
             {isGlobalAdmin && lobbyOpen && onCloseSession && (
-              !confirmClose ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClose(true)}
-                  className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
-                  style={{
-                    backgroundColor: 'var(--danger-bg)',
-                    color: 'var(--danger-text)',
-                    borderColor: 'var(--danger-border)',
-                  }}
-                >
-                  <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  Encerrar sessão
-                </button>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmClose(false);
-                      onCloseSession();
-                    }}
-                    className="touch-btn flex h-10 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
-                  >
-                    Confirmar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClose(false)}
-                    className="touch-btn theme-btn-ghost h-10 px-2.5 text-xs font-semibold"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              )
+              <button
+                type="button"
+                disabled={closingSession}
+                onClick={onCloseSession}
+                className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap disabled:opacity-60"
+                style={{
+                  backgroundColor: 'var(--danger-bg)',
+                  color: 'var(--danger-text)',
+                  borderColor: 'var(--danger-border)',
+                }}
+              >
+                <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                {closingSession ? 'Encerrando...' : 'Encerrar sessão'}
+              </button>
             )}
             {isGlobalAdmin && !lobbyOpen && onReopenSession && (
               <button
@@ -923,7 +950,7 @@ export function LobbyView({
                 Sessão encerrada (lobby salvo)
               </p>
               <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
-                Todos os jogadores saíram da sala, mas personagens, chats e notificações continuam salvos para a próxima sessão.
+                Os jogadores agora veem o aviso de sessão encerrada com a opção de sair da sala, e todos os personagens, chats e notificações continuam salvos.
               </p>
             </div>
             {onReopenSession && (
@@ -937,6 +964,70 @@ export function LobbyView({
               </button>
             )}
           </div>
+        )}
+
+        {/* GM Countdown Timer Presets */}
+        {isGlobalAdmin && !isPreview && (onStartTimer || onStopTimer) && (
+          <section
+            aria-label="Temporizador da Mesa"
+            className="theme-card flex flex-wrap items-center justify-between gap-2.5 p-3.5"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlarmClock className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                  Temporizador da Mesa
+                </h2>
+                <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                  Visível para todos com alerta ao zerar.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onStartTimer &&
+                [
+                  { label: '10s', sec: 10 },
+                  { label: '15s', sec: 15 },
+                  { label: '30s', sec: 30 },
+                  { label: '1 min', sec: 60 },
+                ].map((preset) => (
+                  <button
+                    key={preset.sec}
+                    type="button"
+                    disabled={timerBusy}
+                    onClick={async () => {
+                      setTimerBusy(true);
+                      try {
+                        await onStartTimer(preset.sec);
+                      } finally {
+                        setTimerBusy(false);
+                      }
+                    }}
+                    className="touch-btn min-h-[40px] rounded-[var(--theme-radius-sm)] border border-amber-400/40 bg-amber-500/15 px-3 text-xs font-bold text-amber-100 tabular-nums hover:bg-amber-500/25 disabled:opacity-50"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              {party.timerRunning && onStopTimer && (
+                <button
+                  type="button"
+                  disabled={timerBusy}
+                  onClick={async () => {
+                    setTimerBusy(true);
+                    try {
+                      await onStopTimer();
+                    } finally {
+                      setTimerBusy(false);
+                    }
+                  }}
+                  className="touch-btn min-h-[40px] flex items-center gap-1 rounded-[var(--theme-radius-sm)] border border-red-400/45 bg-red-500/20 px-3 text-xs font-bold text-red-100 hover:bg-red-500/30 disabled:opacity-50"
+                >
+                  <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  Parar
+                </button>
+              )}
+            </div>
+          </section>
         )}
 
         {/* Real-time Turn Notification Banner */}
@@ -1065,61 +1156,186 @@ export function LobbyView({
           </div>
         )}
 
-        {/* Prominent Skill Check Results Feed */}
-        {skillCheckResults.length > 0 && (
-          <section
-            className="theme-card p-3.5 sm:p-4 space-y-2.5 border border-white/15"
-            aria-label="Resultados de Skill Check"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2
-                className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
-                style={{ color: 'var(--theme-text)' }}
-              >
-                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                Últimas Skill Checks da Mesa
-              </h2>
-              <span className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
-                Visível para todos
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {skillCheckResults.slice(0, 9).map((res) => (
-                <div
-                  key={res.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                    res.passed
-                      ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-                      : 'border-red-400/40 bg-red-500/15 text-red-100'
-                  }`}
+        {/* Shared Collapsible Dice Roll History Feed */}
+        {diceRollResults.length > 0 && (
+          showDiceHistory ? (
+            <section
+              className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+              aria-label="Histórico de Dados da Mesa"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--theme-text)' }}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {res.passed ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                    ) : (
-                      <XCircle className="h-4 w-4 text-red-400 shrink-0" />
-                    )}
-                    <div className="min-w-0">
-                      <p className="font-bold truncate">{res.playerName}</p>
-                      <p className="text-[10px] opacity-80 tabular-nums">
-                        {res.speed ? `${SKILL_CHECK_SPEED_META[res.speed].shortLabel} · ` : ''}
-                        {(res.reactionMs / 1000).toFixed(2)}s
-                      </p>
+                  <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                  Histórico de Dados ({diceRollResults.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowDiceHistory(false)}
+                  aria-label="Fechar histórico de dados"
+                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Fechar
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {diceRollResults.slice(0, 12).map((res) => {
+                  const isSelf = Boolean(currentUserId && res.playerUid === currentUserId);
+                  const isCrit = res.flag === 'crit';
+                  const isFail = res.flag === 'fail';
+                  return (
+                    <div
+                      key={res.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                        isCrit
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                          : isFail
+                            ? 'border-red-400/40 bg-red-500/15 text-red-100'
+                            : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Dices
+                          className={`h-4 w-4 shrink-0 ${
+                            isCrit ? 'text-emerald-400' : isFail ? 'text-red-400' : 'text-amber-300'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold truncate">
+                            {res.playerName}
+                            {res.isGm ? ' (Mestre)' : isSelf ? ' (Você)' : ''}
+                          </p>
+                          <p className="font-mono text-[10px] opacity-85 truncate tabular-nums">
+                            {res.expression}
+                            {res.breakdown ? ` · ${res.breakdown}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {(isCrit || isFail) && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                              isCrit ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
+                            }`}
+                          >
+                            {isCrit ? 'Crit' : 'Falha'}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-md px-2 py-0.5 font-mono text-sm font-extrabold tabular-nums ${
+                            isCrit
+                              ? 'bg-emerald-500 text-zinc-950'
+                              : isFail
+                                ? 'bg-red-500 text-white'
+                                : 'bg-amber-400 text-zinc-950'
+                          }`}
+                        >
+                          {res.total}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                  );
+                })}
+              </div>
+            </section>
+          ) : (
+            <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
+              <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
+                <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                Histórico de Dados ({diceRollResults.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowDiceHistory(true)}
+                className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+              >
+                Abrir
+              </button>
+            </div>
+          )
+        )}
+
+        {/* Prominent Collapsible Skill Check Results Feed */}
+        {skillCheckResults.length > 0 && (
+          showSkillCheckHistory ? (
+            <section
+              className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+              aria-label="Resultados de Skill Check"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--theme-text)' }}
+                >
+                  <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                  Últimas Skill Checks da Mesa ({skillCheckResults.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowSkillCheckHistory(false)}
+                  aria-label="Fechar histórico de Skill Checks"
+                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Fechar
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {skillCheckResults.slice(0, 9).map((res) => (
+                  <div
+                    key={res.id}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                       res.passed
-                        ? 'bg-emerald-500 text-zinc-950'
-                        : 'bg-red-500 text-white'
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                        : 'border-red-400/40 bg-red-500/15 text-red-100'
                     }`}
                   >
-                    {res.passed ? 'Acertou' : 'Errou'}
-                  </span>
-                </div>
-              ))}
+                    <div className="flex items-center gap-2 min-w-0">
+                      {res.passed ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      ) : (
+                        <XCircle className="h-4 w-4 text-red-400 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{res.playerName}</p>
+                        <p className="text-[10px] opacity-80 tabular-nums">
+                          {res.speed ? `${SKILL_CHECK_SPEED_META[res.speed].shortLabel} · ` : ''}
+                          {(res.reactionMs / 1000).toFixed(2)}s
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                        res.passed
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'bg-red-500 text-white'
+                      }`}
+                    >
+                      {res.passed ? 'Acertou' : 'Errou'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
+              <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
+                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                Últimas Skill Checks ({skillCheckResults.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSkillCheckHistory(true)}
+                className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+              >
+                Abrir
+              </button>
             </div>
-          </section>
+          )
         )}
 
         {/* Admin-Only Skill Check Control Panel */}
@@ -1457,7 +1673,7 @@ export function LobbyView({
               O Mestre ainda não adicionou personagens à lista do lobby.
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
               {characters.map((char) => (
                 <LobbyCharacterCard
                   key={char.id}
@@ -1469,20 +1685,24 @@ export function LobbyView({
                       ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
                       : undefined
                   }
-                  onClick={onInspectCharacter ? () => onInspectCharacter(char) : undefined}
+                  onClick={
+                    onInspectCharacter && !sessionClosedForPlayer
+                      ? () => onInspectCharacter(char)
+                      : undefined
+                  }
                 />
               ))}
             </div>
           )}
         </section>
 
-        {/* Players Roster */}
+        {/* Players Roster (2 columns compact grid) */}
         {viewers.length > 0 && (
-          <section className="theme-card p-4 space-y-2.5" aria-label="Jogadores no lobby">
+          <section className="theme-card p-3 sm:p-4 space-y-2.5" aria-label="Jogadores no lobby">
             <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
               Jogadores na mesa ({viewers.length}/{MAX_LOBBY_PLAYERS})
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
               {viewers.map((v) => {
                 const isTurn = activePlayerId === v.viewerId;
                 const isWaitingRoll = isTurn && diceStatus === 'allowed';
@@ -1490,16 +1710,16 @@ export function LobbyView({
                 return (
                   <div
                     key={v.viewerId}
-                    className="theme-card-inset flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    className="theme-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 px-2.5 py-2 text-xs"
                     style={
                       isTurn
                         ? { borderColor: 'rgba(245, 158, 11, 0.7)' }
                         : undefined
                     }
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <span
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold"
+                        className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] sm:text-[11px] font-bold"
                         style={{
                           backgroundColor: isTurn
                             ? '#f59e0b'
@@ -1510,24 +1730,24 @@ export function LobbyView({
                         {v.seatNumber ?? '?'}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate font-semibold" style={{ color: 'var(--theme-text)' }}>
+                        <p className="truncate text-[11px] sm:text-xs font-semibold" style={{ color: 'var(--theme-text)' }}>
                           {v.displayName}
                         </p>
                         {isTurn && (
-                          <p className="text-[10px] text-amber-300">
-                            {isWaitingRoll ? 'Pode jogar o dado' : hasRolled ? 'Já rolou neste turno' : ''}
+                          <p className="text-[10px] text-amber-300 truncate">
+                            {isWaitingRoll ? 'Pode jogar' : hasRolled ? 'Já rolou' : ''}
                           </p>
                         )}
                       </div>
                     </div>
 
                     {isGlobalAdmin && !isPreview && onGrantDiceTurn && (
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1 shrink-0">
                         {isWaitingRoll && onEndDiceTurn ? (
                           <button
                             type="button"
                             onClick={onEndDiceTurn}
-                            className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2 text-[11px] font-semibold"
+                            className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-semibold"
                           >
                             <StopCircle className="h-3 w-3" aria-hidden="true" />
                             Encerrar
@@ -1537,7 +1757,7 @@ export function LobbyView({
                             <button
                               type="button"
                               onClick={() => onGrantDiceTurn(v)}
-                              className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[11px] font-bold text-zinc-950"
+                              className="touch-btn flex h-7 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[10px] font-bold text-zinc-950"
                             >
                               <RotateCw className="h-3 w-3" aria-hidden="true" />
                               De novo
@@ -1546,7 +1766,7 @@ export function LobbyView({
                               <button
                                 type="button"
                                 onClick={onEndDiceTurn}
-                                className="touch-btn theme-btn-ghost flex h-8 items-center px-2 text-[11px] font-semibold"
+                                className="touch-btn theme-btn-ghost flex h-7 items-center px-1.5 text-[10px] font-semibold"
                               >
                                 Fim
                               </button>
@@ -1556,10 +1776,10 @@ export function LobbyView({
                           <button
                             type="button"
                             onClick={() => onGrantDiceTurn(v)}
-                            className="touch-btn theme-btn-primary flex h-8 items-center gap-1 px-2.5 text-[11px] font-semibold"
+                            className="touch-btn theme-btn-primary flex h-7 items-center gap-1 px-2 text-[10px] font-semibold"
                           >
                             <Dices className="h-3 w-3" aria-hidden="true" />
-                            Liberar dado
+                            Dado
                           </button>
                         )}
                       </div>
@@ -1573,21 +1793,58 @@ export function LobbyView({
       </div>
 
       {/* Floating Dice Button */}
-      <button
-        type="button"
-        onClick={onOpenDice}
-        aria-label={canRollNow ? 'Sua vez! Jogar dado' : 'Ver dados'}
-        className={`touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 ${
-          canRollNow ? 'animate-turn-glow bg-amber-500 text-zinc-950' : 'theme-btn-primary'
-        }`}
-      >
-        {canRollNow ? (
-          <Dices className="h-5 w-5" aria-hidden="true" />
-        ) : (
-          <Lock className="h-4 w-4" aria-hidden="true" />
-        )}
-        <span>{canRollNow ? 'Jogar dado!' : 'Dados'}</span>
-      </button>
+      {!sessionClosedForPlayer && (
+        <button
+          type="button"
+          onClick={onOpenDice}
+          aria-label={canRollNow ? 'Sua vez! Jogar dado' : 'Ver dados'}
+          className={`touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 ${
+            canRollNow ? 'animate-turn-glow bg-amber-500 text-zinc-950' : 'theme-btn-primary'
+          }`}
+        >
+          {canRollNow ? (
+            <Dices className="h-5 w-5" aria-hidden="true" />
+          ) : (
+            <Lock className="h-4 w-4" aria-hidden="true" />
+          )}
+          <span>{canRollNow ? 'Jogar dado!' : 'Dados'}</span>
+        </button>
+      )}
+
+      {/* Centered Session Ended Lock Overlay for Players */}
+      {sessionClosedForPlayer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="lobby-session-ended-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md"
+          style={{ backgroundColor: 'rgba(6, 8, 14, 0.84)' }}
+        >
+          <div className="theme-card w-full max-w-sm p-6 text-center space-y-4 border border-red-400/40 shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-500/20 text-red-300 border border-red-400/35">
+              <Lock className="h-7 w-7" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5">
+              <h2
+                id="lobby-session-ended-title"
+                className="theme-heading text-xl font-extrabold text-white"
+              >
+                A sessão acabou
+              </h2>
+              <p className="text-sm" style={{ color: 'var(--theme-text-muted)' }}>
+                O Mestre encerrou esta sessão. Todos os personagens, notas e registros continuam salvos para a próxima partida.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onLeaveClosedRoom ?? onExit}
+              className="touch-btn w-full flex min-h-[48px] items-center justify-center gap-2 rounded-[var(--theme-radius-sm)] bg-red-600 px-5 text-sm font-bold text-white shadow-lg transition-transform active:scale-95 hover:bg-red-500"
+            >
+              Sair da sala
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

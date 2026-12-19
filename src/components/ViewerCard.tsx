@@ -13,7 +13,9 @@ import {
   Heart,
   HeartPulse,
   Image as ImageIcon,
+  Lock,
   LogIn,
+  LogOut,
   Minus,
   Plus,
   Radio,
@@ -38,6 +40,8 @@ import {
 import { VisualThumbnail } from './IconLibrary';
 import { DiceRollerModal } from './DiceRollerModal';
 import { AnimatedBackground } from './AnimatedBackground';
+import { AudioUnlockBanner } from './SessionTimerBanner';
+import { DiceRollResult } from '../utils/dice';
 import {
   DEFAULT_PERSONAL_BG,
   PersonalBackgroundSettings,
@@ -53,6 +57,17 @@ interface ViewerCardProps {
   viewerJoined?: boolean;
   isGlobalAdmin?: boolean;
   personalBg?: PersonalBackgroundSettings;
+  canRollDice?: boolean;
+  diceLockReason?: string;
+  showEndDiceTurn?: boolean;
+  onRollDiceComplete?: (result: DiceRollResult) => void | Promise<void>;
+  onEndOwnDiceTurn?: () => void;
+  sessionClosedLock?: boolean;
+  onLeaveClosedRoom?: () => void;
+  showAudioBanner?: boolean;
+  audioMuted?: boolean;
+  audioTrackLabel?: string;
+  onEnableAudio?: () => void;
   onOpenBackground?: () => void;
   onConfirmPresence?: () => void;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void> | void;
@@ -144,6 +159,17 @@ export function ViewerCard({
   viewerJoined = false,
   isGlobalAdmin = false,
   personalBg = DEFAULT_PERSONAL_BG,
+  canRollDice,
+  diceLockReason,
+  showEndDiceTurn = false,
+  onRollDiceComplete,
+  onEndOwnDiceTurn,
+  sessionClosedLock = false,
+  onLeaveClosedRoom,
+  showAudioBanner = false,
+  audioMuted = false,
+  audioTrackLabel,
+  onEnableAudio,
   onOpenBackground,
   onConfirmPresence,
   onAdjustEconomy,
@@ -304,6 +330,14 @@ export function ViewerCard({
         intensity={personalBg.animationIntensity}
       />
       <div className="relative z-10 w-full max-w-xl space-y-3">
+        {showAudioBanner && onEnableAudio && (
+          <AudioUnlockBanner
+            visible={showAudioBanner}
+            isMuted={audioMuted}
+            trackLabel={audioTrackLabel}
+            onEnableAudio={onEnableAudio}
+          />
+        )}
         {/* Compact top action bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div
@@ -897,21 +931,97 @@ export function ViewerCard({
         </article>
       </div>
 
-      {/* Floating quick-access Dice Roller button for viewers */}
-      <button
-        type="button"
-        onClick={() => setDiceOpen(true)}
-        aria-label="Abrir rolador de dados"
-        className="touch-btn theme-btn-primary fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95"
-      >
-        <Dices className="h-5 w-5" aria-hidden="true" />
-        <span>Dados</span>
-      </button>
+      {(() => {
+        const effectiveCanRoll =
+          !isLive || isPreview || isGlobalAdmin
+            ? true
+            : Boolean(canRollDice) && !sessionClosedLock;
+        const effectiveLockReason = sessionClosedLock
+          ? 'A sessão foi encerrada pelo Mestre.'
+          : diceLockReason ||
+            'Aguarde o Mestre liberar sua vez para jogar o dado.';
 
-      <DiceRollerModal
-        open={diceOpen}
-        onClose={() => setDiceOpen(false)}
-      />
+        return (
+          <>
+            {/* Floating quick-access Dice Roller button for viewers */}
+            <button
+              type="button"
+              disabled={sessionClosedLock}
+              onClick={() => setDiceOpen(true)}
+              aria-label={
+                effectiveCanRoll
+                  ? 'Abrir rolador de dados'
+                  : 'Dados bloqueados — aguardando Mestre'
+              }
+              className="touch-btn theme-btn-primary fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 disabled:opacity-45"
+              style={
+                effectiveCanRoll
+                  ? undefined
+                  : {
+                      backgroundColor: 'var(--theme-surface-elevated)',
+                      color: 'var(--theme-text-muted)',
+                      border: '1px solid var(--theme-border-strong)',
+                    }
+              }
+            >
+              {effectiveCanRoll ? (
+                <Dices className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>{effectiveCanRoll ? 'Dados' : 'Dados (travado)'}</span>
+            </button>
+
+            <DiceRollerModal
+              open={diceOpen && !sessionClosedLock}
+              canRoll={effectiveCanRoll}
+              lockReason={effectiveLockReason}
+              showEndTurn={showEndDiceTurn}
+              onRollComplete={onRollDiceComplete}
+              onEndOwnTurn={onEndOwnDiceTurn}
+              onClose={() => setDiceOpen(false)}
+            />
+
+            {sessionClosedLock && !isGlobalAdmin && isLive && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="viewer-session-ended-title"
+                className="fixed inset-0 z-[95] flex items-center justify-center p-4 backdrop-blur-md"
+                style={{ backgroundColor: 'rgba(6, 8, 14, 0.86)' }}
+              >
+                <div className="theme-card w-full max-w-sm p-6 text-center space-y-4 shadow-2xl border-amber-500/40">
+                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-300 border border-amber-400/35">
+                    <Lock className="h-7 w-7" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h2
+                      id="viewer-session-ended-title"
+                      className="theme-heading text-2xl font-extrabold"
+                    >
+                      A sessão acabou
+                    </h2>
+                    <p
+                      className="text-sm leading-relaxed"
+                      style={{ color: 'var(--theme-text-muted)' }}
+                    >
+                      O Mestre encerrou a sessão desta mesa. Somente o Mestre pode fazer alterações agora.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onLeaveClosedRoom ?? onExit}
+                    className="touch-btn theme-btn-primary flex min-h-[48px] w-full items-center justify-center gap-2 text-sm font-bold"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    Sair da sala
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 }

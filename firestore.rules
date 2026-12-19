@@ -35,6 +35,13 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid;
     }
 
+    function isValidPartyTimer(data) {
+      return (!('timerDurationSec' in data) || (data.timerDurationSec is int && data.timerDurationSec >= 0 && data.timerDurationSec <= 3600))
+        && (!('timerEndsAtMs' in data) || (data.timerEndsAtMs is int && data.timerEndsAtMs >= 0))
+        && (!('timerRunning' in data) || data.timerRunning is bool)
+        && (!('timerSeq' in data) || (data.timerSeq is int && data.timerSeq >= 0 && data.timerSeq <= 1000000));
+    }
+
     // Validation blueprint: Party
     function isValidParty(data, partyId) {
       return data.keys().hasAll([
@@ -60,17 +67,18 @@ service cloud.firestore {
           'ambientOcean', 'ambientCrickets', 'ambientCave', 'ambientStorm', 'ambientDrone',
           'ambientMusic', 'screenEffect', 'lobbyOpen', 'lobbyClosedSeq',
           'sfxId', 'sfxSeq',
+          'timerDurationSec', 'timerEndsAtMs', 'timerRunning', 'timerSeq',
           'createdAt', 'updatedAt'
         ])
-        && data.partyId is string && data.partyId == partyId && data.partyId.size() >= 4 && data.partyId.size() <= 64
-        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.partyId == partyId && data.partyId.size() >= 4 && data.partyId.size() <= 64
+        && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
         && data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 60
         && data.characterName is string && data.characterName.size() <= 60
         && (!('level' in data) || (data.level is int && data.level >= 1 && data.level <= 999))
-        && data.themeId is string && data.themeId in ['dark', 'medieval', 'gothic', 'school', 'slasher']
-        && data.customAccent is string && (data.customAccent.size() == 0 || data.customAccent.matches('^#[0-9a-fA-F]{6}$'))
-        && data.condition is string && data.condition in ['alive', 'dead', 'stunned', 'possessed', 'celestial']
+        && data.themeId in ['dark', 'medieval', 'gothic', 'school', 'slasher']
+        && data.customAccent is string && data.customAccent.size() <= 7 && data.customAccent.matches('^(#[0-9a-fA-F]{6})?$')
+        && data.condition in ['alive', 'dead', 'stunned', 'possessed', 'celestial']
         && data.possessionLevel is int && data.possessionLevel >= 0 && data.possessionLevel <= 5
         && data.hpMax is int && data.hpMax >= 1 && data.hpMax <= 9999
         && data.hpCurrent is int && data.hpCurrent >= 0 && data.hpCurrent <= data.hpMax
@@ -88,19 +96,19 @@ service cloud.firestore {
         && (!('showMana' in data) || data.showMana is bool)
         && (!('showHunger' in data) || data.showHunger is bool)
         && (!('showThirst' in data) || data.showThirst is bool)
-        && (!('bgImage' in data) || (data.bgImage is string && data.bgImage.size() <= 200 && (data.bgImage.size() == 0 || data.bgImage.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))))
+        && (!('bgImage' in data) || (data.bgImage is string && data.bgImage.size() <= 200 && data.bgImage.matches('^(/src/assets/images/[a-zA-Z0-9_\\-\\.]+)?$')))
         && (!('bgOverlay' in data) || (data.bgOverlay is int && data.bgOverlay >= 30 && data.bgOverlay <= 95))
-        && (!('avatarType' in data) || (data.avatarType is string && data.avatarType in ['icon', 'photo']))
+        && (!('avatarType' in data) || data.avatarType in ['icon', 'photo'])
         && (!('avatarIcon' in data) || (data.avatarIcon is string && data.avatarIcon.size() >= 1 && data.avatarIcon.size() <= 32))
-        && (!('avatarPhotoUrl' in data) || (data.avatarPhotoUrl is string && data.avatarPhotoUrl.size() <= 200 && (data.avatarPhotoUrl.size() == 0 || data.avatarPhotoUrl.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))))
-        && (!('diceActivePlayerId' in data) || (data.diceActivePlayerId is string && data.diceActivePlayerId.size() <= 128 && (data.diceActivePlayerId.size() == 0 || data.diceActivePlayerId.matches('^[a-zA-Z0-9_\\-]+$'))))
+        && (!('avatarPhotoUrl' in data) || (data.avatarPhotoUrl is string && data.avatarPhotoUrl.size() <= 200 && data.avatarPhotoUrl.matches('^(/src/assets/images/[a-zA-Z0-9_\\-\\.]+)?$')))
+        && (!('diceActivePlayerId' in data) || (data.diceActivePlayerId is string && data.diceActivePlayerId.size() <= 128 && data.diceActivePlayerId.matches('^[a-zA-Z0-9_\\-]*$')))
         && (!('diceActivePlayerName' in data) || (data.diceActivePlayerName is string && data.diceActivePlayerName.size() <= 80))
-        && (!('diceStatus' in data) || (data.diceStatus is string && data.diceStatus in ['idle', 'allowed', 'rolled']))
+        && (!('diceStatus' in data) || data.diceStatus in ['idle', 'allowed', 'rolled'])
         && (!('diceLastExpression' in data) || (data.diceLastExpression is string && data.diceLastExpression.size() <= 60))
         && (!('diceLastTotal' in data) || (data.diceLastTotal is int && data.diceLastTotal >= -99999 && data.diceLastTotal <= 99999))
         && (!('diceLastBreakdown' in data) || (data.diceLastBreakdown is string && data.diceLastBreakdown.size() <= 240))
         && (!('diceLastBy' in data) || (data.diceLastBy is string && data.diceLastBy.size() <= 80))
-        && (!('diceLastFlag' in data) || (data.diceLastFlag is string && data.diceLastFlag in ['', 'crit', 'fail']))
+        && (!('diceLastFlag' in data) || data.diceLastFlag in ['', 'crit', 'fail'])
         && (!('diceLastSeq' in data) || (data.diceLastSeq is int && data.diceLastSeq >= 0 && data.diceLastSeq <= 1000000))
         && (!('ambientRain' in data) || data.ambientRain is bool)
         && (!('ambientWind' in data) || data.ambientWind is bool)
@@ -116,6 +124,7 @@ service cloud.firestore {
         && (!('lobbyClosedSeq' in data) || (data.lobbyClosedSeq is int && data.lobbyClosedSeq >= 0 && data.lobbyClosedSeq <= 1000000))
         && (!('sfxId' in data) || (data.sfxId is string && data.sfxId.size() <= 32))
         && (!('sfxSeq' in data) || (data.sfxSeq is int && data.sfxSeq >= 0 && data.sfxSeq <= 1000000))
+        && isValidPartyTimer(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -166,6 +175,29 @@ service cloud.firestore {
         && (!('speed' in data) || (data.speed is string && data.speed in ['normal', 'fast', 'extreme']))
         && data.passed is bool
         && data.reactionMs is int && data.reactionMs >= 0 && data.reactionMs <= 5000
+        && data.createdAt is timestamp;
+    }
+
+    // Validation blueprint: DiceRollResult
+    function isValidDiceRollResult(data, partyId, rollId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'playerUid', 'playerName', 'isGm',
+          'expression', 'total', 'breakdown', 'flag', 'seq', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'playerUid', 'playerName', 'isGm',
+          'expression', 'total', 'breakdown', 'flag', 'seq', 'createdAt'
+        ])
+        && data.id is string && data.id == rollId && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.playerUid is string && isValidId(data.playerUid)
+        && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 80
+        && data.isGm is bool
+        && data.expression is string && data.expression.size() >= 1 && data.expression.size() <= 60
+        && data.total is int && data.total >= -99999 && data.total <= 99999
+        && data.breakdown is string && data.breakdown.size() <= 240
+        && data.flag is string && data.flag in ['', 'crit', 'fail']
+        && data.seq is int && data.seq >= 1 && data.seq <= 1000000
         && data.createdAt is timestamp;
     }
 
@@ -583,10 +615,12 @@ service cloud.firestore {
               'ambientOcean', 'ambientCrickets', 'ambientCave', 'ambientStorm', 'ambientDrone',
               'ambientMusic', 'screenEffect', 'lobbyOpen', 'lobbyClosedSeq',
               'sfxId', 'sfxSeq',
+              'timerDurationSec', 'timerEndsAtMs', 'timerRunning', 'timerSeq',
               'updatedAt'
             ]))
-          // Tier 2a: Active turn player may submit exactly one dice roll when status is 'allowed'
-          || (existing().get('diceActivePlayerId', '') == request.auth.uid
+          // Tier 2a: Active turn player may submit exactly one dice roll when status is 'allowed' and lobby is open
+          || (existing().get('lobbyOpen', true) == true
+            && existing().get('diceActivePlayerId', '') == request.auth.uid
             && existing().get('diceStatus', 'idle') == 'allowed'
             && incoming().diceStatus == 'rolled'
             && incoming().diceActivePlayerId == existing().diceActivePlayerId
@@ -989,6 +1023,36 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(resultId)
+          && (isPartyOwner(partyId) || isAdmin());
+      }
+
+      match /diceRollResults/{rollId} {
+        allow get: if isValidId(partyId)
+          && isValidId(rollId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(rollId)
+          && isValidDiceRollResult(incoming(), partyId, rollId)
+          && incoming().playerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            (isAdmin() && incoming().isGm == true)
+            || (
+              incoming().isGm == false
+              && get(/databases/$(database)/documents/parties/$(partyId)).data.diceActivePlayerId == request.auth.uid
+            )
+          );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(rollId)
           && (isPartyOwner(partyId) || isAdmin());
       }
     }

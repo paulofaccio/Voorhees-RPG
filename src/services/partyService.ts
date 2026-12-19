@@ -96,8 +96,26 @@ export interface LivePartyDoc {
   lobbyClosedSeq?: number;
   sfxId?: string;
   sfxSeq?: number;
+  timerDurationSec?: number;
+  timerEndsAtMs?: number;
+  timerRunning?: boolean;
+  timerSeq?: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface DiceRollResultDoc {
+  id: string;
+  partyId: string;
+  playerUid: string;
+  playerName: string;
+  isGm: boolean;
+  expression: string;
+  total: number;
+  breakdown: string;
+  flag: '' | 'crit' | 'fail';
+  seq: number;
+  createdAt?: Timestamp;
 }
 
 export type NotificationKind = 'event' | 'session' | 'alert' | 'message';
@@ -554,6 +572,10 @@ export async function createLiveParty(
       screenEffect: '',
       lobbyOpen: true,
       lobbyClosedSeq: 0,
+      timerDurationSec: 0,
+      timerEndsAtMs: 0,
+      timerRunning: false,
+      timerSeq: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -889,6 +911,30 @@ export interface TurnRollPayload {
   flag: '' | 'crit' | 'fail';
 }
 
+function toReadableServiceError(
+  error: unknown,
+  fallbackMessage: string,
+): Error {
+  if (error instanceof Error) {
+    const msg = error.message || '';
+    if (!msg.startsWith('{') && !msg.includes('"authInfo"')) {
+      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+        return new Error('Permissão negada para realizar esta ação na mesa.');
+      }
+      return error;
+    }
+    try {
+      const parsed = JSON.parse(msg) as { error?: string };
+      if (parsed?.error?.includes('permission-denied') || parsed?.error?.includes('insufficient permissions')) {
+        return new Error('Permissão negada para realizar esta ação na mesa.');
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }
+  return new Error(fallbackMessage);
+}
+
 export async function submitTurnDiceRoll(
   partyId: string,
   roll: TurnRollPayload,
@@ -904,6 +950,10 @@ export async function submitTurnDiceRoll(
   const safePlayerName =
     (playerName ?? user.displayName ?? '').trim().slice(0, 80) || 'Jogador';
   const safeTotal = clamp(Math.round(roll.total), -99999, 99999);
+  const safeExpr = (roll.expression || '1d20').slice(0, 60);
+  const safeBreakdown = (roll.breakdown || '').slice(0, 240);
+  const safeFlag: '' | 'crit' | 'fail' =
+    roll.flag === 'crit' || roll.flag === 'fail' ? roll.flag : '';
 
   try {
     await runTransaction(db, async (tx) => {
@@ -912,6 +962,9 @@ export async function submitTurnDiceRoll(
         throw new Error('A mesa não foi encontrada.');
       }
       const data = snap.data() as LivePartyDoc;
+      if (data.lobbyOpen === false) {
+        throw new Error('A sessão foi encerrada pelo Mestre.');
+      }
       if (data.diceActivePlayerId !== user.uid) {
         throw new Error('Não é o seu turno de dado no momento.');
       }
@@ -925,27 +978,40 @@ export async function submitTurnDiceRoll(
           ? Math.max(0, Math.round(data.diceLastSeq))
           : 0;
       const nextSeq = clamp(freshSeq + 1, 1, 1000000);
+      const rollId = sanitizeRemoteId(`dr_${nextSeq}_${user.uid.slice(0, 14)}`);
       tx.update(partyRef, {
         diceStatus: 'rolled',
-        diceLastExpression: (roll.expression || '1d20').slice(0, 60),
+        diceLastExpression: safeExpr,
         diceLastTotal: safeTotal,
-        diceLastBreakdown: (roll.breakdown || '').slice(0, 240),
+        diceLastBreakdown: safeBreakdown,
         diceLastBy: safePlayerName,
-        diceLastFlag: roll.flag,
+        diceLastFlag: safeFlag,
         diceLastSeq: nextSeq,
         updatedAt: serverTimestamp(),
       });
+      tx.set(doc(db, 'parties', partyId, 'diceRollResults', rollId), {
+        id: rollId,
+        partyId,
+        playerUid: user.uid,
+        playerName: safePlayerName,
+        isGm: false,
+        expression: safeExpr,
+        total: safeTotal,
+        breakdown: safeBreakdown,
+        flag: safeFlag,
+        seq: nextSeq,
+        createdAt: serverTimestamp(),
+      });
     });
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.startsWith('A mesa') ||
-        error.message.startsWith('Não é o seu') ||
-        error.message.startsWith('Você já jogou'))
-    ) {
-      throw error;
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível registrar sua rolagem de dado.',
+      );
     }
-    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -960,6 +1026,11 @@ export async function broadcastOwnerDiceRoll(
   const path = `parties/${partyId}`;
   const partyRef = doc(db, 'parties', partyId);
   const safeTotal = clamp(Math.round(roll.total), -99999, 99999);
+  const safeExpr = (roll.expression || '1d20').slice(0, 60);
+  const safeBreakdown = (roll.breakdown || '').slice(0, 240);
+  const safeFlag: '' | 'crit' | 'fail' =
+    roll.flag === 'crit' || roll.flag === 'fail' ? roll.flag : '';
+  const safeName = safeOwnerName(ownerName);
 
   try {
     await runTransaction(db, async (tx) => {
@@ -971,18 +1042,143 @@ export async function broadcastOwnerDiceRoll(
           ? Math.max(0, Math.round(data.diceLastSeq))
           : 0;
       const nextSeq = clamp(freshSeq + 1, 1, 1000000);
+      const rollId = sanitizeRemoteId(`dr_${nextSeq}_gm_${user.uid.slice(0, 10)}`);
       tx.update(partyRef, {
-        diceLastExpression: (roll.expression || '1d20').slice(0, 60),
+        diceLastExpression: safeExpr,
         diceLastTotal: safeTotal,
-        diceLastBreakdown: (roll.breakdown || '').slice(0, 240),
-        diceLastBy: safeOwnerName(ownerName),
-        diceLastFlag: roll.flag,
+        diceLastBreakdown: safeBreakdown,
+        diceLastBy: safeName,
+        diceLastFlag: safeFlag,
         diceLastSeq: nextSeq,
         updatedAt: serverTimestamp(),
+      });
+      tx.set(doc(db, 'parties', partyId, 'diceRollResults', rollId), {
+        id: rollId,
+        partyId,
+        playerUid: user.uid,
+        playerName: safeName,
+        isGm: true,
+        expression: safeExpr,
+        total: safeTotal,
+        breakdown: safeBreakdown,
+        flag: safeFlag,
+        seq: nextSeq,
+        createdAt: serverTimestamp(),
       });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeToDiceRollResults(
+  partyId: string,
+  onResults: (results: DiceRollResultDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!isValidPartyCode(partyId)) {
+    onResults([]);
+    return () => {};
+  }
+  const path = `parties/${partyId}/diceRollResults`;
+  return onSnapshot(
+    query(
+      collection(db, 'parties', partyId, 'diceRollResults'),
+      orderBy('createdAt', 'desc'),
+      limit(30),
+    ),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as DiceRollResultDoc)
+        .sort((a, b) => {
+          if ((b.seq ?? 0) !== (a.seq ?? 0)) return (b.seq ?? 0) - (a.seq ?? 0);
+          const at = a.createdAt?.toMillis?.() ?? Date.now();
+          const bt = b.createdAt?.toMillis?.() ?? Date.now();
+          return bt - at;
+        });
+      onResults(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export function subscribeToPartyCharacterIds(
+  partyId: string,
+  onIds: (ids: string[]) => void,
+) {
+  if (!isValidPartyCode(partyId)) {
+    onIds([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(collection(db, 'parties', partyId, 'characters'), limit(20)),
+    (snap) => {
+      onIds(snap.docs.map((d) => d.id));
+    },
+    () => {},
+  );
+}
+
+export async function startLobbyTimer(
+  partyId: string,
+  durationSec: number,
+  prevSeq: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas a conta administradora pode iniciar o temporizador.');
+  }
+  const safeDuration = clamp(Math.round(durationSec), 1, 3600);
+  const nextSeq = clamp(Math.round(prevSeq) + 1, 1, 1000000);
+  const endsAtMs = Date.now() + safeDuration * 1000;
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      timerDurationSec: safeDuration,
+      timerEndsAtMs: endsAtMs,
+      timerRunning: true,
+      timerSeq: nextSeq,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível iniciar o temporizador.');
+    }
+  }
+}
+
+export async function stopLobbyTimer(
+  partyId: string,
+  prevSeq: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) return;
+  const nextSeq = clamp(Math.round(prevSeq) + 1, 1, 1000000);
+  const path = `parties/${partyId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId), {
+      timerDurationSec: 0,
+      timerEndsAtMs: 0,
+      timerRunning: false,
+      timerSeq: nextSeq,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível parar o temporizador.');
+    }
   }
 }
 
@@ -1739,30 +1935,32 @@ export async function closeLobbySession(
   }
   const path = `parties/${partyId}`;
   try {
-    const [viewersSnap, seatsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'parties', partyId, 'viewers'), limit(24))),
-      getDocs(query(collection(db, 'parties', partyId, 'seats'), limit(24))),
-    ]);
-    const batch = writeBatch(db);
-    viewersSnap.docs.forEach((d) => batch.delete(d.ref));
-    seatsSnap.docs.forEach((d) => batch.delete(d.ref));
-    batch.update(doc(db, 'parties', partyId), {
+    await updateDoc(doc(db, 'parties', partyId), {
       lobbyOpen: false,
       lobbyClosedSeq: Math.min(1000000, Math.max(0, Math.round(prevClosedSeq) + 1)),
       diceActivePlayerId: '',
       diceActivePlayerName: '',
       diceStatus: 'idle',
+      timerRunning: false,
+      timerDurationSec: 0,
+      timerEndsAtMs: 0,
       updatedAt: serverTimestamp(),
     });
-    await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível encerrar a sessão. Tente novamente.',
+      );
+    }
   }
 
   try {
     await createPartyNotification(partyId, {
       title: 'Sessão encerrada',
-      message: `O lobby "${(partyName || 'Mesa de RPG').slice(0, 50)}" foi encerrado por hoje, mas continua salvo com todos os personagens e chats para a próxima sessão!`,
+      message: `O lobby "${(partyName || 'Mesa de RPG').slice(0, 50)}" foi encerrado pelo Mestre, mantendo personagens, fichas e histórico salvos.`,
       kind: 'session',
       eventDate: '',
     });

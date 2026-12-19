@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  AlarmClock,
   CheckCircle2,
   Dices,
   Eye,
@@ -15,6 +16,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  X,
   XCircle,
   Zap,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ import {
 } from '../types/character';
 import {
   DEFAULT_SKILL_CHECK_CONFIG,
+  DiceRollResultDoc,
   DiceTurnStatus,
   LiveViewer,
   LobbyRosterEntry,
@@ -43,6 +46,9 @@ interface GmLobbyBarProps {
   isGlobalAdmin?: boolean;
   skillCheckConfig?: SkillCheckConfigDoc;
   skillCheckResults?: SkillCheckResultDoc[];
+  diceRollResults?: DiceRollResultDoc[];
+  timerRunning?: boolean;
+  closingSession?: boolean;
   diceActivePlayerId: string;
   diceActivePlayerName: string;
   diceStatus: DiceTurnStatus;
@@ -56,6 +62,8 @@ interface GmLobbyBarProps {
   onAssignPlayer: (charId: string, viewerId: string, viewerName: string) => void;
   onGrantDiceTurn: (viewer: LiveViewer) => void;
   onEndDiceTurn: () => void;
+  onStartTimer?: (seconds: number) => void | Promise<void>;
+  onStopTimer?: () => void | Promise<void>;
   onUpdateSkillCheckConfig?: (
     patch: Partial<{
       enabled: boolean;
@@ -98,6 +106,9 @@ export function GmLobbyBar({
   isGlobalAdmin = false,
   skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
   skillCheckResults = [],
+  diceRollResults = [],
+  timerRunning = false,
+  closingSession = false,
   diceActivePlayerId,
   diceActivePlayerName,
   diceStatus,
@@ -111,6 +122,8 @@ export function GmLobbyBar({
   onAssignPlayer,
   onGrantDiceTurn,
   onEndDiceTurn,
+  onStartTimer,
+  onStopTimer,
   onUpdateSkillCheckConfig,
   onTriggerSkillCheck,
   onTestSkillCheck,
@@ -122,7 +135,9 @@ export function GmLobbyBar({
 }: GmLobbyBarProps) {
   const [scPrompt, setScPrompt] = useState(skillCheckConfig.prompt);
   const [scBusy, setScBusy] = useState(false);
-  const [confirmClose, setConfirmClose] = useState(false);
+  const [timerBusy, setTimerBusy] = useState(false);
+  const [showSkillHistory, setShowSkillHistory] = useState(true);
+  const [showDiceHistory, setShowDiceHistory] = useState(true);
 
   useEffect(() => {
     setScPrompt(skillCheckConfig.prompt);
@@ -170,41 +185,20 @@ export function GmLobbyBar({
           )}
 
           {isGlobalAdmin && isLive && lobbyOpen && onCloseSession && (
-            !confirmClose ? (
-              <button
-                type="button"
-                onClick={() => setConfirmClose(true)}
-                className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
-                style={{
-                  backgroundColor: 'var(--danger-bg)',
-                  color: 'var(--danger-text)',
-                  borderColor: 'var(--danger-border)',
-                }}
-              >
-                <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                Encerrar sessão
-              </button>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmClose(false);
-                    onCloseSession();
-                  }}
-                  className="touch-btn flex h-9 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
-                >
-                  Confirmar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmClose(false)}
-                  className="touch-btn theme-btn-ghost h-9 px-2.5 text-xs font-semibold"
-                >
-                  Cancelar
-                </button>
-              </div>
-            )
+            <button
+              type="button"
+              disabled={closingSession}
+              onClick={onCloseSession}
+              className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--danger-bg)',
+                color: 'var(--danger-text)',
+                borderColor: 'var(--danger-border)',
+              }}
+            >
+              <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              {closingSession ? 'Encerrando...' : 'Encerrar sessão'}
+            </button>
           )}
 
           {isGlobalAdmin && isLive && !lobbyOpen && onReopenSession && (
@@ -554,6 +548,122 @@ export function GmLobbyBar({
                 </button>
               </div>
             )}
+
+          {diceRollResults.length > 0 && (
+            <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+                  Histórico de Dados ({diceRollResults.length})
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowDiceHistory((v) => !v)}
+                  className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
+                >
+                  {showDiceHistory ? (
+                    <>
+                      <X className="h-3 w-3" aria-hidden="true" />
+                      Fechar
+                    </>
+                  ) : (
+                    'Abrir'
+                  )}
+                </button>
+              </div>
+              {showDiceHistory && (
+                <div className="flex flex-wrap gap-1.5">
+                  {diceRollResults.slice(0, 8).map((res) => (
+                    <span
+                      key={res.id}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                        res.flag === 'crit'
+                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                          : res.flag === 'fail'
+                            ? 'border-red-400/40 bg-red-500/15 text-red-100'
+                            : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
+                      }`}
+                    >
+                      <span className="truncate max-w-[110px]">
+                        {res.playerName}
+                        {res.isGm ? ' (Mestre)' : ''}
+                      </span>
+                      <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                        {res.expression}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums ${
+                          res.flag === 'crit'
+                            ? 'bg-emerald-500 text-zinc-950'
+                            : res.flag === 'fail'
+                              ? 'bg-red-500 text-white'
+                              : 'bg-amber-400 text-zinc-950'
+                        }`}
+                      >
+                        {res.total}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* GM Countdown Timer Controls */}
+      {isGlobalAdmin && isLive && (onStartTimer || onStopTimer) && (
+        <div
+          className="border-t pt-3 flex flex-wrap items-center justify-between gap-2"
+          style={{ borderColor: 'var(--theme-divider)' }}
+        >
+          <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
+            <AlarmClock className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+            <span>Temporizador</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onStartTimer &&
+              [
+                { label: '10s', sec: 10 },
+                { label: '15s', sec: 15 },
+                { label: '30s', sec: 30 },
+                { label: '1 min', sec: 60 },
+              ].map((preset) => (
+                <button
+                  key={preset.sec}
+                  type="button"
+                  disabled={timerBusy}
+                  onClick={async () => {
+                    setTimerBusy(true);
+                    try {
+                      await onStartTimer(preset.sec);
+                    } finally {
+                      setTimerBusy(false);
+                    }
+                  }}
+                  className="touch-btn h-8 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 text-[11px] font-bold text-amber-100 tabular-nums hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            {timerRunning && onStopTimer && (
+              <button
+                type="button"
+                disabled={timerBusy}
+                onClick={async () => {
+                  setTimerBusy(true);
+                  try {
+                    await onStopTimer();
+                  } finally {
+                    setTimerBusy(false);
+                  }
+                }}
+                className="touch-btn flex h-8 items-center gap-1 rounded-lg border border-red-400/45 bg-red-500/20 px-2.5 text-[11px] font-bold text-red-100 hover:bg-red-500/30 disabled:opacity-50"
+              >
+                <StopCircle className="h-3 w-3" aria-hidden="true" />
+                Parar
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -870,38 +980,56 @@ export function GmLobbyBar({
 
             {skillCheckResults.length > 0 && (
               <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
-                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
-                  Últimos resultados na mesa
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {skillCheckResults.slice(0, 6).map((res) => (
-                    <span
-                      key={res.id}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
-                        res.passed
-                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-                          : 'border-red-400/40 bg-red-500/15 text-red-100'
-                      }`}
-                    >
-                      {res.passed ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                      ) : (
-                        <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
-                      )}
-                      <span className="truncate max-w-[110px]">{res.playerName}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+                    Últimos resultados na mesa ({skillCheckResults.length})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowSkillHistory((v) => !v)}
+                    className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
+                  >
+                    {showSkillHistory ? (
+                      <>
+                        <X className="h-3 w-3" aria-hidden="true" />
+                        Fechar
+                      </>
+                    ) : (
+                      'Abrir'
+                    )}
+                  </button>
+                </div>
+                {showSkillHistory && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {skillCheckResults.slice(0, 6).map((res) => (
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
-                          res.passed ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
+                        key={res.id}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                          res.passed
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                            : 'border-red-400/40 bg-red-500/15 text-red-100'
                         }`}
                       >
-                        {res.passed ? 'Acertou' : 'Errou'}
+                        {res.passed ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
+                        )}
+                        <span className="truncate max-w-[110px]">{res.playerName}</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                            res.passed ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
+                          }`}
+                        >
+                          {res.passed ? 'Acertou' : 'Errou'}
+                        </span>
+                        <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                          {(res.reactionMs / 1000).toFixed(2)}s
+                        </span>
                       </span>
-                      <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                        {(res.reactionMs / 1000).toFixed(2)}s
-                      </span>
-                    </span>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

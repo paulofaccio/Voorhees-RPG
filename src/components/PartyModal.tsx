@@ -72,7 +72,6 @@ export function PartyModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [joinCode, setJoinCode] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmCloseSession, setConfirmCloseSession] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -87,7 +86,6 @@ export function PartyModal({
     if (!open) {
       setErrorMsg(null);
       setConfirmDelete(false);
-      setConfirmCloseSession(false);
       setCopied(false);
     }
   }, [open]);
@@ -432,56 +430,34 @@ export function PartyModal({
                     {lobbyOpen ? 'Sessão aberta aos jogadores' : 'Sessão encerrada (lobby salvo)'}
                   </span>
                   {lobbyOpen && onCloseSession ? (
-                    !confirmCloseSession ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setConfirmCloseSession(true)}
-                        className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
-                        style={{
-                          backgroundColor: 'var(--danger-bg)',
-                          color: 'var(--danger-text)',
-                          borderColor: 'var(--danger-border)',
-                        }}
-                      >
-                        <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        Encerrar sessão
-                      </button>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={async () => {
-                            setBusy(true);
-                            setErrorMsg(null);
-                            try {
-                              await onCloseSession();
-                              setConfirmCloseSession(false);
-                            } catch (err) {
-                              setErrorMsg(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Não foi possível encerrar a sessão.',
-                              );
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                          className="touch-btn flex h-9 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
-                        >
-                          Confirmar
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => setConfirmCloseSession(false)}
-                          className="touch-btn theme-btn-ghost h-9 px-2.5 text-xs font-semibold"
-                        >
-                          Cancelar
-                        </button>
-                      </div>
-                    )
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setErrorMsg(null);
+                        try {
+                          await onCloseSession();
+                        } catch (err) {
+                          setErrorMsg(
+                            err instanceof Error
+                              ? err.message
+                              : 'Não foi possível encerrar a sessão.',
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap disabled:opacity-60"
+                      style={{
+                        backgroundColor: 'var(--danger-bg)',
+                        color: 'var(--danger-text)',
+                        borderColor: 'var(--danger-border)',
+                      }}
+                    >
+                      <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      {busy ? 'Encerrando...' : 'Encerrar sessão'}
+                    </button>
                   ) : !lobbyOpen && onReopenSession ? (
                     <button
                       type="button"

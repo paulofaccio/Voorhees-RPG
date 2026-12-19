@@ -65,6 +65,7 @@ import {
 import {
   DEFAULT_HOME_CONFIG,
   DEFAULT_SKILL_CHECK_CONFIG,
+  DiceRollResultDoc,
   DirectChatDoc,
   FriendRequestDoc,
   GlobalNotificationDoc,
@@ -111,8 +112,11 @@ import {
   removePartyViewer,
   reopenLobbySession,
   sendFriendRequestByCode,
+  startLobbyTimer,
+  stopLobbyTimer,
   submitSkillCheckResult,
   submitTurnDiceRoll,
+  subscribeToDiceRollResults,
   subscribeToFriendProfile,
   subscribeToGlobalNotifications,
   subscribeToHomeConfig,
@@ -120,6 +124,7 @@ import {
   subscribeToMyDirectChats,
   subscribeToMyFriendRequests,
   subscribeToMyUserProfile,
+  subscribeToPartyCharacterIds,
   subscribeToPartyChats,
   subscribeToPartyNotifications,
   subscribeToPartyViewers,
@@ -179,6 +184,11 @@ import {
   SkillCheckResolution,
 } from './components/SkillCheckOverlay';
 import { SkillCheckBroadcastBanner } from './components/SkillCheckBroadcastBanner';
+import { DiceBroadcastBanner } from './components/DiceBroadcastBanner';
+import {
+  AudioUnlockBanner,
+  SessionTimerBanner,
+} from './components/SessionTimerBanner';
 import {
   EffectiveBackground,
   PersonalBackgroundSettings,
@@ -195,6 +205,7 @@ import {
   savePersonalFont,
 } from './utils/fonts';
 import {
+  AMBIENT_MUSIC_TRACKS,
   MusicTrackId,
   SOUNDBOARD_SFX,
   SoundEffectId,
@@ -514,6 +525,18 @@ export default function App() {
   const [broadcastSkillResults, setBroadcastSkillResults] = useState<
     SkillCheckResultDoc[]
   >([]);
+  const [diceRollResults, setDiceRollResults] = useState<DiceRollResultDoc[]>([]);
+  const [broadcastDiceResults, setBroadcastDiceResults] = useState<
+    DiceRollResultDoc[]
+  >([]);
+  const [closingSession, setClosingSession] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(() =>
+    soundEngine.isAudioBlocked(),
+  );
+  const [audioMuted, setAudioMuted] = useState(() =>
+    soundEngine.isMutedOrDisabled(),
+  );
+  const [remotePartyCharIds, setRemotePartyCharIds] = useState<string[]>([]);
 
   const [ownerChats, setOwnerChats] = useState<PartyChatDoc[]>([]);
   const [watchedChats, setWatchedChats] = useState<PartyChatDoc[]>([]);
@@ -549,6 +572,9 @@ export default function App() {
   const localSkillCheckKeyRef = useRef(0);
   const seenSkillResultIdsRef = useRef<Set<string> | null>(null);
   const broadcastSkillTimerRef = useRef<number | null>(null);
+  const seenDiceResultIdsRef = useRef<Set<string> | null>(null);
+  const broadcastDiceTimerRef = useRef<number | null>(null);
+  const deletingGhostIdsRef = useRef<Set<string>>(new Set());
   const latestCharacterRef = useRef<CharacterState>(character);
   const latestRosterRef = useRef<LobbyRosterEntry[]>(roster);
   const latestGroupNameRef = useRef<string>(groupName);
@@ -598,14 +624,24 @@ export default function App() {
       ? sharedSnapshot.character
       : character;
 
-  // Startup connection validation & auth listener
+  // Startup connection validation, global audio auto-unlock & auth listener
   useEffect(() => {
     void testConnection();
-    const unsub = onAuthStateChanged(auth, (currentUser) => {
+    soundEngine.initAutoUnlock();
+    const refreshAudioStatus = () => {
+      setAudioBlocked(soundEngine.isAudioBlocked());
+      setAudioMuted(soundEngine.isMutedOrDisabled());
+    };
+    refreshAudioStatus();
+    const unsubAudio = soundEngine.subscribeAudioStatus(refreshAudioStatus);
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
     });
-    return unsub;
+    return () => {
+      unsubAudio();
+      unsubAuth();
+    };
   }, []);
 
   // Listen to hash changes (#party=... or #consulta=...)
@@ -808,6 +844,8 @@ export default function App() {
       cave: ambientState.ambientCave,
       dark_drone: ambientState.ambientDrone,
     });
+    setAudioBlocked(soundEngine.isAudioBlocked());
+    setAudioMuted(soundEngine.isMutedOrDisabled());
   }, [
     ambientState.ambientRain,
     ambientState.ambientStorm,
@@ -821,7 +859,23 @@ export default function App() {
 
   useEffect(() => {
     soundEngine.syncMusicTrack(effectiveMusic);
+    setAudioBlocked(soundEngine.isAudioBlocked());
+    setAudioMuted(soundEngine.isMutedOrDisabled());
   }, [effectiveMusic]);
+
+  const activeTrackLabel =
+    AMBIENT_MUSIC_TRACKS.find((t) => t.id === effectiveMusic)?.label ?? '';
+
+  const handleEnableTableAudio = () => {
+    soundEngine.forceEnableAndUnlock();
+    setSoundPrefs((prev) => ({
+      enabled: true,
+      volume: prev.volume > 0 ? prev.volume : 45,
+    }));
+    setAudioBlocked(false);
+    setAudioMuted(false);
+    showToast('Áudio da mesa ativado!');
+  };
 
   useEffect(() => {
     const seq = liveAudioParty?.sfxSeq ?? 0;
@@ -916,20 +970,25 @@ export default function App() {
     );
   }, [effectivePartyId]);
 
-  // Subscribe to live 2-second Skill Check triggers & results for the active party
+  // Subscribe to live Skill Checks & public Dice Roll History for the active party
   useEffect(() => {
     if (!effectivePartyId) {
       setSkillCheckConfig(DEFAULT_SKILL_CHECK_CONFIG);
       setSkillCheckResults([]);
       setBroadcastSkillResults([]);
+      setDiceRollResults([]);
+      setBroadcastDiceResults([]);
       lastSeenSkillCheckSeqRef.current = null;
       seenSkillResultIdsRef.current = null;
+      seenDiceResultIdsRef.current = null;
       return;
     }
 
     lastSeenSkillCheckSeqRef.current = null;
     seenSkillResultIdsRef.current = null;
+    seenDiceResultIdsRef.current = null;
     setBroadcastSkillResults([]);
+    setBroadcastDiceResults([]);
 
     const unsubCfg = subscribeToSkillCheckConfig(
       effectivePartyId,
@@ -997,12 +1056,50 @@ export default function App() {
       () => setSkillCheckResults([]),
     );
 
+    const unsubDice = subscribeToDiceRollResults(
+      effectivePartyId,
+      (list) => {
+        setDiceRollResults(list);
+        if (seenDiceResultIdsRef.current === null) {
+          seenDiceResultIdsRef.current = new Set(list.map((r) => r.id));
+          return;
+        }
+        const seen = seenDiceResultIdsRef.current;
+        const fresh = list.filter((r) => !seen.has(r.id));
+        if (fresh.length === 0) return;
+
+        fresh.forEach((r) => seen.add(r.id));
+        const currentUid = latestUserRef.current?.uid ?? '';
+        const peerRoll = fresh.find((r) => r.playerUid !== currentUid);
+        if (peerRoll) {
+          soundEngine.playCue('dice');
+        }
+        setBroadcastDiceResults((prev) => {
+          const freshIds = new Set(fresh.map((r) => r.id));
+          return [...fresh, ...prev.filter((r) => !freshIds.has(r.id))].slice(0, 4);
+        });
+        if (broadcastDiceTimerRef.current !== null) {
+          window.clearTimeout(broadcastDiceTimerRef.current);
+        }
+        broadcastDiceTimerRef.current = window.setTimeout(() => {
+          setBroadcastDiceResults([]);
+          broadcastDiceTimerRef.current = null;
+        }, 7000);
+      },
+      () => setDiceRollResults([]),
+    );
+
     return () => {
       unsubCfg();
       unsubResults();
+      unsubDice();
       if (broadcastSkillTimerRef.current !== null) {
         window.clearTimeout(broadcastSkillTimerRef.current);
         broadcastSkillTimerRef.current = null;
+      }
+      if (broadcastDiceTimerRef.current !== null) {
+        window.clearTimeout(broadcastDiceTimerRef.current);
+        broadcastDiceTimerRef.current = null;
       }
     };
   }, [effectivePartyId]);
@@ -1271,7 +1368,7 @@ export default function App() {
     }
   }, [isLiveViewerMode, watchedParty, user]);
 
-  // Automatically return live viewers to Home when GM closes the lobby session (keeping it saved)
+  // Notify live viewers with centered closed-session lock screen instead of kicking silently
   useEffect(() => {
     if (!isLiveViewerMode || !watchedParty) {
       prevClosedSeqRef.current = null;
@@ -1282,21 +1379,11 @@ export default function App() {
     if (prevClosedSeqRef.current === null) {
       prevClosedSeqRef.current = seq;
     } else if (seq > prevClosedSeqRef.current && isClosed) {
-      setViewerJoined(false);
-      setViewerInspectChar(null);
-      if (viewerScreen === 'lobby') {
-        setViewerScreen('home');
-      }
-      showToast('O Mestre encerrou a sessão por hoje. O lobby continua salvo!');
+      setDiceModalOpen(false);
+      showToast('A sessão foi encerrada pelo Mestre.');
     }
     prevClosedSeqRef.current = seq;
-
-    if (isClosed && viewerScreen === 'lobby') {
-      setViewerJoined(false);
-      setViewerInspectChar(null);
-      setViewerScreen('home');
-    }
-  }, [isLiveViewerMode, watchedParty, viewerScreen]);
+  }, [isLiveViewerMode, watchedParty]);
 
   // Subscribe to viewers list for signed-in viewer inside the lobby
   useEffect(() => {
@@ -1367,20 +1454,43 @@ export default function App() {
     };
   }, [authReady, user, activePartyId]);
 
-  // Subscribe to viewers only once activePartyId is confirmed owned by current user
+  // Subscribe to viewers and auto-remove ghost characters missing from GM local roster
   useEffect(() => {
     if (!authReady || !user || !confirmedOwnedPartyId) {
       setViewers([]);
+      setRemotePartyCharIds([]);
       return;
     }
-    return subscribeToPartyViewers(
+    const unsubViewers = subscribeToPartyViewers(
       confirmedOwnedPartyId,
       (list) => setViewers(list),
       () => {
         setViewers([]);
       },
     );
-  }, [authReady, user, confirmedOwnedPartyId]);
+    const unsubCharIds = isGlobalAdmin
+      ? subscribeToPartyCharacterIds(confirmedOwnedPartyId, setRemotePartyCharIds)
+      : () => {};
+    return () => {
+      unsubViewers();
+      unsubCharIds();
+    };
+  }, [authReady, user, isGlobalAdmin, confirmedOwnedPartyId]);
+
+  useEffect(() => {
+    if (!confirmedOwnedPartyId || !isGlobalAdmin || !user || remotePartyCharIds.length === 0) {
+      return;
+    }
+    const localIds = new Set(roster.map((r) => r.id));
+    remotePartyCharIds.forEach((remoteId) => {
+      if (!localIds.has(remoteId) && !deletingGhostIdsRef.current.has(remoteId)) {
+        deletingGhostIdsRef.current.add(remoteId);
+        void deleteRemoteLobbyCharacter(confirmedOwnedPartyId, remoteId).finally(() => {
+          deletingGhostIdsRef.current.delete(remoteId);
+        });
+      }
+    });
+  }, [confirmedOwnedPartyId, isGlobalAdmin, user, roster, remotePartyCharIds]);
 
   // Sync active roster character card to Firestore /characters/{id} for instant lobby FX
   useEffect(() => {
@@ -1830,20 +1940,29 @@ export default function App() {
       showToast('Entre com a conta do Mestre para encerrar a sessão.');
       return;
     }
-    const targetPartyId =
-      confirmedOwnedPartyId ||
-      activePartyId ||
-      (isWatchingOwnParty ? effectiveWatchPartyId : null);
-    if (!targetPartyId) {
-      showToast('Nenhuma mesa ativa encontrada para encerrar.');
-      return;
-    }
-    const partyLabel =
-      groupName.trim() ||
-      ownerLiveParty?.partyName ||
-      watchedParty?.partyName ||
-      'Lobby de RPG';
+    if (closingSession) return;
+    setClosingSession(true);
     try {
+      let targetPartyId =
+        confirmedOwnedPartyId ||
+        activePartyId ||
+        (isWatchingOwnParty ? effectiveWatchPartyId : null);
+      if (!targetPartyId) {
+        const owned = await findMyOwnedParties(user.uid);
+        if (owned.length > 0) {
+          targetPartyId = owned[0].partyId;
+          setActivePartyId(targetPartyId);
+        }
+      }
+      if (!targetPartyId) {
+        showToast('Nenhuma mesa ativa encontrada para encerrar.');
+        return;
+      }
+      const partyLabel =
+        groupName.trim() ||
+        ownerLiveParty?.partyName ||
+        watchedParty?.partyName ||
+        'Lobby de RPG';
       await closeLobbySession(
         targetPartyId,
         ownerLiveParty?.lobbyClosedSeq ?? watchedParty?.lobbyClosedSeq ?? 0,
@@ -1857,13 +1976,16 @@ export default function App() {
         currentConfig: homeConfig,
         updatedByName: user.displayName || 'Mestre',
       }).catch(() => {});
-      showToast('Sessão encerrada! Os jogadores saíram, mas o lobby continua salvo.');
+      showToast('Sessão encerrada! A sala foi travada e os dados continuam salvos.');
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
       showToast(
-        err instanceof Error
-          ? err.message
+        rawMsg && !rawMsg.startsWith('{')
+          ? rawMsg
           : 'Não foi possível encerrar a sessão.',
       );
+    } finally {
+      setClosingSession(false);
     }
   };
 
@@ -1873,10 +1995,17 @@ export default function App() {
       showToast('Entre com a conta do Mestre para reabrir a sessão.');
       return;
     }
-    const targetPartyId =
+    let targetPartyId =
       confirmedOwnedPartyId ||
       activePartyId ||
       (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) {
+      const owned = await findMyOwnedParties(user.uid).catch(() => []);
+      if (owned.length > 0) {
+        targetPartyId = owned[0].partyId;
+        setActivePartyId(targetPartyId);
+      }
+    }
     if (!targetPartyId) {
       showToast('Nenhuma mesa salva encontrada para reabrir.');
       return;
@@ -1898,12 +2027,92 @@ export default function App() {
       }).catch(() => {});
       showToast('Sessão reaberta! Os jogadores já podem entrar.');
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
       showToast(
-        err instanceof Error
-          ? err.message
+        rawMsg && !rawMsg.startsWith('{')
+          ? rawMsg
           : 'Não foi possível reabrir a sessão.',
       );
     }
+  };
+
+  const handleStartTimer = async (seconds: number) => {
+    if (!isGlobalAdmin || !user) {
+      showToast('Apenas o Mestre pode iniciar o temporizador.');
+      return;
+    }
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) {
+      showToast('Abra uma mesa ao vivo para usar o temporizador.');
+      return;
+    }
+    const prevSeq = ownerLiveParty?.timerSeq ?? watchedParty?.timerSeq ?? 0;
+    try {
+      await startLobbyTimer(targetPartyId, seconds, prevSeq);
+      showToast(
+        seconds >= 60
+          ? 'Temporizador de 1 minuto iniciado para todos!'
+          : `Temporizador de ${seconds}s iniciado para todos!`,
+      );
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      showToast(
+        rawMsg && !rawMsg.startsWith('{')
+          ? rawMsg
+          : 'Não foi possível iniciar o temporizador.',
+      );
+    }
+  };
+
+  const handleStopTimer = async () => {
+    if (!isGlobalAdmin || !user) return;
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    if (!targetPartyId) return;
+    const prevSeq = ownerLiveParty?.timerSeq ?? watchedParty?.timerSeq ?? 0;
+    try {
+      await stopLobbyTimer(targetPartyId, prevSeq);
+      showToast('Temporizador parado.');
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      showToast(
+        rawMsg && !rawMsg.startsWith('{')
+          ? rawMsg
+          : 'Não foi possível parar o temporizador.',
+      );
+    }
+  };
+
+  const handleViewerLeaveClosedRoom = () => {
+    if (user && effectiveWatchPartyId) {
+      const myViewer = watchedViewers.find((v) => v.viewerId === user.uid);
+      if (myViewer) {
+        void removePartyViewer(
+          effectiveWatchPartyId,
+          user.uid,
+          myViewer.seatNumber,
+        ).catch(() => {});
+      }
+    }
+    setViewerJoined(false);
+    setViewerInspectChar(null);
+    setDiceModalOpen(false);
+    setBroadcastSkillResults([]);
+    setBroadcastDiceResults([]);
+    if (window.location.hash.includes('#party=')) {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search,
+      );
+    }
+    setWatchPartyId(null);
+    setViewerScreen('home');
   };
 
   const handleAddFriendByCode = async (code: string) => {
@@ -2979,16 +3188,19 @@ export default function App() {
 
   // Single-card unified read-only consultation view OR Lobby view (live viewers, legacy link, or owner preview)
   if (isLiveViewerMode && watchedParty) {
+    const watchedLobbyOpen = watchedParty.lobbyOpen !== false;
     const isMyDiceTurn = Boolean(
       user && watchedParty.diceActivePlayerId === user.uid,
     );
     const canViewerRoll =
-      isMyDiceTurn && watchedParty.diceStatus === 'allowed';
-    const viewerLockReason = !user
-      ? 'Entre na sua conta para participar dos dados.'
-      : isMyDiceTurn && watchedParty.diceStatus === 'rolled'
-        ? 'Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar novamente.'
-        : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
+      isMyDiceTurn && watchedParty.diceStatus === 'allowed' && watchedLobbyOpen;
+    const viewerLockReason = !watchedLobbyOpen
+      ? 'A sessão foi encerrada pelo Mestre.'
+      : !user
+        ? 'Entre na sua conta para participar dos dados.'
+        : isMyDiceTurn && watchedParty.diceStatus === 'rolled'
+          ? 'Você já jogou seu dado neste turno. Encerre seu turno ou aguarde o Mestre liberar novamente.'
+          : 'Aguarde o Mestre liberar sua vez para jogar o dado.';
 
     if (viewerInspectChar) {
       const liveInspectedChar =
@@ -3051,6 +3263,23 @@ export default function App() {
             viewerJoined={viewerJoined}
             isGlobalAdmin={isGlobalAdmin}
             personalBg={personalBg}
+            canRollDice={isGlobalAdmin ? true : canViewerRoll}
+            diceLockReason={isGlobalAdmin ? undefined : viewerLockReason}
+            showEndDiceTurn={!isGlobalAdmin && isMyDiceTurn}
+            onRollDiceComplete={
+              isGlobalAdmin ? handleOwnerRollComplete : handleViewerRollComplete
+            }
+            onEndOwnDiceTurn={
+              !isGlobalAdmin
+                ? () => void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
+                : undefined
+            }
+            sessionClosedLock={!isGlobalAdmin && !watchedLobbyOpen}
+            onLeaveClosedRoom={handleViewerLeaveClosedRoom}
+            showAudioBanner={audioBlocked}
+            audioMuted={audioMuted}
+            audioTrackLabel={activeTrackLabel}
+            onEnableAudio={handleEnableTableAudio}
             onOpenBackground={() => openPersonalModal('bg')}
             onConfirmPresence={() => void handleViewerConfirmPresence()}
             onAdjustEconomy={(nextMoney, nextFame) =>
@@ -3085,6 +3314,17 @@ export default function App() {
             currentUserId={user?.uid ?? null}
             onDismiss={() => setBroadcastSkillResults([])}
           />
+          <DiceBroadcastBanner
+            results={broadcastDiceResults}
+            currentUserId={user?.uid ?? null}
+            onDismiss={() => setBroadcastDiceResults([])}
+          />
+          <SessionTimerBanner
+            timerDurationSec={watchedParty.timerDurationSec}
+            timerEndsAtMs={watchedParty.timerEndsAtMs}
+            timerRunning={watchedParty.timerRunning}
+            timerSeq={watchedParty.timerSeq}
+          />
         </div>
       );
     }
@@ -3101,7 +3341,6 @@ export default function App() {
       watchedParty.bgImage || null,
       watchedParty.bgOverlay ?? 58,
     );
-    const watchedLobbyOpen = watchedParty.lobbyOpen !== false;
 
     if (viewerScreen === 'home') {
       return (
@@ -3123,6 +3362,16 @@ export default function App() {
             jumpscareFlashKey={jumpscareFlashKey}
             screenEffect={effectiveScreenEffect}
           />
+          {audioBlocked && (
+            <div className="relative z-20 mx-auto w-full max-w-4xl px-4 pt-3 sm:px-6">
+              <AudioUnlockBanner
+                visible={audioBlocked}
+                isMuted={audioMuted}
+                trackLabel={activeTrackLabel}
+                onEnableAudio={handleEnableTableAudio}
+              />
+            </div>
+          )}
           <HomeHubView
             userDisplayName={resolvedDisplayName}
             userPhotoUrl={resolvedPhotoUrl}
@@ -3252,6 +3501,17 @@ export default function App() {
             results={broadcastSkillResults}
             currentUserId={user?.uid ?? null}
             onDismiss={() => setBroadcastSkillResults([])}
+          />
+          <DiceBroadcastBanner
+            results={broadcastDiceResults}
+            currentUserId={user?.uid ?? null}
+            onDismiss={() => setBroadcastDiceResults([])}
+          />
+          <SessionTimerBanner
+            timerDurationSec={watchedParty.timerDurationSec}
+            timerEndsAtMs={watchedParty.timerEndsAtMs}
+            timerRunning={watchedParty.timerRunning}
+            timerSeq={watchedParty.timerSeq}
           />
           {toast && (
             <div
@@ -3385,6 +3645,17 @@ export default function App() {
             currentUserId={user?.uid ?? null}
             onDismiss={() => setBroadcastSkillResults([])}
           />
+          <DiceBroadcastBanner
+            results={broadcastDiceResults}
+            currentUserId={user?.uid ?? null}
+            onDismiss={() => setBroadcastDiceResults([])}
+          />
+          <SessionTimerBanner
+            timerDurationSec={watchedParty.timerDurationSec}
+            timerEndsAtMs={watchedParty.timerEndsAtMs}
+            timerRunning={watchedParty.timerRunning}
+            timerSeq={watchedParty.timerSeq}
+          />
           {toast && (
             <div
               role="status"
@@ -3421,6 +3692,15 @@ export default function App() {
           unreadNotifications={unreadNotifications}
           skillCheckConfig={skillCheckConfig}
           skillCheckResults={skillCheckResults}
+          diceRollResults={diceRollResults}
+          closingSession={closingSession}
+          showAudioBanner={audioBlocked}
+          audioMuted={audioMuted}
+          audioTrackLabel={activeTrackLabel}
+          onEnableAudio={handleEnableTableAudio}
+          onStartTimer={isGlobalAdmin ? handleStartTimer : undefined}
+          onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
+          onLeaveClosedRoom={handleViewerLeaveClosedRoom}
           onToggleSound={handleToggleSound}
           onOpenBackground={() => openPersonalModal('bg')}
           onOpenHome={() => setViewerScreen('home')}
@@ -3521,6 +3801,17 @@ export default function App() {
           results={broadcastSkillResults}
           currentUserId={user?.uid ?? null}
           onDismiss={() => setBroadcastSkillResults([])}
+        />
+        <DiceBroadcastBanner
+          results={broadcastDiceResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastDiceResults([])}
+        />
+        <SessionTimerBanner
+          timerDurationSec={watchedParty.timerDurationSec}
+          timerEndsAtMs={watchedParty.timerEndsAtMs}
+          timerRunning={watchedParty.timerRunning}
+          timerSeq={watchedParty.timerSeq}
         />
         {toast && (
           <div
@@ -3650,6 +3941,14 @@ export default function App() {
           unreadNotifications={unreadNotifications}
           skillCheckConfig={skillCheckConfig}
           skillCheckResults={skillCheckResults}
+          diceRollResults={diceRollResults}
+          closingSession={closingSession}
+          showAudioBanner={audioBlocked}
+          audioMuted={audioMuted}
+          audioTrackLabel={activeTrackLabel}
+          onEnableAudio={handleEnableTableAudio}
+          onStartTimer={isGlobalAdmin && activePartyId ? handleStartTimer : undefined}
+          onStopTimer={isGlobalAdmin && activePartyId ? handleStopTimer : undefined}
           onToggleSound={handleToggleSound}
           onOpenBackground={() => openPersonalModal('bg')}
           onOpenHome={() => {
@@ -3772,6 +4071,17 @@ export default function App() {
           results={broadcastSkillResults}
           currentUserId={user?.uid ?? null}
           onDismiss={() => setBroadcastSkillResults([])}
+        />
+        <DiceBroadcastBanner
+          results={broadcastDiceResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastDiceResults([])}
+        />
+        <SessionTimerBanner
+          timerDurationSec={ownerLiveParty?.timerDurationSec}
+          timerEndsAtMs={ownerLiveParty?.timerEndsAtMs}
+          timerRunning={ownerLiveParty?.timerRunning}
+          timerSeq={ownerLiveParty?.timerSeq}
         />
         {toast && (
           <div
@@ -3950,6 +4260,17 @@ export default function App() {
           currentUserId={user?.uid ?? null}
           onDismiss={() => setBroadcastSkillResults([])}
         />
+        <DiceBroadcastBanner
+          results={broadcastDiceResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastDiceResults([])}
+        />
+        <SessionTimerBanner
+          timerDurationSec={ownerLiveParty?.timerDurationSec}
+          timerEndsAtMs={ownerLiveParty?.timerEndsAtMs}
+          timerRunning={ownerLiveParty?.timerRunning}
+          timerSeq={ownerLiveParty?.timerSeq}
+        />
         {toast && (
           <div
             role="status"
@@ -4051,6 +4372,7 @@ export default function App() {
           onReopenSession={
             isGlobalAdmin && activePartyId ? () => void handleReopenSession() : undefined
           }
+          closingSession={closingSession}
           onOpenAccount={() => setAccountModalOpen(true)}
           onSignIn={() => setAccountModalOpen(true)}
           onSignOut={() => void handleSignOut()}
@@ -4142,6 +4464,17 @@ export default function App() {
           results={broadcastSkillResults}
           currentUserId={user?.uid ?? null}
           onDismiss={() => setBroadcastSkillResults([])}
+        />
+        <DiceBroadcastBanner
+          results={broadcastDiceResults}
+          currentUserId={user?.uid ?? null}
+          onDismiss={() => setBroadcastDiceResults([])}
+        />
+        <SessionTimerBanner
+          timerDurationSec={ownerLiveParty?.timerDurationSec}
+          timerEndsAtMs={ownerLiveParty?.timerEndsAtMs}
+          timerRunning={ownerLiveParty?.timerRunning}
+          timerSeq={ownerLiveParty?.timerSeq}
         />
         {toast && (
           <div
@@ -4588,6 +4921,9 @@ export default function App() {
               isGlobalAdmin={isGlobalAdmin}
               skillCheckConfig={skillCheckConfig}
               skillCheckResults={skillCheckResults}
+              diceRollResults={diceRollResults}
+              timerRunning={Boolean(ownerLiveParty?.timerRunning)}
+              closingSession={closingSession}
               diceActivePlayerId={ownerLiveParty?.diceActivePlayerId ?? ''}
               diceActivePlayerName={ownerLiveParty?.diceActivePlayerName ?? ''}
               diceStatus={ownerLiveParty?.diceStatus ?? 'idle'}
@@ -4601,6 +4937,8 @@ export default function App() {
               onAssignPlayer={handleAssignPlayer}
               onGrantDiceTurn={(v) => void handleGrantDiceTurn(v)}
               onEndDiceTurn={() => void handleEndDiceTurn()}
+              onStartTimer={isGlobalAdmin ? handleStartTimer : undefined}
+              onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
               onUpdateSkillCheckConfig={
                 isGlobalAdmin ? handleUpdateSkillCheckConfig : undefined
               }
@@ -4959,6 +5297,19 @@ export default function App() {
         results={broadcastSkillResults}
         currentUserId={user?.uid ?? null}
         onDismiss={() => setBroadcastSkillResults([])}
+      />
+
+      <DiceBroadcastBanner
+        results={broadcastDiceResults}
+        currentUserId={user?.uid ?? null}
+        onDismiss={() => setBroadcastDiceResults([])}
+      />
+
+      <SessionTimerBanner
+        timerDurationSec={ownerLiveParty?.timerDurationSec}
+        timerEndsAtMs={ownerLiveParty?.timerEndsAtMs}
+        timerRunning={ownerLiveParty?.timerRunning}
+        timerSeq={ownerLiveParty?.timerSeq}
       />
 
       {/* Ephemeral confirmation toast */}

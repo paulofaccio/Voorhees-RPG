@@ -206,6 +206,22 @@
           "type": "integer",
           "description": "Monotonic counter incremented when GM triggers a sound effect."
         },
+        "timerDurationSec": {
+          "type": "integer",
+          "description": "Selected shared countdown timer duration in seconds (0..3600)."
+        },
+        "timerEndsAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the active shared timer ends, or 0 when stopped."
+        },
+        "timerRunning": {
+          "type": "boolean",
+          "description": "Whether the shared countdown timer is currently running."
+        },
+        "timerSeq": {
+          "type": "integer",
+          "description": "Monotonic counter incremented each time GM starts or resets the shared timer."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -1227,6 +1243,69 @@
         "reactionMs",
         "createdAt"
       ]
+    },
+    "DiceRollResult": {
+      "title": "DiceRollResult",
+      "description": "Immutable dice roll history entry broadcast to everyone in the lobby.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partyId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "isGm": { "type": "boolean" },
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "total": { "type": "integer" },
+        "breakdown": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "flag": {
+          "type": "string",
+          "enum": ["", "crit", "fail"]
+        },
+        "seq": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "partyId",
+        "playerUid",
+        "playerName",
+        "isGm",
+        "expression",
+        "total",
+        "breakdown",
+        "flag",
+        "seq",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1269,6 +1348,10 @@
     "/parties/{partyId}/skillCheckResults/{resultId}": {
       "schema": { "$ref": "#/entities/SkillCheckResult" },
       "description": "Immutable Pass/Fail outcomes reported by lobby players during 2-second skill checks."
+    },
+    "/parties/{partyId}/diceRollResults/{rollId}": {
+      "schema": { "$ref": "#/entities/DiceRollResult" },
+      "description": "Immutable dice roll history entries from GM and turn-permitted players, visible to all in the party."
     },
     "/parties/{partyId}/chats/{chatId}": {
       "schema": { "$ref": "#/entities/PartyChat" },

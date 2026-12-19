@@ -51,6 +51,7 @@ interface HomeHubViewProps {
   onCreateQuickParty?: () => void;
   onCloseSession?: () => void;
   onReopenSession?: () => void;
+  closingSession?: boolean;
   onOpenAccount?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -86,12 +87,12 @@ export function HomeHubView({
   onCreateQuickParty,
   onCloseSession,
   onReopenSession,
+  closingSession = false,
   onOpenAccount,
   onSignIn,
   onSignOut,
 }: HomeHubViewProps) {
   const [codeDraft, setCodeDraft] = useState('');
-  const [confirmCloseSession, setConfirmCloseSession] = useState(false);
 
   const handleJoinSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -292,41 +293,20 @@ export function HomeHubView({
               )}
 
               {hasActiveParty && lobbyOpen && onCloseSession && (
-                !confirmCloseSession ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCloseSession(true)}
-                    className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap"
-                    style={{
-                      backgroundColor: 'var(--danger-bg)',
-                      color: 'var(--danger-text)',
-                      borderColor: 'var(--danger-border)',
-                    }}
-                  >
-                    <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                    Encerrar Sessão
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmCloseSession(false);
-                        onCloseSession();
-                      }}
-                      className="touch-btn flex h-10 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-red-600 px-3 text-xs font-bold text-white whitespace-nowrap"
-                    >
-                      Confirmar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCloseSession(false)}
-                      className="touch-btn theme-btn-ghost h-10 px-2.5 text-xs font-semibold"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                )
+                <button
+                  type="button"
+                  disabled={closingSession}
+                  onClick={onCloseSession}
+                  className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold whitespace-nowrap disabled:opacity-60"
+                  style={{
+                    backgroundColor: 'var(--danger-bg)',
+                    color: 'var(--danger-text)',
+                    borderColor: 'var(--danger-border)',
+                  }}
+                >
+                  <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  {closingSession ? 'Encerrando...' : 'Encerrar Sessão'}
+                </button>
               )}
 
               {hasActiveParty && !lobbyOpen && onReopenSession && (
