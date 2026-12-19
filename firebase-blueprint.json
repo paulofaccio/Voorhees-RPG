@@ -898,6 +898,31 @@
           "maxLength": 160,
           "description": "Optional short player bio."
         },
+        "accentColor": {
+          "type": "string",
+          "maxLength": 7,
+          "description": "Optional custom hex accent color (#RRGGBB) or empty string."
+        },
+        "bannerColor": {
+          "type": "string",
+          "maxLength": 7,
+          "description": "Optional custom hex cover color (#RRGGBB) or empty string."
+        },
+        "bannerImage": {
+          "type": "string",
+          "maxLength": 220000,
+          "description": "Optional built-in asset path or compressed image data URL for profile cover banner."
+        },
+        "profileTitle": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional player title badge (e.g. Guardião Arcano)."
+        },
+        "characterClass": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Optional player RPG class label."
+        },
         "lastSeen": {
           "type": "string",
           "format": "date-time"
@@ -1143,11 +1168,11 @@
         "enabled": { "type": "boolean" },
         "mode": {
           "type": "string",
-          "enum": ["needle", "tap", "shrink", "random"]
+          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug", "random"]
         },
         "activeMode": {
           "type": "string",
-          "enum": ["needle", "tap", "shrink"]
+          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug"]
         },
         "targetUid": {
           "type": "string",
@@ -1219,7 +1244,7 @@
         "seq": { "type": "integer" },
         "mode": {
           "type": "string",
-          "enum": ["needle", "tap", "shrink"]
+          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug"]
         },
         "speed": {
           "type": "string",
@@ -1242,6 +1267,75 @@
         "passed",
         "reactionMs",
         "createdAt"
+      ]
+    },
+    "TugDuel": {
+      "title": "TugDuel",
+      "description": "Live 2-player tug-of-war duel state broadcast to the whole table.",
+      "type": "object",
+      "properties": {
+        "partyId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seq": { "type": "integer" },
+        "speed": {
+          "type": "string",
+          "enum": ["normal", "fast", "extreme"]
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "playerAUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerAName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "playerBUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerBName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tapsA": { "type": "integer" },
+        "tapsB": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "endsAtMs": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "partyId",
+        "seq",
+        "speed",
+        "prompt",
+        "playerAUid",
+        "playerAName",
+        "playerBUid",
+        "playerBName",
+        "tapsA",
+        "tapsB",
+        "durationMs",
+        "endsAtMs",
+        "active",
+        "updatedAt"
       ]
     },
     "DiceRollResult": {
@@ -1306,6 +1400,68 @@
         "seq",
         "createdAt"
       ]
+    },
+    "GlobalChatMessage": {
+      "title": "GlobalChatMessage",
+      "description": "Immutable global server chat message readable and writable by all signed-in users (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderPhotoUrl": {
+          "type": "string",
+          "maxLength": 220000
+        },
+        "senderTitle": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "senderClass": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "senderAccentColor": {
+          "type": "string",
+          "maxLength": 7
+        },
+        "isAdmin": { "type": "boolean" },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "senderUid",
+        "senderName",
+        "senderPhotoUrl",
+        "senderTitle",
+        "senderClass",
+        "senderAccentColor",
+        "isAdmin",
+        "text",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1343,7 +1499,7 @@
     },
     "/parties/{partyId}/skillCheck/{docId}": {
       "schema": { "$ref": "#/entities/SkillCheckConfig" },
-      "description": "Admin-controlled 2-second skill check toggle and active trigger state."
+      "description": "Admin-controlled skill check config ('config') and live 2-player tug-of-war duel state ('duel')."
     },
     "/parties/{partyId}/skillCheckResults/{resultId}": {
       "schema": { "$ref": "#/entities/SkillCheckResult" },
@@ -1388,6 +1544,10 @@
     "/appConfig/{docId}": {
       "schema": { "$ref": "#/entities/HomeConfig" },
       "description": "Global Home wallpaper configuration editable only by the verified admin."
+    },
+    "/globalChat/{messageId}": {
+      "schema": { "$ref": "#/entities/GlobalChatMessage" },
+      "description": "Global server chat room accessible to all signed-in players on Home."
     }
   }
 }

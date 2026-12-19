@@ -7,8 +7,10 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  Palette,
   Save,
   ShieldCheck,
+  Sparkles,
   Trash2,
   User as UserIcon,
   UserPlus,
@@ -25,6 +27,7 @@ import {
 import {
   UserPresenceProfile,
   getFriendCodeForUid,
+  safeHexColorOptional,
   safeProfilePhotoUrl,
   upsertMyPresence,
 } from '../services/partyService';
@@ -41,6 +44,36 @@ interface AccountProfileModalProps {
 
 type AuthTab = 'login' | 'signup';
 
+const ACCENT_SWATCHES = [
+  { hex: '#f59e0b', label: 'Âmbar' },
+  { hex: '#10b981', label: 'Esmeralda' },
+  { hex: '#ef4444', label: 'Carmesim' },
+  { hex: '#3b82f6', label: 'Safira' },
+  { hex: '#8b5cf6', label: 'Arcano' },
+  { hex: '#ec4899', label: 'Rubi' },
+  { hex: '#06b6d4', label: 'Ciano' },
+];
+
+const BANNER_SWATCHES = [
+  { hex: '#1f2937', label: 'Ardósia' },
+  { hex: '#312e81', label: 'Noite Arcana' },
+  { hex: '#4c1d95', label: 'Místico' },
+  { hex: '#7f1d1d', label: 'Sangue' },
+  { hex: '#064e3b', label: 'Floresta' },
+  { hex: '#78350f', label: 'Forja' },
+];
+
+const CLASS_SUGGESTIONS = [
+  'Guerreiro',
+  'Mago',
+  'Ladino',
+  'Clérigo',
+  'Arqueiro',
+  'Bardo',
+  'Paladino',
+  'Feiticeiro',
+];
+
 async function compressProfileAvatar(file: File): Promise<string> {
   const attempts: Array<[number, number]> = [
     [320, 0.78],
@@ -55,6 +88,22 @@ async function compressProfileAvatar(file: File): Promise<string> {
     }
   }
   throw new Error('A foto ficou muito grande. Tente outra imagem menor.');
+}
+
+async function compressProfileBanner(file: File): Promise<string> {
+  const attempts: Array<[number, number]> = [
+    [640, 0.72],
+    [520, 0.64],
+    [400, 0.56],
+    [320, 0.5],
+  ];
+  for (const [dim, quality] of attempts) {
+    const dataUrl = await compressImageFile(file, dim, quality);
+    if (dataUrl.length <= 215000) {
+      return dataUrl;
+    }
+  }
+  throw new Error('A imagem de capa ficou muito grande. Tente outra menor.');
 }
 
 export function AccountProfileModal({
@@ -73,6 +122,12 @@ export function AccountProfileModal({
   const [editName, setEditName] = useState('');
   const [editBio, setEditBio] = useState('');
   const [editPhoto, setEditPhoto] = useState('');
+  const [editStatus, setEditStatus] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editClass, setEditClass] = useState('');
+  const [editAccentColor, setEditAccentColor] = useState('#f59e0b');
+  const [editBannerColor, setEditBannerColor] = useState('#1f2937');
+  const [editBannerImage, setEditBannerImage] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
   const [busy, setBusy] = useState(false);
@@ -90,6 +145,17 @@ export function AccountProfileModal({
       );
       setEditBio((userProfile?.bio || '').slice(0, 160));
       setEditPhoto(safeProfilePhotoUrl(userProfile?.avatarPhotoUrl));
+      const existingStatus = (userProfile?.statusText || '').trim();
+      setEditStatus(
+        existingStatus && existingStatus !== 'Offline'
+          ? existingStatus.slice(0, 80)
+          : 'Online',
+      );
+      setEditTitle((userProfile?.profileTitle || '').slice(0, 40));
+      setEditClass((userProfile?.characterClass || '').slice(0, 32));
+      setEditAccentColor(safeHexColorOptional(userProfile?.accentColor) || '#f59e0b');
+      setEditBannerColor(safeHexColorOptional(userProfile?.bannerColor) || '#1f2937');
+      setEditBannerImage(safeProfilePhotoUrl(userProfile?.bannerImage));
     }
   }, [open, user, userProfile]);
 
@@ -110,22 +176,27 @@ export function AccountProfileModal({
 
   const handlePhotoUpload = async (
     e: ChangeEvent<HTMLInputElement>,
-    target: 'signup' | 'profile',
+    target: 'signup' | 'profile' | 'banner',
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setError(null);
     setBusy(true);
     try {
-      const compressed = await compressProfileAvatar(file);
+      const compressed =
+        target === 'banner'
+          ? await compressProfileBanner(file)
+          : await compressProfileAvatar(file);
       if (target === 'signup') {
         setSignupPhoto(compressed);
+      } else if (target === 'banner') {
+        setEditBannerImage(compressed);
       } else {
         setEditPhoto(compressed);
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Não foi possível carregar a foto.',
+        err instanceof Error ? err.message : 'Não foi possível carregar a imagem.',
       );
     } finally {
       setBusy(false);
@@ -202,11 +273,18 @@ export function AccountProfileModal({
     setBusy(true);
     try {
       await updateAuthDisplayName(cleanName);
-      await upsertMyPresence(cleanName, true, 'Online', {
+      const cleanStatus = editStatus.trim().slice(0, 80) || 'Online';
+      await upsertMyPresence(cleanName, true, cleanStatus, {
         avatarPhotoUrl: safeProfilePhotoUrl(editPhoto),
         bio: editBio.trim().slice(0, 160),
+        statusText: cleanStatus,
+        accentColor: safeHexColorOptional(editAccentColor),
+        bannerColor: safeHexColorOptional(editBannerColor),
+        bannerImage: safeProfilePhotoUrl(editBannerImage),
+        profileTitle: editTitle.trim().slice(0, 40),
+        characterClass: editClass.trim().slice(0, 32),
       });
-      setSuccessMsg('Perfil atualizado!');
+      setSuccessMsg('Perfil personalizado salvo!');
       onNotify?.('Perfil salvo com sucesso!');
     } catch (err) {
       setError(
@@ -242,6 +320,9 @@ export function AccountProfileModal({
     }
   };
 
+  const previewAccent = safeHexColorOptional(editAccentColor) || '#f59e0b';
+  const previewBannerBg = safeHexColorOptional(editBannerColor) || '#1f2937';
+
   return (
     <div
       className="animate-fade-in fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 backdrop-blur-sm"
@@ -254,7 +335,7 @@ export function AccountProfileModal({
       }}
     >
       <div
-        className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border shadow-2xl"
+        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border shadow-2xl"
         style={{
           backgroundColor: 'var(--bg-card)',
           borderColor: 'var(--border-color)',
@@ -282,7 +363,7 @@ export function AccountProfileModal({
               </h2>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                 {user
-                  ? 'Personalize seu nome, foto e bio na mesa.'
+                  ? 'Personalize capa, cor de destaque, título, classe, status e foto.'
                   : 'Entre com apelido e senha ou use sua conta Google.'}
               </p>
             </div>
@@ -542,72 +623,245 @@ export function AccountProfileModal({
             </>
           ) : (
             <form onSubmit={handleSaveProfile} className="space-y-4">
+              {/* Live Profile Card Preview */}
               <div
-                className="rounded-2xl border p-3.5 flex items-center gap-3.5"
+                className="overflow-hidden rounded-2xl border"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-color)',
+                  borderColor: previewAccent,
                 }}
               >
                 <div
-                  className="h-16 w-16 rounded-2xl border overflow-hidden flex items-center justify-center shrink-0"
+                  className="relative h-24 w-full overflow-hidden"
                   style={{
-                    backgroundColor: 'var(--bg-card)',
-                    borderColor: 'var(--border-color)',
+                    backgroundColor: previewBannerBg,
+                    backgroundImage: editBannerImage
+                      ? undefined
+                      : `linear-gradient(135deg, ${previewBannerBg}, ${previewAccent}55)`,
                   }}
                 >
-                  {editPhoto ? (
+                  {editBannerImage && (
                     <img
-                      src={editPhoto}
-                      alt={editName}
+                      src={editBannerImage}
+                      alt="Capa do perfil"
                       className="h-full w-full object-cover"
                     />
-                  ) : (
-                    <UserIcon
-                      className="h-7 w-7"
-                      style={{ color: 'var(--text-secondary)' }}
-                    />
                   )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
                 </div>
 
-                <div className="flex-1 min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-bold truncate">{editName || 'Jogador'}</span>
-                    {isGlobalAdmin && (
-                      <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
-                        <ShieldCheck className="h-3 w-3" />
-                        Admin
-                      </span>
-                    )}
+                <div className="relative px-3.5 pb-3.5 pt-2">
+                  <div className="flex items-end gap-3 -mt-9">
+                    <div
+                      className="h-16 w-16 rounded-2xl border-2 overflow-hidden flex items-center justify-center shrink-0 shadow-lg"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: previewAccent,
+                      }}
+                    >
+                      {editPhoto ? (
+                        <img
+                          src={editPhoto}
+                          alt={editName}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <UserIcon
+                          className="h-7 w-7"
+                          style={{ color: 'var(--text-secondary)' }}
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0 pt-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold truncate text-white">
+                          {editName || 'Jogador'}
+                        </span>
+                        {isGlobalAdmin && (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                            <ShieldCheck className="h-3 w-3" />
+                            Admin
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] truncate font-medium" style={{ color: previewAccent }}>
+                        {[editTitle.trim(), editClass.trim()].filter(Boolean).join(' · ') || 'Aventureiro'}
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="text-[11px] font-mono"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      Código: <strong className="text-zinc-200">{friendCode}</strong>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate text-zinc-300">
+                      <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 mr-1.5 align-middle" />
+                      {editStatus.trim() || 'Online'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyCode()}
-                      className="inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                        Código: <strong className="text-zinc-200">{friendCode}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCode()}
+                        className="inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                        }}
+                      >
+                        {copiedCode ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedCode ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Cover Banner Customization */}
+              <div className="space-y-2 rounded-2xl border p-3" style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-elevated)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Sparkles className="h-3.5 w-3.5" style={{ color: previewAccent }} />
+                    Capa do Perfil
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <label
+                      className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
                       style={{
                         backgroundColor: 'var(--bg-card)',
                         borderColor: 'var(--border-color)',
                       }}
                     >
-                      {copiedCode ? (
-                        <Check className="h-3 w-3 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      {copiedCode ? 'Copiado' : 'Copiar'}
-                    </button>
+                      <ImagePlus className="h-3.5 w-3.5" />
+                      Enviar capa
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void handlePhotoUpload(e, 'banner')}
+                        disabled={busy}
+                      />
+                    </label>
+                    {editBannerImage && (
+                      <button
+                        type="button"
+                        onClick={() => setEditBannerImage('')}
+                        className="inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-card)',
+                          borderColor: 'var(--border-color)',
+                          color: 'var(--text-secondary)',
+                        }}
+                        title="Remover imagem de capa"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {GAME_GALLERY.slice(0, 6).map((asset) => {
+                    const selected = editBannerImage === asset.url;
+                    return (
+                      <button
+                        key={`banner-${asset.id}`}
+                        type="button"
+                        onClick={() => setEditBannerImage(asset.url)}
+                        className="h-9 w-14 rounded-lg overflow-hidden border shrink-0 transition-transform cursor-pointer"
+                        style={{
+                          borderColor: selected ? previewAccent : 'var(--border-color)',
+                          boxShadow: selected ? `0 0 0 2px ${previewAccent}55` : undefined,
+                        }}
+                        title={`Capa: ${asset.label}`}
+                      >
+                        <img
+                          src={asset.url}
+                          alt={asset.label}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    Cor base da capa:
+                  </span>
+                  {BANNER_SWATCHES.map((s) => (
+                    <button
+                      key={s.hex}
+                      type="button"
+                      onClick={() => {
+                        setEditBannerColor(s.hex);
+                        setEditBannerImage('');
+                      }}
+                      className="h-6 w-6 rounded-full border cursor-pointer"
+                      style={{
+                        backgroundColor: s.hex,
+                        borderColor:
+                          editBannerColor === s.hex && !editBannerImage
+                            ? '#ffffff'
+                            : 'rgba(255,255,255,0.2)',
+                      }}
+                      title={s.label}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={previewBannerBg}
+                    onChange={(e) => {
+                      setEditBannerColor(e.target.value);
+                      setEditBannerImage('');
+                    }}
+                    aria-label="Cor personalizada da capa"
+                    className="h-6 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
                 </div>
               </div>
 
+              {/* Accent Color Picker */}
+              <div className="space-y-2 rounded-2xl border p-3" style={{ borderColor: 'var(--border-color)', backgroundColor: 'var(--bg-elevated)' }}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Palette className="h-3.5 w-3.5" style={{ color: previewAccent }} />
+                    Cor de destaque
+                  </span>
+                  <span className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {previewAccent.toUpperCase()}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {ACCENT_SWATCHES.map((s) => (
+                    <button
+                      key={s.hex}
+                      type="button"
+                      onClick={() => setEditAccentColor(s.hex)}
+                      className="h-7 w-7 rounded-full border-2 transition-transform cursor-pointer"
+                      style={{
+                        backgroundColor: s.hex,
+                        borderColor: previewAccent.toLowerCase() === s.hex ? '#ffffff' : 'transparent',
+                        transform: previewAccent.toLowerCase() === s.hex ? 'scale(1.1)' : undefined,
+                      }}
+                      title={s.label}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={previewAccent}
+                    onChange={(e) => setEditAccentColor(e.target.value)}
+                    aria-label="Escolher cor de destaque personalizada"
+                    className="h-7 w-9 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                </div>
+              </div>
+
+              {/* Avatar Photo */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold">Foto de perfil</span>
@@ -656,8 +910,8 @@ export function AccountProfileModal({
                         onClick={() => setEditPhoto(asset.url)}
                         className="h-10 w-10 rounded-xl overflow-hidden border shrink-0 transition-transform cursor-pointer"
                         style={{
-                          borderColor: selected ? 'var(--accent)' : 'var(--border-color)',
-                          boxShadow: selected ? '0 0 0 2px var(--accent-soft)' : undefined,
+                          borderColor: selected ? previewAccent : 'var(--border-color)',
+                          boxShadow: selected ? `0 0 0 2px ${previewAccent}55` : undefined,
                         }}
                         title={asset.label}
                       >
@@ -672,15 +926,114 @@ export function AccountProfileModal({
                 </div>
               </div>
 
+              {/* Nickname & Title */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold">Apelido visível</label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    maxLength={60}
+                    required
+                    className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold">Título</label>
+                    <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      {editTitle.length}/40
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    maxLength={40}
+                    placeholder="Ex: Guardião Arcano"
+                    className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              {/* Class */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold">Apelido visível</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold">Classe</label>
+                  <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    {editClass.length}/32
+                  </span>
+                </div>
                 <input
                   type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  maxLength={60}
-                  required
-                  className="w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none"
+                  value={editClass}
+                  onChange={(e) => setEditClass(e.target.value)}
+                  maxLength={32}
+                  placeholder="Ex: Mago, Guerreiro, Ladino..."
+                  className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-color)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {CLASS_SUGGESTIONS.map((cls) => {
+                    const selected = editClass.trim().toLowerCase() === cls.toLowerCase();
+                    return (
+                      <button
+                        key={cls}
+                        type="button"
+                        onClick={() => setEditClass(cls)}
+                        className="rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                        style={
+                          selected
+                            ? {
+                                backgroundColor: `${previewAccent}33`,
+                                borderColor: previewAccent,
+                                color: '#ffffff',
+                              }
+                            : {
+                                backgroundColor: 'var(--bg-elevated)',
+                                borderColor: 'var(--border-color)',
+                                color: 'var(--text-secondary)',
+                              }
+                        }
+                      >
+                        {cls}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Status Phrase */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold">Frase de status</label>
+                  <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    {editStatus.length}/80
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value)}
+                  maxLength={80}
+                  placeholder="Ex: Pronto para a próxima missão!"
+                  className="w-full rounded-xl border px-3 py-2 text-sm outline-none"
                   style={{
                     backgroundColor: 'var(--bg-elevated)',
                     borderColor: 'var(--border-color)',
@@ -689,6 +1042,7 @@ export function AccountProfileModal({
                 />
               </div>
 
+              {/* Bio */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold">Bio / Descrição curta</label>

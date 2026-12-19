@@ -18,12 +18,21 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import {
+  GlobalChatMessageDoc,
+  UserPresenceProfile,
+  safeHexColorOptional,
+  safeProfilePhotoUrl,
+} from '../services/partyService';
 import { SoundPreferences, soundEngine } from '../utils/soundEngine';
+import { GlobalChatPanel } from './GlobalChatPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HomeHubViewProps {
   userDisplayName: string | null;
   userPhotoUrl?: string | null;
+  currentUserId?: string | null;
+  userProfile?: UserPresenceProfile | null;
   isGlobalAdmin?: boolean;
   hasActiveParty: boolean;
   lobbyOpen?: boolean;
@@ -35,6 +44,10 @@ interface HomeHubViewProps {
   pendingFriendRequests: number;
   isOwnerOfParty: boolean;
   soundPrefs: SoundPreferences;
+  globalChatMessages?: GlobalChatMessageDoc[];
+  onSendGlobalChat?: (text: string) => Promise<void>;
+  onDeleteGlobalChat?: (messageId: string) => Promise<void>;
+  onOpenPlayerProfile?: (uid: string, fallbackName: string) => void;
   onToggleSound: () => void;
   onChangeVolume: (volume: number) => void;
   onOpenBackground: () => void;
@@ -60,6 +73,8 @@ interface HomeHubViewProps {
 export function HomeHubView({
   userDisplayName,
   userPhotoUrl,
+  currentUserId = null,
+  userProfile = null,
   isGlobalAdmin = false,
   hasActiveParty,
   lobbyOpen = true,
@@ -71,6 +86,10 @@ export function HomeHubView({
   pendingFriendRequests,
   isOwnerOfParty,
   soundPrefs,
+  globalChatMessages = [],
+  onSendGlobalChat,
+  onDeleteGlobalChat,
+  onOpenPlayerProfile,
   onToggleSound,
   onChangeVolume,
   onOpenBackground,
@@ -107,6 +126,13 @@ export function HomeHubView({
       setCodeDraft('');
     }
   };
+
+  const myAccent = safeHexColorOptional(userProfile?.accentColor) || 'var(--theme-accent)';
+  const myBannerColor = safeHexColorOptional(userProfile?.bannerColor);
+  const myBannerImage = safeProfilePhotoUrl(userProfile?.bannerImage);
+  const myTitle = (userProfile?.profileTitle || '').trim();
+  const myClass = (userProfile?.characterClass || '').trim();
+  const myStatus = (userProfile?.statusText || '').trim();
 
   return (
     <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-4xl flex-col justify-center px-4 py-8 sm:px-6">
@@ -227,6 +253,112 @@ export function HomeHubView({
             )}
           </div>
         </header>
+
+        {/* Prominent Meu Perfil Card directly on Home */}
+        <section
+          aria-label="Meu Perfil"
+          className="theme-card relative overflow-hidden p-4 sm:p-5"
+          style={
+            userDisplayName && safeHexColorOptional(userProfile?.accentColor)
+              ? { borderColor: myAccent }
+              : undefined
+          }
+        >
+          {myBannerImage ? (
+            <>
+              <img
+                src={myBannerImage}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-35"
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/85 via-black/70 to-black/55" />
+            </>
+          ) : myBannerColor ? (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-35"
+              style={{
+                background: `linear-gradient(135deg, ${myBannerColor}, transparent 75%)`,
+              }}
+            />
+          ) : null}
+
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 shadow-md"
+                style={{
+                  borderColor: myAccent,
+                  backgroundColor: 'var(--theme-surface-inset)',
+                }}
+              >
+                {userPhotoUrl ? (
+                  <img
+                    src={userPhotoUrl}
+                    alt={userDisplayName || 'Perfil'}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <UserIcon className="h-6 w-6" style={{ color: 'var(--theme-text-muted)' }} />
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base sm:text-lg font-bold truncate">
+                    {userDisplayName || 'Visitante'}
+                  </span>
+                  {isGlobalAdmin && (
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-amber-300" aria-label="Admin" />
+                  )}
+                  {(myTitle || myClass) && (
+                    <span className="text-xs font-semibold truncate" style={{ color: myAccent }}>
+                      · {[myTitle, myClass].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                  {userDisplayName
+                    ? myStatus && myStatus !== 'Offline'
+                      ? myStatus
+                      : 'Personalize capa, cor de destaque, título, classe e foto.'
+                    : 'Entre ou crie sua conta para personalizar capa, cor, título, classe e adicionar amigos.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                if (userDisplayName) {
+                  (onOpenAccount ?? onSignOut)();
+                } else {
+                  (onOpenAccount ?? onSignIn)();
+                }
+              }}
+              className="touch-btn theme-btn-primary flex h-11 shrink-0 items-center justify-center gap-2 px-5 text-xs sm:text-sm font-bold whitespace-nowrap"
+              style={
+                userDisplayName && safeHexColorOptional(userProfile?.accentColor)
+                  ? { backgroundColor: myAccent, color: '#09090b' }
+                  : undefined
+              }
+            >
+              {userDisplayName ? (
+                <>
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  Meu Perfil
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-4 w-4" aria-hidden="true" />
+                  Criar / Entrar no Perfil
+                </>
+              )}
+            </button>
+          </div>
+        </section>
 
         {/* GM Table Controls: Invite & Session Close/Reopen */}
         {isGlobalAdmin && (
@@ -463,6 +595,19 @@ export function HomeHubView({
             Entrar pelo código
           </button>
         </form>
+
+        {/* Collapsible Global Server Chat */}
+        {onSendGlobalChat && onOpenPlayerProfile && (
+          <GlobalChatPanel
+            messages={globalChatMessages}
+            currentUserId={currentUserId}
+            isGlobalAdmin={isGlobalAdmin}
+            onSendMessage={onSendGlobalChat}
+            onDeleteMessage={onDeleteGlobalChat}
+            onOpenPlayerProfile={onOpenPlayerProfile}
+            onSignIn={onOpenAccount ?? onSignIn}
+          />
+        )}
 
         {/* Basic Player Preferences Bar (Sound, Background, Fonts) */}
         <section

@@ -68,6 +68,7 @@ import {
   DiceRollResultDoc,
   DirectChatDoc,
   FriendRequestDoc,
+  GlobalChatMessageDoc,
   GlobalNotificationDoc,
   HomeConfigDoc,
   LiveLobbyCharacter,
@@ -84,6 +85,7 @@ import {
   SkillCheckModeSetting,
   SkillCheckResultDoc,
   SkillCheckSpeed,
+  TugDuelDoc,
   UserPresenceProfile,
   acceptFriendRequest,
   broadcastOwnerDiceRoll,
@@ -93,6 +95,7 @@ import {
   createLiveParty,
   createPartyNotification,
   deleteFriendRequest,
+  deleteGlobalChatMessage,
   deleteGlobalNotification,
   deleteLiveParty,
   deletePartyNotification,
@@ -105,6 +108,7 @@ import {
   getFriendCodeForUid,
   getOrCreateDirectChat,
   grantDiceTurn,
+  incrementTugDuelTaps,
   livePartyToCharacterState,
   parseLivePartyIdFromHash,
   publishHomeActiveParty,
@@ -112,12 +116,15 @@ import {
   removePartyViewer,
   reopenLobbySession,
   sendFriendRequestByCode,
+  sendFriendRequestByUid,
+  sendGlobalChatMessage,
   startLobbyTimer,
   stopLobbyTimer,
   submitSkillCheckResult,
   submitTurnDiceRoll,
   subscribeToDiceRollResults,
   subscribeToFriendProfile,
+  subscribeToGlobalChat,
   subscribeToGlobalNotifications,
   subscribeToHomeConfig,
   subscribeToLiveParty,
@@ -130,8 +137,10 @@ import {
   subscribeToPartyViewers,
   subscribeToSkillCheckConfig,
   subscribeToSkillCheckResults,
+  subscribeToTugDuel,
   syncPartyScalars,
   triggerLiveSkillCheck,
+  triggerLiveTugDuel,
   triggerLobbySfx,
   updateLobbyAmbient,
   updateLobbyCharacterEconomy,
@@ -177,12 +186,17 @@ import {
 } from './components/NotificationsModal';
 import { FriendsModal } from './components/FriendsModal';
 import { AccountProfileModal } from './components/AccountProfileModal';
+import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { HomeBackgroundModal } from './components/HomeBackgroundModal';
 import {
   ActiveSkillCheckInstance,
   SkillCheckOverlay,
   SkillCheckResolution,
 } from './components/SkillCheckOverlay';
+import {
+  ActiveTugDuelInstance,
+  TugOfWarOverlay,
+} from './components/TugOfWarOverlay';
 import { SkillCheckBroadcastBanner } from './components/SkillCheckBroadcastBanner';
 import { DiceBroadcastBanner } from './components/DiceBroadcastBanner';
 import {
@@ -517,11 +531,16 @@ export default function App() {
   const [friendProfiles, setFriendProfiles] = useState<Record<string, UserPresenceProfile>>({});
   const [directChats, setDirectChats] = useState<DirectChatDoc[]>([]);
   const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(null);
+  const [globalChatMessages, setGlobalChatMessages] = useState<GlobalChatMessageDoc[]>([]);
+  const [inspectedPlayer, setInspectedPlayer] = useState<{ uid: string; name: string } | null>(null);
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [homeBgModalOpen, setHomeBgModalOpen] = useState(false);
   const [activeSkillCheck, setActiveSkillCheck] =
     useState<ActiveSkillCheckInstance | null>(null);
+  const [liveTugDuel, setLiveTugDuel] = useState<TugDuelDoc | null>(null);
+  const [activeTugDuel, setActiveTugDuel] =
+    useState<ActiveTugDuelInstance | null>(null);
   const [broadcastSkillResults, setBroadcastSkillResults] = useState<
     SkillCheckResultDoc[]
   >([]);
@@ -571,6 +590,7 @@ export default function App() {
   const wasViewerJoinedRef = useRef(false);
   const latestWatchedLobbyOpenRef = useRef(true);
   const lastSeenSkillCheckSeqRef = useRef<number | null>(null);
+  const lastSeenTugSeqRef = useRef<number | null>(null);
   const localSkillCheckKeyRef = useRef(0);
   const seenSkillResultIdsRef = useRef<Set<string> | null>(null);
   const broadcastSkillTimerRef = useRef<number | null>(null);
@@ -983,13 +1003,17 @@ export default function App() {
       setBroadcastSkillResults([]);
       setDiceRollResults([]);
       setBroadcastDiceResults([]);
+      setLiveTugDuel(null);
+      setActiveTugDuel((prev) => (prev?.isLocalTest ? prev : null));
       lastSeenSkillCheckSeqRef.current = null;
+      lastSeenTugSeqRef.current = null;
       seenSkillResultIdsRef.current = null;
       seenDiceResultIdsRef.current = null;
       return;
     }
 
     lastSeenSkillCheckSeqRef.current = null;
+    lastSeenTugSeqRef.current = null;
     seenSkillResultIdsRef.current = null;
     seenDiceResultIdsRef.current = null;
     setBroadcastSkillResults([]);
@@ -1094,10 +1118,47 @@ export default function App() {
       () => setDiceRollResults([]),
     );
 
+    const unsubDuel = subscribeToTugDuel(
+      effectivePartyId,
+      (duel) => {
+        setLiveTugDuel(duel);
+        if (!duel) {
+          if (lastSeenTugSeqRef.current === null) {
+            lastSeenTugSeqRef.current = 0;
+          }
+          return;
+        }
+        if (lastSeenTugSeqRef.current === null) {
+          lastSeenTugSeqRef.current = duel.seq;
+          if (duel.active && duel.endsAtMs > Date.now() + 1200) {
+            setActiveTugDuel({ ...duel, isLocalTest: false });
+          }
+          return;
+        }
+        if (duel.seq > lastSeenTugSeqRef.current) {
+          lastSeenTugSeqRef.current = duel.seq;
+          setActiveTugDuel({ ...duel, isLocalTest: false });
+          return;
+        }
+        setActiveTugDuel((prev) =>
+          prev && !prev.isLocalTest && prev.seq === duel.seq
+            ? {
+                ...prev,
+                tapsA: duel.tapsA,
+                tapsB: duel.tapsB,
+                active: duel.active,
+              }
+            : prev,
+        );
+      },
+      () => setLiveTugDuel(null),
+    );
+
     return () => {
       unsubCfg();
       unsubResults();
       unsubDice();
+      unsubDuel();
       if (broadcastSkillTimerRef.current !== null) {
         window.clearTimeout(broadcastSkillTimerRef.current);
         broadcastSkillTimerRef.current = null;
@@ -1114,11 +1175,12 @@ export default function App() {
     return ms > lastSeenNotifMs;
   }).length;
 
-  // Friends, Online Presence & External Direct Chats
+  // Friends, Online Presence, Global Chat & External Direct Chats
   useEffect(() => {
     if (!authReady || !user) {
       setFriendRequests([]);
       setDirectChats([]);
+      setGlobalChatMessages([]);
       return;
     }
     const unsubReqs = subscribeToMyFriendRequests(user.uid, setFriendRequests);
@@ -1127,9 +1189,14 @@ export default function App() {
       setDirectChats,
       () => setDirectChats([]),
     );
+    const unsubGlobalChat = subscribeToGlobalChat(
+      setGlobalChatMessages,
+      () => setGlobalChatMessages([]),
+    );
     return () => {
       unsubReqs();
       unsubDirect();
+      unsubGlobalChat();
     };
   }, [authReady, user]);
 
@@ -2150,9 +2217,51 @@ export default function App() {
   const handleAddFriendByCode = async (code: string) => {
     const addedName = await sendFriendRequestByCode(
       code,
-      user?.displayName || character.name || 'Jogador',
+      resolvedDisplayName || user?.displayName || character.name || 'Jogador',
     );
     showToast(`Pedido de amizade enviado para ${addedName}!`);
+  };
+
+  const handleSendFriendRequestByUid = async (targetUid: string, targetName: string) => {
+    const addedName = await sendFriendRequestByUid(
+      targetUid,
+      targetName,
+      resolvedDisplayName || user?.displayName || character.name || 'Jogador',
+    );
+    showToast(`Pedido de amizade enviado para ${addedName}!`);
+  };
+
+  const handleSendGlobalChatMessage = async (text: string) => {
+    if (!user) {
+      setAccountModalOpen(true);
+      return;
+    }
+    try {
+      await sendGlobalChatMessage({
+        text,
+        senderName: resolvedDisplayName || user.displayName || 'Jogador',
+        senderPhotoUrl: resolvedPhotoUrl || '',
+        senderTitle: userProfile?.profileTitle || '',
+        senderClass: userProfile?.characterClass || '',
+        senderAccentColor: userProfile?.accentColor || '',
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível enviar mensagem.');
+      throw err;
+    }
+  };
+
+  const handleDeleteGlobalChatMessage = async (messageId: string) => {
+    try {
+      await deleteGlobalChatMessage(messageId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível apagar a mensagem.');
+    }
+  };
+
+  const openPlayerProfile = (uid: string, fallbackName: string) => {
+    if (!uid) return;
+    setInspectedPlayer({ uid, name: fallbackName || 'Jogador' });
   };
 
   const handleAcceptFriend = async (req: FriendRequestDoc) => {
@@ -2212,6 +2321,23 @@ export default function App() {
     : null;
   const resolvedPhotoUrl =
     userProfile?.avatarPhotoUrl || user?.photoURL || null;
+
+  const playerProfileModalEl = (
+    <PlayerProfileModal
+      open={Boolean(inspectedPlayer)}
+      targetUid={inspectedPlayer?.uid ?? null}
+      fallbackName={inspectedPlayer?.name ?? 'Jogador'}
+      currentUserId={user?.uid ?? null}
+      friendRequests={friendRequests}
+      onSendFriendRequestByUid={handleSendFriendRequestByUid}
+      onAcceptFriendRequest={handleAcceptFriend}
+      onRemoveFriendRequest={handleRemoveFriend}
+      onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
+      onOpenMyProfile={() => setAccountModalOpen(true)}
+      onSignIn={() => setAccountModalOpen(true)}
+      onClose={() => setInspectedPlayer(null)}
+    />
+  );
 
   // Party Auth & Actions (opens quick Nickname/Password or Google modal)
   const handleSignIn = async () => {
@@ -2344,7 +2470,29 @@ export default function App() {
     prompt: string,
     speed?: SkillCheckSpeed,
   ) => {
-    const formats: SkillCheckFormat[] = ['needle', 'tap', 'shrink'];
+    const usedSpeed = speed ?? skillCheckConfig.speed ?? 'normal';
+    if (mode === 'tug') {
+      localSkillCheckKeyRef.current += 1;
+      const durationMs = SKILL_CHECK_SPEED_META[usedSpeed].tugDurationMs;
+      setActiveTugDuel({
+        partyId: effectivePartyId || 'local',
+        seq: localSkillCheckKeyRef.current,
+        speed: usedSpeed,
+        prompt: prompt.trim() || 'Cabo de Guerra!',
+        playerAUid: user?.uid || 'gm_test',
+        playerAName: resolvedDisplayName || 'Você',
+        playerBUid: 'bot_rival',
+        playerBName: 'Bot Rival',
+        tapsA: 0,
+        tapsB: 0,
+        durationMs,
+        endsAtMs: Date.now() + durationMs,
+        active: true,
+        isLocalTest: true,
+      });
+      return;
+    }
+    const formats: SkillCheckFormat[] = ['needle', 'tap', 'shrink', 'mash', 'pressure'];
     const resolvedMode: SkillCheckFormat =
       mode === 'random'
         ? formats[Math.floor(Math.random() * formats.length)]
@@ -2354,7 +2502,7 @@ export default function App() {
       key: localSkillCheckKeyRef.current,
       seq: 0,
       mode: resolvedMode,
-      speed: speed ?? skillCheckConfig.speed ?? 'normal',
+      speed: usedSpeed,
       prompt: prompt.trim() || 'Teste de Reflexo!',
       isLocalTest: true,
     });
@@ -2396,6 +2544,73 @@ export default function App() {
           : 'Não foi possível enviar a Skill Check agora.',
       );
     }
+  };
+
+  const handleTriggerTugDuel = async (duel: {
+    playerAUid: string;
+    playerAName: string;
+    playerBUid: string;
+    playerBName: string;
+    speed: SkillCheckSpeed;
+    prompt: string;
+  }) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas a conta administradora pode iniciar o Cabo de Guerra.');
+      return;
+    }
+    if (!effectivePartyId) {
+      handleTestSkillCheck('tug', duel.prompt, duel.speed);
+      showToast('Teste local de Cabo de Guerra iniciado!');
+      return;
+    }
+    try {
+      await triggerLiveTugDuel(effectivePartyId, {
+        ...duel,
+        prevSeq: Math.max(liveTugDuel?.seq ?? 0, skillCheckConfig.seq),
+      });
+      showToast(`Cabo de Guerra (${SKILL_CHECK_SPEED_META[duel.speed].shortLabel}) iniciado!`);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível iniciar o Cabo de Guerra agora.',
+      );
+    }
+  };
+
+  const handleSendTugTaps = async (side: 'A' | 'B', delta: number) => {
+    if (!effectivePartyId || !activeTugDuel || activeTugDuel.isLocalTest) return;
+    await incrementTugDuelTaps(effectivePartyId, side, delta);
+  };
+
+  const handleResolveTugDuelParticipant = (res: {
+    seq: number;
+    speed: SkillCheckSpeed;
+    passed: boolean;
+    reactionMs: number;
+    isLocalTest?: boolean;
+  }) => {
+    if (!res.isLocalTest && effectivePartyId && res.seq > 0 && user) {
+      void submitSkillCheckResult(effectivePartyId, {
+        seq: res.seq,
+        mode: 'tug',
+        speed: res.speed,
+        passed: res.passed,
+        reactionMs: res.reactionMs,
+        playerName: resolvedDisplayName || character.name || 'Jogador',
+      }).catch((err) => {
+        showToast(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível registrar o resultado do duelo.',
+        );
+      });
+    }
+    showToast(
+      res.passed
+        ? 'Você venceu o Cabo de Guerra!'
+        : 'Você perdeu no Cabo de Guerra!',
+    );
   };
 
   const handleResolveSkillCheck = (res: SkillCheckResolution) => {
@@ -3365,6 +3580,13 @@ export default function App() {
             onResolve={handleResolveSkillCheck}
             onCompleteDisplay={() => setActiveSkillCheck(null)}
           />
+          <TugOfWarOverlay
+            duel={activeTugDuel}
+            currentUserId={user?.uid ?? null}
+            onSendTaps={handleSendTugTaps}
+            onResolveDuelParticipant={handleResolveTugDuelParticipant}
+            onCompleteDisplay={() => setActiveTugDuel(null)}
+          />
           <SkillCheckBroadcastBanner
             results={broadcastSkillResults}
             currentUserId={user?.uid ?? null}
@@ -3431,6 +3653,8 @@ export default function App() {
           <HomeHubView
             userDisplayName={resolvedDisplayName}
             userPhotoUrl={resolvedPhotoUrl}
+            currentUserId={user?.uid ?? null}
+            userProfile={userProfile}
             isGlobalAdmin={isGlobalAdmin}
             hasActiveParty
             lobbyOpen={watchedLobbyOpen}
@@ -3442,6 +3666,10 @@ export default function App() {
             pendingFriendRequests={pendingFriendRequests}
             isOwnerOfParty={false}
             soundPrefs={soundPrefs}
+            globalChatMessages={globalChatMessages}
+            onSendGlobalChat={handleSendGlobalChatMessage}
+            onDeleteGlobalChat={handleDeleteGlobalChatMessage}
+            onOpenPlayerProfile={openPlayerProfile}
             onToggleSound={handleToggleSound}
             onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
             onOpenBackground={() => openPersonalModal('bg')}
@@ -3519,6 +3747,7 @@ export default function App() {
             onClose={() => setAccountModalOpen(false)}
             onNotify={showToast}
           />
+          {playerProfileModalEl}
           <HomeBackgroundModal
             open={homeBgModalOpen}
             config={homeConfig}
@@ -3562,6 +3791,13 @@ export default function App() {
             activeCheck={activeSkillCheck}
             onResolve={handleResolveSkillCheck}
             onCompleteDisplay={() => setActiveSkillCheck(null)}
+          />
+          <TugOfWarOverlay
+            duel={activeTugDuel}
+            currentUserId={user?.uid ?? null}
+            onSendTaps={handleSendTugTaps}
+            onResolveDuelParticipant={handleResolveTugDuelParticipant}
+            onCompleteDisplay={() => setActiveTugDuel(null)}
           />
           <SkillCheckBroadcastBanner
             results={broadcastSkillResults}
@@ -3716,6 +3952,13 @@ export default function App() {
             onResolve={handleResolveSkillCheck}
             onCompleteDisplay={() => setActiveSkillCheck(null)}
           />
+          <TugOfWarOverlay
+            duel={activeTugDuel}
+            currentUserId={user?.uid ?? null}
+            onSendTaps={handleSendTugTaps}
+            onResolveDuelParticipant={handleResolveTugDuelParticipant}
+            onCompleteDisplay={() => setActiveTugDuel(null)}
+          />
           <SkillCheckBroadcastBanner
             results={broadcastSkillResults}
             currentUserId={user?.uid ?? null}
@@ -3801,6 +4044,9 @@ export default function App() {
           onTriggerSkillCheck={
             isGlobalAdmin ? handleTriggerSkillCheck : undefined
           }
+          onTriggerTugDuel={
+            isGlobalAdmin ? handleTriggerTugDuel : undefined
+          }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
           onGrantDiceTurn={isGlobalAdmin ? (v) => void handleGrantDiceTurn(v) : undefined}
           onEndDiceTurn={
@@ -3813,6 +4059,7 @@ export default function App() {
               ? (v) => void handleRemoveViewer(v.viewerId, v.seatNumber)
               : undefined
           }
+          onOpenPlayerProfile={openPlayerProfile}
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -3875,10 +4122,18 @@ export default function App() {
           onClose={() => setAccountModalOpen(false)}
           onNotify={showToast}
         />
+        {playerProfileModalEl}
         <SkillCheckOverlay
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        <TugOfWarOverlay
+          duel={activeTugDuel}
+          currentUserId={user?.uid ?? null}
+          onSendTaps={handleSendTugTaps}
+          onResolveDuelParticipant={handleResolveTugDuelParticipant}
+          onCompleteDisplay={() => setActiveTugDuel(null)}
         />
         <SkillCheckBroadcastBanner
           results={broadcastSkillResults}
@@ -4066,6 +4321,9 @@ export default function App() {
           onTriggerSkillCheck={
             isGlobalAdmin ? handleTriggerSkillCheck : undefined
           }
+          onTriggerTugDuel={
+            isGlobalAdmin ? handleTriggerTugDuel : undefined
+          }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
           onGrantDiceTurn={
             isGlobalAdmin ? (v) => void handleGrantDiceTurn(v) : undefined
@@ -4078,6 +4336,7 @@ export default function App() {
               ? (v) => void handleRemoveViewer(v.viewerId, v.seatNumber)
               : undefined
           }
+          onOpenPlayerProfile={openPlayerProfile}
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -4148,10 +4407,18 @@ export default function App() {
           onClose={() => setAccountModalOpen(false)}
           onNotify={showToast}
         />
+        {playerProfileModalEl}
         <SkillCheckOverlay
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        <TugOfWarOverlay
+          duel={activeTugDuel}
+          currentUserId={user?.uid ?? null}
+          onSendTaps={handleSendTugTaps}
+          onResolveDuelParticipant={handleResolveTugDuelParticipant}
+          onCompleteDisplay={() => setActiveTugDuel(null)}
         />
         <SkillCheckBroadcastBanner
           results={broadcastSkillResults}
@@ -4223,6 +4490,13 @@ export default function App() {
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        <TugOfWarOverlay
+          duel={activeTugDuel}
+          currentUserId={user?.uid ?? null}
+          onSendTaps={handleSendTugTaps}
+          onResolveDuelParticipant={handleResolveTugDuelParticipant}
+          onCompleteDisplay={() => setActiveTugDuel(null)}
         />
         <SkillCheckBroadcastBanner
           results={broadcastSkillResults}
@@ -4341,6 +4615,13 @@ export default function App() {
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
         />
+        <TugOfWarOverlay
+          duel={activeTugDuel}
+          currentUserId={user?.uid ?? null}
+          onSendTaps={handleSendTugTaps}
+          onResolveDuelParticipant={handleResolveTugDuelParticipant}
+          onCompleteDisplay={() => setActiveTugDuel(null)}
+        />
         <SkillCheckBroadcastBanner
           results={broadcastSkillResults}
           currentUserId={user?.uid ?? null}
@@ -4400,6 +4681,8 @@ export default function App() {
         <HomeHubView
           userDisplayName={resolvedDisplayName}
           userPhotoUrl={resolvedPhotoUrl}
+          currentUserId={user?.uid ?? null}
+          userProfile={userProfile}
           isGlobalAdmin={isGlobalAdmin}
           hasActiveParty={isGlobalAdmin ? Boolean(activePartyId) : Boolean(homeConfig.activePartyId)}
           lobbyOpen={
@@ -4421,6 +4704,10 @@ export default function App() {
           pendingFriendRequests={pendingFriendRequests}
           isOwnerOfParty={Boolean(isGlobalAdmin && activePartyId)}
           soundPrefs={soundPrefs}
+          globalChatMessages={globalChatMessages}
+          onSendGlobalChat={handleSendGlobalChatMessage}
+          onDeleteGlobalChat={handleDeleteGlobalChatMessage}
+          onOpenPlayerProfile={openPlayerProfile}
           onToggleSound={handleToggleSound}
           onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
           onOpenBackground={() => openPersonalModal('bg')}
@@ -4509,6 +4796,7 @@ export default function App() {
           onClose={() => setAccountModalOpen(false)}
           onNotify={showToast}
         />
+        {playerProfileModalEl}
         <HomeBackgroundModal
           open={homeBgModalOpen}
           config={homeConfig}
@@ -4545,6 +4833,13 @@ export default function App() {
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
           onCompleteDisplay={() => setActiveSkillCheck(null)}
+        />
+        <TugOfWarOverlay
+          duel={activeTugDuel}
+          currentUserId={user?.uid ?? null}
+          onSendTaps={handleSendTugTaps}
+          onResolveDuelParticipant={handleResolveTugDuelParticipant}
+          onCompleteDisplay={() => setActiveTugDuel(null)}
         />
         <SkillCheckBroadcastBanner
           results={broadcastSkillResults}
@@ -5037,12 +5332,16 @@ export default function App() {
               onTriggerSkillCheck={
                 isGlobalAdmin ? handleTriggerSkillCheck : undefined
               }
+              onTriggerTugDuel={
+                isGlobalAdmin ? handleTriggerTugDuel : undefined
+              }
               onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
               onOpenLobbyPreview={() => setPreviewLobby(true)}
               onInvitePlayers={() => void handleInvitePlayers()}
               onOpenPartyModal={() => setPartyModalOpen(true)}
               onCloseSession={isGlobalAdmin ? () => void handleCloseSession() : undefined}
               onReopenSession={isGlobalAdmin ? () => void handleReopenSession() : undefined}
+              onOpenPlayerProfile={openPlayerProfile}
             />
           )}
 
@@ -5379,10 +5678,20 @@ export default function App() {
         onNotify={showToast}
       />
 
+      {playerProfileModalEl}
+
       <SkillCheckOverlay
         activeCheck={activeSkillCheck}
         onResolve={handleResolveSkillCheck}
         onCompleteDisplay={() => setActiveSkillCheck(null)}
+      />
+
+      <TugOfWarOverlay
+        duel={activeTugDuel}
+        currentUserId={user?.uid ?? null}
+        onSendTaps={handleSendTugTaps}
+        onResolveDuelParticipant={handleResolveTugDuelParticipant}
+        onCompleteDisplay={() => setActiveTugDuel(null)}
       />
 
       <SkillCheckBroadcastBanner

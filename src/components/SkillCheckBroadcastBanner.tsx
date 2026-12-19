@@ -15,6 +15,9 @@ const FORMAT_LABELS: Record<SkillCheckFormat, string> = {
   needle: 'Ponteiro',
   tap: 'Alvo Rápido',
   shrink: 'Círculo',
+  mash: 'Encher Barra',
+  pressure: 'Manter na Linha',
+  tug: 'Cabo de Guerra',
 };
 
 export function SkillCheckBroadcastBanner({

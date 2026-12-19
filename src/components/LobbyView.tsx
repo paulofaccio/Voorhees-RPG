@@ -30,6 +30,7 @@ import {
   Sparkles,
   Star,
   StopCircle,
+  Swords,
   Trash2,
   Users,
   Utensils,
@@ -131,6 +132,14 @@ interface LobbyViewProps {
       prompt: string;
     }>,
   ) => Promise<void>;
+  onTriggerTugDuel?: (duel: {
+    playerAUid: string;
+    playerAName: string;
+    playerBUid: string;
+    playerBName: string;
+    speed: SkillCheckSpeed;
+    prompt: string;
+  }) => Promise<void>;
   onTestSkillCheck?: (
     mode: SkillCheckModeSetting,
     prompt: string,
@@ -139,6 +148,7 @@ interface LobbyViewProps {
   onGrantDiceTurn?: (viewer: LiveViewer) => void;
   onEndDiceTurn?: () => void;
   onRemoveViewer?: (viewer: LiveViewer) => void | Promise<void>;
+  onOpenPlayerProfile?: (uid: string, fallbackName: string) => void;
   onExit: () => void;
 }
 
@@ -702,14 +712,18 @@ export function LobbyView({
   onAdjustCharacterEconomy,
   onUpdateSkillCheckConfig,
   onTriggerSkillCheck,
+  onTriggerTugDuel,
   onTestSkillCheck,
   onGrantDiceTurn,
   onEndDiceTurn,
   onRemoveViewer,
+  onOpenPlayerProfile,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
   const [scBusy, setScBusy] = useState(false);
+  const [tugPlayerAUid, setTugPlayerAUid] = useState('');
+  const [tugPlayerBUid, setTugPlayerBUid] = useState('');
   const [timerBusy, setTimerBusy] = useState(false);
   const [removingViewerId, setRemovingViewerId] = useState<string | null>(null);
   const [showSkillCheckHistory, setShowSkillCheckHistory] = useState(true);
@@ -1241,7 +1255,7 @@ export function LobbyView({
         )}
 
         {/* Admin-Only Skill Check Control Panel */}
-        {isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTestSkillCheck) && (() => {
+        {isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTriggerTugDuel || onTestSkillCheck) && (() => {
           const targetMap = new Map<string, string>();
           viewers.forEach((v) => {
             if (v.viewerId) targetMap.set(v.viewerId, v.displayName || 'Jogador');
@@ -1266,6 +1280,17 @@ export function LobbyView({
                 : [];
           const activeSpeed: SkillCheckSpeed = skillCheckConfig.speed || 'normal';
           const activeSpeedMeta = SKILL_CHECK_SPEED_META[activeSpeed];
+          const isTugMode = skillCheckConfig.mode === 'tug';
+          const resolvedTugAUid = eligibleTargets.some((t) => t.uid === tugPlayerAUid)
+            ? tugPlayerAUid
+            : (eligibleTargets[0]?.uid ?? '');
+          const resolvedTugBUid = eligibleTargets.some(
+            (t) => t.uid === tugPlayerBUid && t.uid !== resolvedTugAUid,
+          )
+            ? tugPlayerBUid
+            : (eligibleTargets.find((t) => t.uid !== resolvedTugAUid)?.uid ?? '');
+          const tugPlayerA = eligibleTargets.find((t) => t.uid === resolvedTugAUid) ?? null;
+          const tugPlayerB = eligibleTargets.find((t) => t.uid === resolvedTugBUid) ?? null;
 
           const toggleTargetUid = async (uid: string) => {
             if (!onUpdateSkillCheckConfig) return;
@@ -1297,14 +1322,20 @@ export function LobbyView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
-                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    {isTugMode ? (
+                      <Swords className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                    )}
                   </span>
                   <div>
                     <h2 className="text-xs font-bold uppercase tracking-wider text-amber-200">
                       Skill Check (Admin) · {activeSpeedMeta.label}
                     </h2>
                     <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
-                      Escolha o formato, a velocidade e quem precisa acertar.
+                      {isTugMode
+                        ? 'Escolha 2 jogadores para o duelo. Todos da mesa veem ao vivo.'
+                        : 'Escolha o formato, a velocidade e quem precisa acertar.'}
                     </p>
                   </div>
                 </div>
@@ -1341,6 +1372,9 @@ export function LobbyView({
                     { id: 'needle', label: 'Ponteiro' },
                     { id: 'tap', label: 'Alvo Rápido' },
                     { id: 'shrink', label: 'Círculo' },
+                    { id: 'mash', label: 'Encher Barra' },
+                    { id: 'pressure', label: 'Manter na Linha' },
+                    { id: 'tug', label: 'Cabo de Guerra' },
                     { id: 'random', label: 'Aleatório' },
                   ] as { id: SkillCheckModeSetting; label: string }[]
                 ).map((opt) => {
@@ -1430,81 +1464,185 @@ export function LobbyView({
                 })}
               </div>
 
-              {/* Multi-player target selection */}
-              {onUpdateSkillCheckConfig && (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span style={{ color: 'var(--theme-text-muted)' }}>
-                      Quem recebe a Skill Check:
+              {/* Target selection OR 2-Duelist selector for Cabo de Guerra */}
+              {isTugMode ? (
+                <div className="theme-card-inset p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-bold text-amber-200">
+                      <Swords className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                      Duelistas do Cabo de Guerra
                     </span>
-                    <span className="font-semibold text-amber-200 truncate max-w-[220px]">
-                      {selectedUids.length === 0
-                        ? 'Todos os jogadores'
-                        : skillCheckConfig.targetName}
-                    </span>
+                    {tugPlayerA && tugPlayerB && (
+                      <span className="font-semibold text-zinc-200 truncate max-w-[260px]">
+                        {tugPlayerA.name} × {tugPlayerB.name}
+                      </span>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      disabled={scBusy}
-                      onClick={async () => {
-                        setScBusy(true);
-                        try {
-                          await onUpdateSkillCheckConfig({
-                            targetUid: '',
-                            targetUids: [],
-                            targetName: 'Todos os jogadores',
-                          });
-                        } finally {
-                          setScBusy(false);
-                        }
-                      }}
-                      className="touch-btn h-9 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold"
-                      style={
-                        selectedUids.length === 0
-                          ? {
-                              backgroundColor: 'var(--theme-accent)',
-                              borderColor: 'var(--theme-accent)',
-                              color: 'var(--theme-accent-contrast)',
-                            }
-                          : {
-                              backgroundColor: 'var(--theme-surface-inset)',
-                              borderColor: 'var(--theme-border)',
-                              color: 'var(--theme-text-muted)',
-                            }
-                      }
-                    >
-                      Todos os jogadores
-                    </button>
-                    {eligibleTargets.map((target) => {
-                      const checked = selectedUids.includes(target.uid);
-                      return (
-                        <button
-                          key={target.uid}
-                          type="button"
-                          disabled={scBusy}
-                          onClick={() => void toggleTargetUid(target.uid)}
-                          className="touch-btn h-9 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold max-w-[180px] truncate"
-                          style={
-                            checked
-                              ? {
-                                  backgroundColor: 'rgba(16, 185, 129, 0.24)',
-                                  borderColor: 'rgba(52, 211, 153, 0.7)',
-                                  color: '#ecfdf5',
+
+                  {eligibleTargets.length < 2 ? (
+                    <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                      Aguardando pelo menos 2 jogadores entrarem na mesa para o duelo ao vivo (você ainda pode clicar em Testar na minha tela contra o Bot).
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                          Jogador 1 (Esquerda)
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {eligibleTargets.map((target) => {
+                            const selected = target.uid === resolvedTugAUid;
+                            return (
+                              <button
+                                key={`tug-a-${target.uid}`}
+                                type="button"
+                                disabled={scBusy}
+                                onClick={() => {
+                                  if (target.uid === resolvedTugBUid) {
+                                    setTugPlayerBUid(resolvedTugAUid);
+                                  }
+                                  setTugPlayerAUid(target.uid);
+                                }}
+                                className="touch-btn h-8 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold max-w-[160px] truncate"
+                                style={
+                                  selected
+                                    ? {
+                                        backgroundColor: 'rgba(245, 158, 11, 0.28)',
+                                        borderColor: 'rgba(251, 191, 36, 0.8)',
+                                        color: '#fef3c7',
+                                      }
+                                    : {
+                                        backgroundColor: 'var(--theme-surface-inset)',
+                                        borderColor: 'var(--theme-border)',
+                                        color: 'var(--theme-text-muted)',
+                                      }
                                 }
-                              : {
-                                  backgroundColor: 'var(--theme-surface-inset)',
-                                  borderColor: 'var(--theme-border)',
-                                  color: 'var(--theme-text-muted)',
+                              >
+                                {target.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                          Jogador 2 (Direita)
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {eligibleTargets.map((target) => {
+                            const selected = target.uid === resolvedTugBUid;
+                            return (
+                              <button
+                                key={`tug-b-${target.uid}`}
+                                type="button"
+                                disabled={scBusy}
+                                onClick={() => {
+                                  if (target.uid === resolvedTugAUid) {
+                                    setTugPlayerAUid(resolvedTugBUid);
+                                  }
+                                  setTugPlayerBUid(target.uid);
+                                }}
+                                className="touch-btn h-8 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold max-w-[160px] truncate"
+                                style={
+                                  selected
+                                    ? {
+                                        backgroundColor: 'rgba(16, 185, 129, 0.24)',
+                                        borderColor: 'rgba(52, 211, 153, 0.8)',
+                                        color: '#d1fae5',
+                                      }
+                                    : {
+                                        backgroundColor: 'var(--theme-surface-inset)',
+                                        borderColor: 'var(--theme-border)',
+                                        color: 'var(--theme-text-muted)',
+                                      }
                                 }
-                          }
-                        >
-                          {target.name}
-                        </button>
-                      );
-                    })}
-                  </div>
+                              >
+                                {target.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
+              ) : (
+                onUpdateSkillCheckConfig && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span style={{ color: 'var(--theme-text-muted)' }}>
+                        Quem recebe a Skill Check:
+                      </span>
+                      <span className="font-semibold text-amber-200 truncate max-w-[220px]">
+                        {selectedUids.length === 0
+                          ? 'Todos os jogadores'
+                          : skillCheckConfig.targetName}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={scBusy}
+                        onClick={async () => {
+                          setScBusy(true);
+                          try {
+                            await onUpdateSkillCheckConfig({
+                              targetUid: '',
+                              targetUids: [],
+                              targetName: 'Todos os jogadores',
+                            });
+                          } finally {
+                            setScBusy(false);
+                          }
+                        }}
+                        className="touch-btn h-9 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold"
+                        style={
+                          selectedUids.length === 0
+                            ? {
+                                backgroundColor: 'var(--theme-accent)',
+                                borderColor: 'var(--theme-accent)',
+                                color: 'var(--theme-accent-contrast)',
+                              }
+                            : {
+                                backgroundColor: 'var(--theme-surface-inset)',
+                                borderColor: 'var(--theme-border)',
+                                color: 'var(--theme-text-muted)',
+                              }
+                        }
+                      >
+                        Todos os jogadores
+                      </button>
+                      {eligibleTargets.map((target) => {
+                        const checked = selectedUids.includes(target.uid);
+                        return (
+                          <button
+                            key={target.uid}
+                            type="button"
+                            disabled={scBusy}
+                            onClick={() => void toggleTargetUid(target.uid)}
+                            className="touch-btn h-9 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold max-w-[180px] truncate"
+                            style={
+                              checked
+                                ? {
+                                    backgroundColor: 'rgba(16, 185, 129, 0.24)',
+                                    borderColor: 'rgba(52, 211, 153, 0.7)',
+                                    color: '#ecfdf5',
+                                  }
+                                : {
+                                    backgroundColor: 'var(--theme-surface-inset)',
+                                    borderColor: 'var(--theme-border)',
+                                    color: 'var(--theme-text-muted)',
+                                  }
+                            }
+                          >
+                            {target.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )
               )}
 
               <input
@@ -1512,7 +1650,11 @@ export function LobbyView({
                 maxLength={60}
                 value={scPromptDraft}
                 onChange={(e) => setScPromptDraft(e.target.value)}
-                placeholder="Título (ex: Esquive do ataque!)"
+                placeholder={
+                  isTugMode
+                    ? 'Título do duelo (ex: Disputa de Força!)'
+                    : 'Título (ex: Esquive do ataque!)'
+                }
                 className="theme-input h-9 w-full px-3 text-xs"
               />
 
@@ -1523,7 +1665,8 @@ export function LobbyView({
                     onClick={() =>
                       onTestSkillCheck(
                         skillCheckConfig.mode,
-                        scPromptDraft.trim() || 'Teste de Reflexo!',
+                        scPromptDraft.trim() ||
+                          (isTugMode ? 'Cabo de Guerra!' : 'Teste de Reflexo!'),
                         activeSpeed,
                       )
                     }
@@ -1533,27 +1676,59 @@ export function LobbyView({
                     Testar na minha tela
                   </button>
                 )}
-                {onTriggerSkillCheck && (
-                  <button
-                    type="button"
-                    disabled={scBusy}
-                    onClick={async () => {
-                      setScBusy(true);
-                      try {
-                        await onTriggerSkillCheck({
-                          prompt: scPromptDraft.trim() || 'Teste de Reflexo!',
-                          speed: activeSpeed,
-                        });
-                      } finally {
-                        setScBusy(false);
-                      }
-                    }}
-                    className="touch-btn flex h-9 whitespace-nowrap items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-amber-500 px-4 text-xs font-bold text-zinc-950 tabular-nums"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    Disparar Skill Check ({activeSpeedMeta.shortLabel})
-                  </button>
-                )}
+                {isTugMode
+                  ? onTriggerTugDuel && (
+                      <button
+                        type="button"
+                        disabled={
+                          scBusy ||
+                          !tugPlayerA ||
+                          !tugPlayerB ||
+                          tugPlayerA.uid === tugPlayerB.uid
+                        }
+                        onClick={async () => {
+                          if (!tugPlayerA || !tugPlayerB) return;
+                          setScBusy(true);
+                          try {
+                            await onTriggerTugDuel({
+                              playerAUid: tugPlayerA.uid,
+                              playerAName: tugPlayerA.name,
+                              playerBUid: tugPlayerB.uid,
+                              playerBName: tugPlayerB.name,
+                              speed: activeSpeed,
+                              prompt: scPromptDraft.trim() || 'Cabo de Guerra!',
+                            });
+                          } finally {
+                            setScBusy(false);
+                          }
+                        }}
+                        className="touch-btn flex h-9 whitespace-nowrap items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-amber-500 px-4 text-xs font-bold text-zinc-950 tabular-nums disabled:opacity-50"
+                      >
+                        <Swords className="h-3.5 w-3.5" />
+                        Iniciar Duelo ({activeSpeedMeta.shortLabel})
+                      </button>
+                    )
+                  : onTriggerSkillCheck && (
+                      <button
+                        type="button"
+                        disabled={scBusy}
+                        onClick={async () => {
+                          setScBusy(true);
+                          try {
+                            await onTriggerSkillCheck({
+                              prompt: scPromptDraft.trim() || 'Teste de Reflexo!',
+                              speed: activeSpeed,
+                            });
+                          } finally {
+                            setScBusy(false);
+                          }
+                        }}
+                        className="touch-btn flex h-9 whitespace-nowrap items-center gap-1.5 rounded-[var(--theme-radius-sm)] bg-amber-500 px-4 text-xs font-bold text-zinc-950 tabular-nums"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        Disparar Skill Check ({activeSpeedMeta.shortLabel})
+                      </button>
+                    )}
               </div>
             </section>
           );
@@ -1728,29 +1903,64 @@ export function LobbyView({
                         : undefined
                     }
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] sm:text-[11px] font-bold"
-                        style={{
-                          backgroundColor: isTurn
-                            ? '#f59e0b'
-                            : 'var(--theme-accent-soft)',
-                          color: isTurn ? '#111827' : 'var(--theme-accent-text)',
-                        }}
+                    {onOpenPlayerProfile ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPlayerProfile(v.viewerId, v.displayName)}
+                        title={`Ver perfil de ${v.displayName}`}
+                        className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-85 cursor-pointer"
                       >
-                        {v.seatNumber ?? '?'}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-[11px] sm:text-xs font-semibold" style={{ color: 'var(--theme-text)' }}>
-                          {v.displayName}
-                        </p>
-                        {isTurn && (
-                          <p className="text-[10px] text-amber-300 truncate">
-                            {isWaitingRoll ? 'Pode jogar' : hasRolled ? 'Já rolou' : ''}
+                        <span
+                          className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] sm:text-[11px] font-bold"
+                          style={{
+                            backgroundColor: isTurn
+                              ? '#f59e0b'
+                              : 'var(--theme-accent-soft)',
+                            color: isTurn ? '#111827' : 'var(--theme-accent-text)',
+                          }}
+                        >
+                          {v.seatNumber ?? '?'}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[11px] sm:text-xs font-semibold underline decoration-white/20 underline-offset-2" style={{ color: 'var(--theme-text)' }}>
+                            {v.displayName}
                           </p>
-                        )}
+                          <p className="text-[10px] truncate" style={{ color: isTurn ? '#fcd34d' : 'var(--theme-text-muted)' }}>
+                            {isTurn
+                              ? isWaitingRoll
+                                ? 'Pode jogar'
+                                : hasRolled
+                                  ? 'Já rolou'
+                                  : 'Ver perfil'
+                              : 'Ver perfil'}
+                          </p>
+                        </div>
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="flex h-5 w-5 sm:h-6 sm:w-6 shrink-0 items-center justify-center rounded-full font-mono text-[10px] sm:text-[11px] font-bold"
+                          style={{
+                            backgroundColor: isTurn
+                              ? '#f59e0b'
+                              : 'var(--theme-accent-soft)',
+                            color: isTurn ? '#111827' : 'var(--theme-accent-text)',
+                          }}
+                        >
+                          {v.seatNumber ?? '?'}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[11px] sm:text-xs font-semibold" style={{ color: 'var(--theme-text)' }}>
+                            {v.displayName}
+                          </p>
+                          {isTurn && (
+                            <p className="text-[10px] text-amber-300 truncate">
+                              {isWaitingRoll ? 'Pode jogar' : hasRolled ? 'Já rolou' : ''}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {isGlobalAdmin && (onGrantDiceTurn || onRemoveViewer) && (
                       <div className="flex flex-wrap items-center gap-1 shrink-0">

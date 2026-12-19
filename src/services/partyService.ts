@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -153,6 +154,11 @@ export interface UserPresenceProfile {
   statusText: string;
   avatarPhotoUrl?: string;
   bio?: string;
+  accentColor?: string;
+  bannerColor?: string;
+  bannerImage?: string;
+  profileTitle?: string;
+  characterClass?: string;
   lastSeen?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -2462,31 +2468,67 @@ export function subscribeToMyUserProfile(
   );
 }
 
+export function safeHexColorOptional(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : '';
+}
+
 export async function upsertMyPresence(
   displayName: string,
   isOnline: boolean,
   statusText: string,
-  profilePatch?: { avatarPhotoUrl?: string; bio?: string },
+  profilePatch?: {
+    avatarPhotoUrl?: string;
+    bio?: string;
+    statusText?: string;
+    accentColor?: string;
+    bannerColor?: string;
+    bannerImage?: string;
+    profileTitle?: string;
+    characterClass?: string;
+  },
 ): Promise<string | null> {
   const user = auth.currentUser;
   if (!user) return null;
   const code = getFriendCodeForUid(user.uid);
   const safeName = (displayName || user.displayName || 'Jogador').trim().slice(0, 60) || 'Jogador';
-  const safeStatus = statusText.trim().slice(0, 80) || (isOnline ? 'Online' : 'Offline');
+  const fallbackStatus = statusText.trim().slice(0, 80) || (isOnline ? 'Online' : 'Offline');
   try {
     let existingPhoto = '';
     let existingBio = '';
-    if (
+    let existingStatus = '';
+    let existingAccent = '';
+    let existingBannerColor = '';
+    let existingBannerImage = '';
+    let existingTitle = '';
+    let existingClass = '';
+
+    const needsExistingRead =
       profilePatch?.avatarPhotoUrl === undefined ||
-      profilePatch?.bio === undefined
-    ) {
+      profilePatch?.bio === undefined ||
+      profilePatch?.statusText === undefined ||
+      profilePatch?.accentColor === undefined ||
+      profilePatch?.bannerColor === undefined ||
+      profilePatch?.bannerImage === undefined ||
+      profilePatch?.profileTitle === undefined ||
+      profilePatch?.characterClass === undefined;
+
+    if (needsExistingRead) {
       const existingSnap = await getDoc(doc(db, 'users', user.uid)).catch(() => null);
       if (existingSnap?.exists()) {
         const data = existingSnap.data() as Partial<UserPresenceProfile>;
         existingPhoto = safeProfilePhotoUrl(data.avatarPhotoUrl);
         existingBio = typeof data.bio === 'string' ? data.bio.slice(0, 160) : '';
+        existingStatus = typeof data.statusText === 'string' ? data.statusText.trim().slice(0, 80) : '';
+        existingAccent = safeHexColorOptional(data.accentColor);
+        existingBannerColor = safeHexColorOptional(data.bannerColor);
+        existingBannerImage = safeProfilePhotoUrl(data.bannerImage);
+        existingTitle = typeof data.profileTitle === 'string' ? data.profileTitle.slice(0, 40) : '';
+        existingClass = typeof data.characterClass === 'string' ? data.characterClass.slice(0, 32) : '';
       }
     }
+
     const finalPhoto =
       profilePatch?.avatarPhotoUrl !== undefined
         ? safeProfilePhotoUrl(profilePatch.avatarPhotoUrl)
@@ -2495,6 +2537,32 @@ export async function upsertMyPresence(
       profilePatch?.bio !== undefined
         ? profilePatch.bio.trim().slice(0, 160)
         : existingBio;
+    const finalStatus =
+      profilePatch?.statusText !== undefined
+        ? profilePatch.statusText.trim().slice(0, 80) || 'Online'
+        : existingStatus && existingStatus !== 'Online' && existingStatus !== 'Offline'
+          ? existingStatus
+          : fallbackStatus;
+    const finalAccent =
+      profilePatch?.accentColor !== undefined
+        ? safeHexColorOptional(profilePatch.accentColor)
+        : existingAccent;
+    const finalBannerColor =
+      profilePatch?.bannerColor !== undefined
+        ? safeHexColorOptional(profilePatch.bannerColor)
+        : existingBannerColor;
+    const finalBannerImage =
+      profilePatch?.bannerImage !== undefined
+        ? safeProfilePhotoUrl(profilePatch.bannerImage)
+        : existingBannerImage;
+    const finalTitle =
+      profilePatch?.profileTitle !== undefined
+        ? profilePatch.profileTitle.trim().slice(0, 40)
+        : existingTitle;
+    const finalClass =
+      profilePatch?.characterClass !== undefined
+        ? profilePatch.characterClass.trim().slice(0, 32)
+        : existingClass;
 
     const batch = writeBatch(db);
     batch.set(doc(db, 'users', user.uid), {
@@ -2502,9 +2570,14 @@ export async function upsertMyPresence(
       displayName: safeName,
       friendCode: code,
       isOnline,
-      statusText: safeStatus,
+      statusText: finalStatus,
       avatarPhotoUrl: finalPhoto,
       bio: finalBio,
+      accentColor: finalAccent,
+      bannerColor: finalBannerColor,
+      bannerImage: finalBannerImage,
+      profileTitle: finalTitle,
+      characterClass: finalClass,
       lastSeen: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2518,6 +2591,50 @@ export async function upsertMyPresence(
     return code;
   } catch {
     return code;
+  }
+}
+
+export async function sendFriendRequestByUid(
+  targetUidRaw: string,
+  targetNameRaw: string,
+  myDisplayName: string,
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Entre na sua conta para adicionar amigos.');
+  const targetUid = sanitizeRemoteId(targetUidRaw);
+  if (!targetUid || targetUid === user.uid) {
+    throw new Error('Não é possível enviar pedido para você mesmo.');
+  }
+  const targetName = (targetNameRaw || 'Jogador').trim().slice(0, 60) || 'Jogador';
+  const myCode = getFriendCodeForUid(user.uid);
+  const pairA = [user.uid, targetUid].sort();
+  const requestId = `${pairA[0]}__${pairA[1]}`.slice(0, 120);
+
+  const existingSnap = await getDoc(doc(db, 'friendRequests', requestId));
+  if (existingSnap.exists()) {
+    const data = existingSnap.data() as FriendRequestDoc;
+    if (data.status === 'accepted') {
+      throw new Error(`${targetName} já está na sua lista de amigos!`);
+    }
+    throw new Error('Já existe um pedido de amizade pendente com esse jogador.');
+  }
+
+  const path = `friendRequests/${requestId}`;
+  try {
+    await setDoc(doc(db, 'friendRequests', requestId), {
+      id: requestId,
+      fromUid: user.uid,
+      fromName: (myDisplayName || user.displayName || 'Jogador').trim().slice(0, 60) || 'Jogador',
+      fromCode: myCode,
+      toUid: targetUid,
+      toName: targetName,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return targetName;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
@@ -2545,34 +2662,7 @@ export async function sendFriendRequestByCode(
     throw new Error('Esse já é o seu próprio perfil.');
   }
 
-  const pairA = [user.uid, target.uid].sort();
-  const requestId = `${pairA[0]}__${pairA[1]}`.slice(0, 120);
-  const existingSnap = await getDoc(doc(db, 'friendRequests', requestId));
-  if (existingSnap.exists()) {
-    const data = existingSnap.data() as FriendRequestDoc;
-    if (data.status === 'accepted') {
-      throw new Error(`${target.displayName} já está na sua lista de amigos!`);
-    }
-    throw new Error('Já existe um pedido pendente com esse jogador.');
-  }
-
-  const path = `friendRequests/${requestId}`;
-  try {
-    await setDoc(doc(db, 'friendRequests', requestId), {
-      id: requestId,
-      fromUid: user.uid,
-      fromName: (myDisplayName || user.displayName || 'Jogador').trim().slice(0, 60),
-      fromCode: myCode,
-      toUid: target.uid,
-      toName: (target.displayName || 'Jogador').trim().slice(0, 60),
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return target.displayName;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  return sendFriendRequestByUid(target.uid, target.displayName, myDisplayName);
 }
 
 export async function acceptFriendRequest(requestId: string): Promise<void> {
@@ -2847,7 +2937,7 @@ export function subscribeToDirectMessages(
 // Live 2-Second Skill Check System (Admin-Only Trigger + Lobby Results)
 // ============================================================================
 
-export type SkillCheckFormat = 'needle' | 'tap' | 'shrink';
+export type SkillCheckFormat = 'needle' | 'tap' | 'shrink' | 'mash' | 'pressure' | 'tug';
 export type SkillCheckModeSetting = SkillCheckFormat | 'random';
 export type SkillCheckSpeed = 'normal' | 'fast' | 'extreme';
 
@@ -2860,6 +2950,11 @@ export const SKILL_CHECK_SPEED_META: Record<
     needleZoneDeg: number;
     shrinkTolerance: number;
     tapSizePx: number;
+    mashDurationMs: number;
+    mashTargetTaps: number;
+    pressureDurationMs: number;
+    pressureDecayPerSec: number;
+    tugDurationMs: number;
   }
 > = {
   normal: {
@@ -2869,6 +2964,11 @@ export const SKILL_CHECK_SPEED_META: Record<
     needleZoneDeg: 58,
     shrinkTolerance: 13,
     tapSizePx: 112,
+    mashDurationMs: 5000,
+    mashTargetTaps: 16,
+    pressureDurationMs: 5500,
+    pressureDecayPerSec: 34,
+    tugDurationMs: 8500,
   },
   fast: {
     label: 'Rápida (1,2s)',
@@ -2877,6 +2977,11 @@ export const SKILL_CHECK_SPEED_META: Record<
     needleZoneDeg: 38,
     shrinkTolerance: 9,
     tapSizePx: 88,
+    mashDurationMs: 4200,
+    mashTargetTaps: 19,
+    pressureDurationMs: 4800,
+    pressureDecayPerSec: 46,
+    tugDurationMs: 6500,
   },
   extreme: {
     label: 'Extrema (0,8s)',
@@ -2885,6 +2990,11 @@ export const SKILL_CHECK_SPEED_META: Record<
     needleZoneDeg: 24,
     shrinkTolerance: 6,
     tapSizePx: 68,
+    mashDurationMs: 3400,
+    mashTargetTaps: 22,
+    pressureDurationMs: 4200,
+    pressureDecayPerSec: 60,
+    tugDurationMs: 5000,
   },
 };
 
@@ -2898,6 +3008,23 @@ export interface SkillCheckConfigDoc {
   speed: SkillCheckSpeed;
   prompt: string;
   seq: number;
+  updatedAt?: Timestamp;
+}
+
+export interface TugDuelDoc {
+  partyId: string;
+  seq: number;
+  speed: SkillCheckSpeed;
+  prompt: string;
+  playerAUid: string;
+  playerAName: string;
+  playerBUid: string;
+  playerBName: string;
+  tapsA: number;
+  tapsB: number;
+  durationMs: number;
+  endsAtMs: number;
+  active: boolean;
   updatedAt?: Timestamp;
 }
 
@@ -2926,8 +3053,9 @@ export interface SkillCheckResultDoc {
   createdAt?: Timestamp;
 }
 
-const VALID_SKILL_FORMATS: SkillCheckFormat[] = ['needle', 'tap', 'shrink'];
-const VALID_SKILL_MODE_SETTINGS: SkillCheckModeSetting[] = ['needle', 'tap', 'shrink', 'random'];
+const VALID_SKILL_FORMATS: SkillCheckFormat[] = ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug'];
+const VALID_SKILL_SOLO_FORMATS: SkillCheckFormat[] = ['needle', 'tap', 'shrink', 'mash', 'pressure'];
+const VALID_SKILL_MODE_SETTINGS: SkillCheckModeSetting[] = ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug', 'random'];
 const VALID_SKILL_SPEEDS: SkillCheckSpeed[] = ['normal', 'fast', 'extreme'];
 
 function normalizeSkillCheckSpeed(speed?: unknown): SkillCheckSpeed {
@@ -2955,7 +3083,7 @@ function sanitizeTargetUids(uids?: unknown[]): string[] {
 
 function resolveSkillCheckActiveMode(mode: SkillCheckModeSetting): SkillCheckFormat {
   if (mode === 'random') {
-    return VALID_SKILL_FORMATS[Math.floor(Math.random() * VALID_SKILL_FORMATS.length)];
+    return VALID_SKILL_SOLO_FORMATS[Math.floor(Math.random() * VALID_SKILL_SOLO_FORMATS.length)];
   }
   return VALID_SKILL_FORMATS.includes(mode) ? mode : 'needle';
 }
@@ -3247,13 +3375,230 @@ export async function submitSkillCheckResult(
       mode: VALID_SKILL_FORMATS.includes(payload.mode) ? payload.mode : 'needle',
       speed: normalizeSkillCheckSpeed(payload.speed),
       passed: Boolean(payload.passed),
-      reactionMs: clamp(Math.round(payload.reactionMs), 0, 5000),
+      reactionMs: clamp(Math.round(payload.reactionMs), 0, 20000),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
+
+export function subscribeToTugDuel(
+  partyId: string,
+  onDuel: (duel: TugDuelDoc | null) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!isValidPartyCode(partyId)) {
+    onDuel(null);
+    return () => {};
+  }
+  const path = `parties/${partyId}/skillCheck/duel`;
+  return onSnapshot(
+    doc(db, 'parties', partyId, 'skillCheck', 'duel'),
+    (snap) => {
+      if (!snap.exists()) {
+        onDuel(null);
+        return;
+      }
+      const raw = snap.data() as Partial<TugDuelDoc>;
+      if (!raw.playerAUid || !raw.playerBUid || !raw.seq) {
+        onDuel(null);
+        return;
+      }
+      onDuel({
+        partyId,
+        seq: clamp(raw.seq ?? 1, 1, 1000000),
+        speed: normalizeSkillCheckSpeed(raw.speed),
+        prompt: typeof raw.prompt === 'string' ? raw.prompt.slice(0, 60) : 'Cabo de Guerra!',
+        playerAUid: raw.playerAUid,
+        playerAName: (raw.playerAName || 'Jogador 1').slice(0, 80),
+        playerBUid: raw.playerBUid,
+        playerBName: (raw.playerBName || 'Jogador 2').slice(0, 80),
+        tapsA: clamp(raw.tapsA ?? 0, 0, 10000),
+        tapsB: clamp(raw.tapsB ?? 0, 0, 10000),
+        durationMs: clamp(raw.durationMs ?? 8500, 2000, 20000),
+        endsAtMs: typeof raw.endsAtMs === 'number' && Number.isFinite(raw.endsAtMs) ? Math.max(0, Math.round(raw.endsAtMs)) : 0,
+        active: Boolean(raw.active),
+        updatedAt: raw.updatedAt,
+      });
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function triggerLiveTugDuel(
+  partyId: string,
+  payload: {
+    playerAUid: string;
+    playerAName: string;
+    playerBUid: string;
+    playerBName: string;
+    speed: SkillCheckSpeed;
+    prompt: string;
+    prevSeq: number;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode iniciar o Cabo de Guerra.');
+  }
+  if (!isValidPartyCode(partyId)) {
+    throw new Error('Abra o lobby ao vivo antes de iniciar o Cabo de Guerra.');
+  }
+  const safeA = sanitizeRemoteId(payload.playerAUid);
+  const safeB = sanitizeRemoteId(payload.playerBUid);
+  if (!safeA || !safeB || safeA === safeB) {
+    throw new Error('Escolha 2 jogadores diferentes para o Cabo de Guerra.');
+  }
+  const speed = normalizeSkillCheckSpeed(payload.speed);
+  const durationMs = SKILL_CHECK_SPEED_META[speed].tugDurationMs;
+  const nextSeq = clamp((payload.prevSeq ?? 0) + 1, 1, 1000000);
+  const endsAtMs = Date.now() + durationMs;
+  const path = `parties/${partyId}/skillCheck/duel`;
+  try {
+    await setDoc(doc(db, 'parties', partyId, 'skillCheck', 'duel'), {
+      partyId,
+      seq: nextSeq,
+      speed,
+      prompt: (payload.prompt || 'Cabo de Guerra!').trim().slice(0, 60) || 'Cabo de Guerra!',
+      playerAUid: safeA,
+      playerAName: (payload.playerAName || 'Jogador 1').trim().slice(0, 80) || 'Jogador 1',
+      playerBUid: safeB,
+      playerBName: (payload.playerBName || 'Jogador 2').trim().slice(0, 80) || 'Jogador 2',
+      tapsA: 0,
+      tapsB: 0,
+      durationMs,
+      endsAtMs,
+      active: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function incrementTugDuelTaps(
+  partyId: string,
+  side: 'A' | 'B',
+  delta: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isValidPartyCode(partyId)) return;
+  const safeDelta = clamp(Math.round(delta), 1, 30);
+  const field = side === 'A' ? 'tapsA' : 'tapsB';
+  await updateDoc(doc(db, 'parties', partyId, 'skillCheck', 'duel'), {
+    [field]: increment(safeDelta),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+// ============================================================================
+// Global Server Chat (Readable & Writable by All Signed-in Users on Home)
+// ============================================================================
+
+export interface GlobalChatMessageDoc {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderPhotoUrl: string;
+  senderTitle: string;
+  senderClass: string;
+  senderAccentColor: string;
+  isAdmin: boolean;
+  text: string;
+  createdAt?: Timestamp;
+}
+
+export function subscribeToGlobalChat(
+  onMessages: (messages: GlobalChatMessageDoc[]) => void,
+  onError?: (err: unknown) => void,
+  limitCount = 80,
+) {
+  const path = 'globalChat';
+  const q = query(
+    collection(db, 'globalChat'),
+    orderBy('createdAt', 'desc'),
+    limit(clamp(limitCount, 10, 120)),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as GlobalChatMessageDoc)
+        .reverse();
+      onMessages(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function sendGlobalChatMessage(payload: {
+  text: string;
+  senderName: string;
+  senderPhotoUrl?: string;
+  senderTitle?: string;
+  senderClass?: string;
+  senderAccentColor?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Entre na sua conta para conversar no bate-papo global.');
+  }
+  const cleanText = payload.text.trim().slice(0, 400);
+  if (!cleanText) return;
+  const messageId = sanitizeRemoteId(
+    `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const path = `globalChat/${messageId}`;
+  try {
+    await setDoc(doc(db, 'globalChat', messageId), {
+      id: messageId,
+      senderUid: user.uid,
+      senderName:
+        (payload.senderName || user.displayName || 'Jogador').trim().slice(0, 60) ||
+        'Jogador',
+      senderPhotoUrl: safeProfilePhotoUrl(payload.senderPhotoUrl),
+      senderTitle: (payload.senderTitle || '').trim().slice(0, 40),
+      senderClass: (payload.senderClass || '').trim().slice(0, 32),
+      senderAccentColor: safeHexColorOptional(payload.senderAccentColor),
+      isAdmin: isGlobalAdminUser(user),
+      text: cleanText,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteGlobalChatMessage(messageId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safeId = sanitizeRemoteId(messageId);
+  const path = `globalChat/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'globalChat', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+
 
 
 
