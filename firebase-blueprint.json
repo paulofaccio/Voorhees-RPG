@@ -974,6 +974,15 @@
           "type": "boolean",
           "description": "Optional live session open/closed flag shown on Home."
         },
+        "activeCidadeRoomId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional active Cidade Dorme room code published to Home."
+        },
+        "activeCidadeOpen": {
+          "type": "boolean",
+          "description": "Whether the active Cidade Dorme room is open for players to join."
+        },
         "updatedByName": {
           "type": "string",
           "minLength": 1,
@@ -1462,6 +1471,143 @@
         "text",
         "createdAt"
       ]
+    },
+    "CidadeRoom": {
+      "title": "CidadeRoom",
+      "description": "Public Cidade Dorme room state (phases, weather, editable role deck, public announcements, and end-game revealed roles).",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "phase": { "type": "string", "enum": ["lobby", "night", "dawn", "day", "voting", "hunter_shot", "ended"] },
+        "round": { "type": "integer" },
+        "dayWeather": { "type": "string", "enum": ["sunny", "rainy", "snowy"] },
+        "nightWeather": { "type": "string", "enum": ["clear", "rainy", "snowy"] },
+        "autoWeather": { "type": "boolean" },
+        "nightDurationSec": { "type": "integer" },
+        "dayDurationSec": { "type": "integer" },
+        "votingDurationSec": { "type": "integer" },
+        "phaseEndsAtMs": { "type": "integer" },
+        "timerPaused": { "type": "boolean" },
+        "pausedRemainingMs": { "type": "integer" },
+        "rolesConfig": { "type": "array" },
+        "psychopathTargetUid": { "type": "string", "maxLength": 128 },
+        "peaceDayRound": { "type": "integer" },
+        "voteManipulatedRound": { "type": "integer" },
+        "pendingHunterUid": { "type": "string", "maxLength": 128 },
+        "pendingHunterNextPhase": { "type": "string", "enum": ["", "day", "night"] },
+        "dawnSummary": { "type": "string", "maxLength": 400 },
+        "announcementLog": { "type": "array" },
+        "winnerTeam": { "type": "string", "enum": ["", "mafia", "civil", "neutral"] },
+        "winnerMessage": { "type": "string", "maxLength": 240 },
+        "revealedRoles": { "type": "array" },
+        "lobbyOpen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId", "hostUid", "hostName", "title", "phase", "round",
+        "dayWeather", "nightWeather", "autoWeather",
+        "nightDurationSec", "dayDurationSec", "votingDurationSec",
+        "phaseEndsAtMs", "timerPaused", "pausedRemainingMs",
+        "rolesConfig", "psychopathTargetUid", "peaceDayRound",
+        "voteManipulatedRound", "pendingHunterUid", "pendingHunterNextPhase",
+        "dawnSummary", "announcementLog", "winnerTeam", "winnerMessage",
+        "revealedRoles", "lobbyOpen", "createdAt", "updatedAt"
+      ]
+    },
+    "CidadePublicPlayer": {
+      "title": "CidadePublicPlayer",
+      "description": "Public participant card inside a Cidade Dorme room (zero secret role data until death or Mayor reveal).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarPhotoUrl": { "type": "string", "maxLength": 220000 },
+        "accentColor": { "type": "string", "maxLength": 7 },
+        "alive": { "type": "boolean" },
+        "disconnected": { "type": "boolean" },
+        "silencedRound": { "type": "integer" },
+        "voteTargetUid": { "type": "string", "maxLength": 128 },
+        "mayorRevealed": { "type": "boolean" },
+        "eliminatedReason": { "type": "string", "enum": ["", "night", "vote", "hunter", "psychopath", "poison", "companion", "quit", "spectator"] },
+        "eliminatedRound": { "type": "integer" },
+        "revealedRoleName": { "type": "string", "maxLength": 60 },
+        "revealedTeam": { "type": "string", "enum": ["", "mafia", "civil", "neutral"] },
+        "revealedIconKey": { "type": "string", "maxLength": 32 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "displayName", "avatarPhotoUrl", "accentColor", "alive",
+        "silencedRound", "voteTargetUid", "mayorRevealed",
+        "eliminatedReason", "eliminatedRound", "revealedRoleName", "revealedTeam",
+        "joinedAt", "updatedAt"
+      ]
+    },
+    "CidadePlayerSecret": {
+      "title": "CidadePlayerSecret",
+      "description": "Strictly isolated secret role, ability uses, night action selection, and private investigation report for a single player UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roleId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "roleName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "team": { "type": "string", "enum": ["mafia", "civil", "neutral"] },
+        "ability": { "type": "string", "maxLength": 32 },
+        "iconKey": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 240 },
+        "color": { "type": "string", "maxLength": 7 },
+        "nightActionRound": { "type": "integer" },
+        "nightActionKind": { "type": "string", "maxLength": 32 },
+        "nightTargetUid": { "type": "string", "maxLength": 128 },
+        "nightNumber": { "type": "integer" },
+        "psychoChallengeRound": { "type": "integer" },
+        "psychoGuess": { "type": "integer" },
+        "usedPoisonCandy": { "type": "boolean" },
+        "usedSilenceCandy": { "type": "boolean" },
+        "usedGuardKill": { "type": "boolean" },
+        "usedGuardProtect": { "type": "boolean" },
+        "usedMayorReveal": { "type": "boolean" },
+        "usedPeaceDayRound": { "type": "integer" },
+        "usedManipulateRound": { "type": "integer" },
+        "hunterShotRound": { "type": "integer" },
+        "hunterTargetUid": { "type": "string", "maxLength": 128 },
+        "nightReport": { "type": "string", "maxLength": 300 },
+        "nightReportRound": { "type": "integer" },
+        "mafiaAllies": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "roleId", "roleName", "team", "ability", "description", "color",
+        "nightActionRound", "nightActionKind", "nightTargetUid", "nightNumber",
+        "psychoChallengeRound", "psychoGuess",
+        "usedPoisonCandy", "usedSilenceCandy", "usedGuardKill", "usedGuardProtect",
+        "usedMayorReveal", "usedPeaceDayRound", "usedManipulateRound",
+        "hunterShotRound", "hunterTargetUid",
+        "nightReport", "nightReportRound", "mafiaAllies", "updatedAt"
+      ]
+    },
+    "CidadeChatMessage": {
+      "title": "CidadeChatMessage",
+      "description": "Immutable chat message inside a Cidade Dorme day or secret mafia night chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderPhotoUrl": { "type": "string", "maxLength": 220000 },
+        "senderAccentColor": { "type": "string", "maxLength": 7 },
+        "isAdmin": { "type": "boolean" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "senderUid", "senderName", "senderPhotoUrl", "senderAccentColor",
+        "isAdmin", "text", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -1548,6 +1694,26 @@
     "/globalChat/{messageId}": {
       "schema": { "$ref": "#/entities/GlobalChatMessage" },
       "description": "Global server chat room accessible to all signed-in players on Home."
+    },
+    "/cidadeRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CidadeRoom" },
+      "description": "Admin-hosted Cidade Dorme Edicao Guerra Civil room state."
+    },
+    "/cidadeRooms/{roomId}/players/{uid}": {
+      "schema": { "$ref": "#/entities/CidadePublicPlayer" },
+      "description": "Public joined players and voting targets in a Cidade Dorme room."
+    },
+    "/cidadeRooms/{roomId}/secrets/{uid}": {
+      "schema": { "$ref": "#/entities/CidadePlayerSecret" },
+      "description": "Private secret role and night choices readable only by that player UID and the Admin."
+    },
+    "/cidadeRooms/{roomId}/dayChat/{messageId}": {
+      "schema": { "$ref": "#/entities/CidadeChatMessage" },
+      "description": "General Day/Voting chat inside a Cidade Dorme room."
+    },
+    "/cidadeRooms/{roomId}/nightChat/{messageId}": {
+      "schema": { "$ref": "#/entities/CidadeChatMessage" },
+      "description": "Secret Mafia-only night chat inside a Cidade Dorme room."
     }
   }
 }

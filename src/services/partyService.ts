@@ -173,6 +173,8 @@ export interface HomeConfigDoc {
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
+  activeCidadeRoomId?: string;
+  activeCidadeOpen?: boolean;
   updatedByName: string;
   updatedAt?: Timestamp;
 }
@@ -185,6 +187,8 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   activePartyId: '',
   activePartyName: '',
   activeLobbyOpen: true,
+  activeCidadeRoomId: '',
+  activeCidadeOpen: false,
   updatedByName: 'Admin',
 };
 
@@ -2339,6 +2343,12 @@ export function subscribeToHomeConfig(
           typeof data.activePartyName === 'string' ? data.activePartyName.slice(0, 60) : '',
         activeLobbyOpen:
           typeof data.activeLobbyOpen === 'boolean' ? data.activeLobbyOpen : true,
+        activeCidadeRoomId:
+          typeof data.activeCidadeRoomId === 'string' && isValidPartyCode(data.activeCidadeRoomId)
+            ? data.activeCidadeRoomId
+            : '',
+        activeCidadeOpen:
+          typeof data.activeCidadeOpen === 'boolean' ? data.activeCidadeOpen : false,
         updatedByName:
           typeof data.updatedByName === 'string' && data.updatedByName.trim()
             ? data.updatedByName.slice(0, 80)
@@ -2366,6 +2376,8 @@ export async function updateHomeConfig(payload: {
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
+  activeCidadeRoomId?: string;
+  activeCidadeOpen?: boolean;
   updatedByName?: string;
 }): Promise<void> {
   const user = auth.currentUser;
@@ -2377,7 +2389,9 @@ export async function updateHomeConfig(payload: {
     let existingPartyId = '';
     let existingPartyName = '';
     let existingLobbyOpen = true;
-    if (payload.activePartyId === undefined) {
+    let existingCidadeRoomId = '';
+    let existingCidadeOpen = false;
+    if (payload.activePartyId === undefined || payload.activeCidadeRoomId === undefined) {
       const snap = await getDoc(doc(db, 'appConfig', 'home'));
       if (snap.exists()) {
         const prev = snap.data() as Partial<HomeConfigDoc>;
@@ -2389,6 +2403,12 @@ export async function updateHomeConfig(payload: {
           typeof prev.activePartyName === 'string' ? prev.activePartyName.slice(0, 60) : '';
         existingLobbyOpen =
           typeof prev.activeLobbyOpen === 'boolean' ? prev.activeLobbyOpen : true;
+        existingCidadeRoomId =
+          typeof prev.activeCidadeRoomId === 'string' && isValidPartyCode(prev.activeCidadeRoomId)
+            ? prev.activeCidadeRoomId
+            : '';
+        existingCidadeOpen =
+          typeof prev.activeCidadeOpen === 'boolean' ? prev.activeCidadeOpen : false;
       }
     }
     const nextPartyId =
@@ -2403,6 +2423,14 @@ export async function updateHomeConfig(payload: {
         : existingPartyName;
     const nextLobbyOpen =
       payload.activeLobbyOpen !== undefined ? payload.activeLobbyOpen : existingLobbyOpen;
+    const nextCidadeRoomId =
+      payload.activeCidadeRoomId !== undefined
+        ? isValidPartyCode(payload.activeCidadeRoomId)
+          ? payload.activeCidadeRoomId
+          : ''
+        : existingCidadeRoomId;
+    const nextCidadeOpen =
+      payload.activeCidadeOpen !== undefined ? payload.activeCidadeOpen : existingCidadeOpen;
 
     await setDoc(doc(db, 'appConfig', 'home'), {
       bgMode: payload.bgMode,
@@ -2412,6 +2440,8 @@ export async function updateHomeConfig(payload: {
       activePartyId: nextPartyId,
       activePartyName: nextPartyName,
       activeLobbyOpen: nextLobbyOpen,
+      activeCidadeRoomId: nextCidadeRoomId,
+      activeCidadeOpen: nextCidadeOpen,
       updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
       updatedAt: serverTimestamp(),
     });
@@ -2438,6 +2468,26 @@ export async function publishHomeActiveParty(payload: {
     activePartyId: payload.partyId,
     activePartyName: payload.partyName,
     activeLobbyOpen: payload.lobbyOpen,
+    updatedByName: payload.updatedByName || user.displayName || 'Admin',
+  });
+}
+
+export async function publishHomeActiveCidadeRoom(payload: {
+  roomId: string;
+  open: boolean;
+  currentConfig?: HomeConfigDoc;
+  updatedByName?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) return;
+  const base = payload.currentConfig ?? DEFAULT_HOME_CONFIG;
+  return updateHomeConfig({
+    bgMode: base.bgMode,
+    presetId: base.presetId,
+    bgImage: base.bgImage,
+    bgOverlay: base.bgOverlay,
+    activeCidadeRoomId: payload.roomId,
+    activeCidadeOpen: payload.open,
     updatedByName: payload.updatedByName || user.displayName || 'Admin',
   });
 }

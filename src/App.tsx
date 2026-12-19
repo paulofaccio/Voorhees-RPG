@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -229,6 +229,20 @@ import {
   saveSoundPreferences,
   soundEngine,
 } from './utils/soundEngine';
+
+const CidadeDormeView = lazy(() =>
+  import('./components/CidadeDormeView').then((m) => ({
+    default: m.CidadeDormeView,
+  })),
+);
+
+function parseCidadeRoomIdFromHash(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#cidade=')) return null;
+  const raw = decodeURIComponent(hash.slice('#cidade='.length)).trim();
+  return /^[A-Za-z0-9_-]{4,40}$/.test(raw) ? raw : null;
+}
 
 type MeterKey = 'hp' | 'mana' | 'stamina' | 'hunger' | 'thirst';
 
@@ -487,8 +501,13 @@ export default function App() {
   const [bgModalOpen, setBgModalOpen] = useState(false);
   const [bgModalTab, setBgModalTab] = useState<'bg' | 'style' | 'font' | 'sound'>('bg');
   const [soundboardOpen, setSoundboardOpen] = useState(false);
-  const [appScreen, setAppScreen] = useState<'sheet' | 'home' | 'chats'>('home');
-  const [viewerScreen, setViewerScreen] = useState<'home' | 'lobby' | 'chats'>('home');
+  const [cidadeRoomId, setCidadeRoomId] = useState<string | null>(() =>
+    parseCidadeRoomIdFromHash(),
+  );
+  const [appScreen, setAppScreen] = useState<'sheet' | 'home' | 'chats' | 'cidade'>(() =>
+    parseCidadeRoomIdFromHash() ? 'cidade' : 'home',
+  );
+  const [viewerScreen, setViewerScreen] = useState<'home' | 'lobby' | 'chats' | 'cidade'>('home');
   const [personalBg, setPersonalBg] = useState<PersonalBackgroundSettings>(() =>
     loadPersonalBackground(),
   );
@@ -668,9 +687,17 @@ export default function App() {
     };
   }, []);
 
-  // Listen to hash changes (#party=... or #consulta=...)
+  // Listen to hash changes (#party=..., #cidade=..., or #consulta=...)
   useEffect(() => {
     const onHashChange = () => {
+      const nextCidadeId = parseCidadeRoomIdFromHash();
+      if (nextCidadeId) {
+        setCidadeRoomId(nextCidadeId);
+        setAppScreen('cidade');
+        setViewerScreen('cidade');
+        setSharedSnapshot(null);
+        return;
+      }
       const nextPartyId = parseLivePartyIdFromHash();
       setWatchPartyId(nextPartyId);
       setViewerJoined(false);
@@ -2785,9 +2812,42 @@ export default function App() {
     showToast('Grupo encerrado e removido.');
   };
 
+  const handleSelectCidadeRoom = (nextRoomId: string | null) => {
+    setCidadeRoomId(nextRoomId);
+    if (nextRoomId) {
+      window.history.replaceState(null, '', `#cidade=${encodeURIComponent(nextRoomId)}`);
+    } else if (window.location.hash.startsWith('#cidade=')) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  };
+
+  const handleOpenCidadeDorme = (explicitRoomId?: string | null) => {
+    const resolvedRoom =
+      explicitRoomId !== undefined
+        ? explicitRoomId
+        : homeConfig.activeCidadeOpen && homeConfig.activeCidadeRoomId
+          ? homeConfig.activeCidadeRoomId
+          : cidadeRoomId;
+    handleSelectCidadeRoom(resolvedRoom || null);
+    setPreviewLobby(false);
+    setPreviewViewer(false);
+    setAppScreen('cidade');
+    if (isLiveViewerMode) {
+      setViewerScreen('cidade');
+    }
+  };
+
   const handleJoinByCode = (code: string) => {
-    window.location.hash = `#party=${encodeURIComponent(code)}`;
-    setWatchPartyId(code);
+    const cleaned = code.trim();
+    if (cleaned.startsWith('#cidade=')) {
+      const extracted = decodeURIComponent(cleaned.slice('#cidade='.length)).trim();
+      if (extracted.length >= 4) {
+        handleOpenCidadeDorme(extracted);
+        return;
+      }
+    }
+    window.location.hash = `#party=${encodeURIComponent(cleaned)}`;
+    setWatchPartyId(cleaned);
     setSharedSnapshot(null);
     setViewerJoined(false);
     setViewerInspectChar(null);
@@ -3462,6 +3522,86 @@ export default function App() {
     );
   }
 
+  // Cidade Dorme lazy-loaded mode (accessible from Home or #cidade=CODE)
+  if (appScreen === 'cidade' || (isLiveViewerMode && viewerScreen === 'cidade')) {
+    const cidadeBg = resolveHomeHubBackground(
+      homeConfig,
+      personalBg,
+      activeCharacter.theme?.backgroundImage ?? null,
+      activeCharacter.theme?.backgroundOverlay ?? 58,
+    );
+    return (
+      <div className="relative min-h-dvh">
+        <AnimatedBackground
+          imageUrl={cidadeBg.imageUrl}
+          imageFilter={cidadeBg.imageFilter}
+          sceneBackdrop={cidadeBg.sceneBackdrop}
+          overlay={cidadeBg.overlay}
+          effect={cidadeBg.effect}
+          bgBlur={personalBg.bgBlur}
+          bgBrightness={personalBg.bgBrightness}
+          intensity={personalBg.animationIntensity}
+        />
+        <Suspense
+          fallback={
+            <div className="relative z-10 flex min-h-dvh items-center justify-center p-6">
+              <div className="theme-card p-6 text-center">
+                <p className="theme-heading text-lg font-bold">Carregando Cidade Dorme...</p>
+                <p className="mt-1 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                  Preparando papéis, climas e sala em tempo real.
+                </p>
+              </div>
+            </div>
+          }
+        >
+          <CidadeDormeView
+            roomId={cidadeRoomId}
+            activeHomeRoomId={homeConfig.activeCidadeRoomId ?? ''}
+            activeHomeOpen={Boolean(homeConfig.activeCidadeOpen)}
+            currentUserId={user?.uid ?? null}
+            displayName={resolvedDisplayName || user?.displayName || 'Jogador'}
+            avatarPhotoUrl={resolvedPhotoUrl}
+            userProfile={userProfile}
+            isGlobalAdmin={isGlobalAdmin}
+            homeConfig={homeConfig}
+            onSelectRoom={handleSelectCidadeRoom}
+            onOpenAccount={() => setAccountModalOpen(true)}
+            onBackHome={() => {
+              if (window.location.hash.startsWith('#cidade=')) {
+                window.history.replaceState(
+                  null,
+                  '',
+                  window.location.pathname + window.location.search,
+                );
+              }
+              setAppScreen('home');
+              setViewerScreen('home');
+            }}
+            onToast={showToast}
+          />
+        </Suspense>
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // Single-card unified read-only consultation view OR Lobby view (live viewers, legacy link, or owner preview)
   if (isLiveViewerMode && watchedParty) {
     const watchedLobbyOpen = watchedParty.lobbyOpen !== false;
@@ -3704,6 +3844,9 @@ export default function App() {
             onOpenAccount={() => setAccountModalOpen(true)}
             onSignIn={() => setAccountModalOpen(true)}
             onSignOut={() => void handleSignOut()}
+            activeCidadeRoomId={homeConfig.activeCidadeRoomId}
+            activeCidadeOpen={homeConfig.activeCidadeOpen}
+            onOpenCidadeDorme={handleOpenCidadeDorme}
           />
           <NotificationsModal
             open={notificationsModalOpen}
@@ -4754,6 +4897,9 @@ export default function App() {
           onOpenAccount={() => setAccountModalOpen(true)}
           onSignIn={() => setAccountModalOpen(true)}
           onSignOut={() => void handleSignOut()}
+          activeCidadeRoomId={homeConfig.activeCidadeRoomId}
+          activeCidadeOpen={homeConfig.activeCidadeOpen}
+          onOpenCidadeDorme={handleOpenCidadeDorme}
         />
         <NotificationsModal
           open={notificationsModalOpen}

@@ -4,6 +4,7 @@ import {
   Image as ImageIcon,
   LogIn,
   MessageCircle,
+  Moon,
   Radio,
   ScrollText,
   Settings,
@@ -68,6 +69,9 @@ interface HomeHubViewProps {
   onOpenAccount?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
+  activeCidadeRoomId?: string;
+  activeCidadeOpen?: boolean;
+  onOpenCidadeDorme?: (roomId?: string | null) => void;
 }
 
 export function HomeHubView({
@@ -110,6 +114,9 @@ export function HomeHubView({
   onOpenAccount,
   onSignIn,
   onSignOut,
+  activeCidadeRoomId = '',
+  activeCidadeOpen = false,
+  onOpenCidadeDorme,
 }: HomeHubViewProps) {
   const [codeDraft, setCodeDraft] = useState('');
 
@@ -117,6 +124,16 @@ export function HomeHubView({
     e.preventDefault();
     const cleaned = codeDraft.trim();
     if (!cleaned) return;
+    const cidadeIdx = cleaned.indexOf('#cidade=');
+    if (cidadeIdx >= 0 && onOpenCidadeDorme) {
+      const extractedCidade = decodeURIComponent(cleaned.slice(cidadeIdx + 8)).trim();
+      if (extractedCidade.length >= 4) {
+        soundEngine.unlock();
+        onOpenCidadeDorme(extractedCidade);
+        setCodeDraft('');
+        return;
+      }
+    }
     const hashIdx = cleaned.indexOf('#party=');
     const extracted =
       hashIdx >= 0 ? decodeURIComponent(cleaned.slice(hashIdx + 7)).trim() : cleaned;
@@ -576,6 +593,79 @@ export function HomeHubView({
             </button>
           )}
         </div>
+
+        {/* Cidade Dorme Featured Hub Card */}
+        {onOpenCidadeDorme && (
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              onOpenCidadeDorme();
+            }}
+            className="touch-btn theme-card group w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 text-left transition-all hover:border-indigo-400/70 active:scale-[0.99]"
+            style={{
+              borderColor:
+                activeCidadeRoomId && activeCidadeOpen
+                  ? 'rgba(129, 140, 248, 0.55)'
+                  : undefined,
+            }}
+          >
+            <div className="flex items-start sm:items-center gap-4 min-w-0">
+              <span
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-indigo-400/35"
+                style={{
+                  backgroundColor: 'rgba(79, 70, 229, 0.22)',
+                  color: '#c7d2fe',
+                }}
+              >
+                <Moon className="h-6 w-6" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="theme-heading text-lg font-bold">
+                    Cidade Dorme
+                  </h2>
+                  <span
+                    className="rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
+                    style={{
+                      borderColor:
+                        activeCidadeRoomId && activeCidadeOpen
+                          ? 'rgba(52, 211, 153, 0.45)'
+                          : 'rgba(129, 140, 248, 0.4)',
+                      color:
+                        activeCidadeRoomId && activeCidadeOpen
+                          ? '#6ee7b7'
+                          : '#c7d2fe',
+                      backgroundColor:
+                        activeCidadeRoomId && activeCidadeOpen
+                          ? 'rgba(16, 185, 129, 0.14)'
+                          : 'rgba(79, 70, 229, 0.16)',
+                    }}
+                  >
+                    {activeCidadeRoomId && activeCidadeOpen
+                      ? `Sala Aberta · ${activeCidadeRoomId}`
+                      : 'Edição Guerra Civil'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+                  {activeCidadeRoomId && activeCidadeOpen
+                    ? 'A partida está aberta pelo Mestre! Entre para receber seu papel secreto, enfrentar climas e votar.'
+                    : isGlobalAdmin
+                      ? 'Crie uma sala de Cidade Dorme, edite ou crie funções personalizadas, escolha climas e controle as fases.'
+                      : 'Modo social Máfia vs Civis vs Bobo com 14 papéis, climas de chuva/neve e chat secreto.'}
+                </p>
+              </div>
+            </div>
+
+            <span className="theme-btn-primary inline-flex h-10 shrink-0 items-center justify-center px-4 text-xs font-bold whitespace-nowrap">
+              {activeCidadeRoomId && activeCidadeOpen
+                ? 'Entrar na Partida'
+                : isGlobalAdmin
+                  ? 'Abrir Cidade Dorme'
+                  : 'Acessar Sala'}
+            </span>
+          </button>
+        )}
 
         {/* Join by Code Bar */}
         <form onSubmit={handleJoinSubmit} className="theme-card flex flex-col sm:flex-row gap-2.5 p-4">

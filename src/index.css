@@ -1308,6 +1308,62 @@
     linear-gradient(180deg, rgba(15, 23, 42, 0.18) 0%, rgba(203, 213, 225, 0.24) 100%);
 }
 
+/* === Cidade Dorme Weather & Dramatic Reveals (compositor-only) === */
+@keyframes cidade-sunbeam-drift {
+  0%, 100% {
+    opacity: 0.38;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: translate3d(1.5%, -1%, 0) scale(1.04);
+  }
+}
+
+.cidade-sunbeams {
+  background:
+    radial-gradient(circle at 82% 8%, rgba(253, 224, 71, 0.28) 0%, rgba(251, 146, 60, 0.12) 28%, transparent 62%),
+    linear-gradient(125deg, rgba(254, 240, 138, 0.14) 0%, transparent 45%);
+  animation: cidade-sunbeam-drift 9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes cidade-death-reveal-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.88);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.cidade-death-reveal {
+  animation: cidade-death-reveal-in 380ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes cidade-vote-alert-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.cidade-vote-alert {
+  animation: cidade-vote-alert-in 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-delta-float,
   .animate-sheet-up,
@@ -1350,7 +1406,10 @@
   .bg-ash,
   .hp-vignette-damage,
   .hp-vignette-heal,
-  .hp-vignette-shield {
+  .hp-vignette-shield,
+  .cidade-sunbeams,
+  .cidade-death-reveal,
+  .cidade-vote-alert {
     animation: none !important;
   }
 

@@ -577,6 +577,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
           'activePartyId', 'activePartyName', 'activeLobbyOpen',
+          'activeCidadeRoomId', 'activeCidadeOpen',
           'updatedByName', 'updatedAt'
         ])
         && data.bgMode is string && data.bgMode in ['default', 'preset', 'upload', 'url']
@@ -590,8 +591,176 @@ service cloud.firestore {
         ))
         && (!('activePartyName' in data) || (data.activePartyName is string && data.activePartyName.size() <= 60))
         && (!('activeLobbyOpen' in data) || data.activeLobbyOpen is bool)
+        && (!('activeCidadeRoomId' in data) || (
+          data.activeCidadeRoomId is string
+          && data.activeCidadeRoomId.size() <= 64
+          && (data.activeCidadeRoomId.size() == 0 || isValidId(data.activeCidadeRoomId))
+        ))
+        && (!('activeCidadeOpen' in data) || data.activeCidadeOpen is bool)
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
         && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CidadeRoom
+    function isValidCidadeRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId', 'hostUid', 'hostName', 'title', 'phase', 'round',
+          'dayWeather', 'nightWeather', 'autoWeather',
+          'nightDurationSec', 'dayDurationSec', 'votingDurationSec',
+          'phaseEndsAtMs', 'timerPaused', 'pausedRemainingMs',
+          'rolesConfig', 'psychopathTargetUid', 'peaceDayRound',
+          'voteManipulatedRound', 'pendingHunterUid', 'pendingHunterNextPhase',
+          'dawnSummary', 'announcementLog', 'winnerTeam', 'winnerMessage',
+          'revealedRoles', 'lobbyOpen', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId', 'hostUid', 'hostName', 'title', 'phase', 'round',
+          'dayWeather', 'nightWeather', 'autoWeather',
+          'nightDurationSec', 'dayDurationSec', 'votingDurationSec',
+          'phaseEndsAtMs', 'timerPaused', 'pausedRemainingMs',
+          'rolesConfig', 'psychopathTargetUid', 'peaceDayRound',
+          'voteManipulatedRound', 'pendingHunterUid', 'pendingHunterNextPhase',
+          'dawnSummary', 'announcementLog', 'winnerTeam', 'winnerMessage',
+          'revealedRoles', 'lobbyOpen', 'createdAt', 'updatedAt'
+        ])
+        && data.roomId is string && data.roomId == roomId && data.roomId.size() >= 4 && data.roomId.size() <= 64 && isValidId(data.roomId)
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
+        && data.phase is string && data.phase in ['lobby', 'night', 'dawn', 'day', 'voting', 'hunter_shot', 'ended']
+        && data.round is int && data.round >= 0 && data.round <= 999
+        && data.dayWeather is string && data.dayWeather in ['sunny', 'rainy', 'snowy']
+        && data.nightWeather is string && data.nightWeather in ['clear', 'rainy', 'snowy']
+        && data.autoWeather is bool
+        && data.nightDurationSec is int && data.nightDurationSec >= 15 && data.nightDurationSec <= 600
+        && data.dayDurationSec is int && data.dayDurationSec >= 15 && data.dayDurationSec <= 900
+        && data.votingDurationSec is int && data.votingDurationSec >= 15 && data.votingDurationSec <= 600
+        && data.phaseEndsAtMs is int && data.phaseEndsAtMs >= 0
+        && data.timerPaused is bool
+        && data.pausedRemainingMs is int && data.pausedRemainingMs >= 0 && data.pausedRemainingMs <= 900000
+        && data.rolesConfig is list && data.rolesConfig.size() <= 30 && (data.rolesConfig.size() == 0 || data.rolesConfig[0] is map)
+        && data.psychopathTargetUid is string && data.psychopathTargetUid.size() <= 128 && (data.psychopathTargetUid.size() == 0 || isValidId(data.psychopathTargetUid))
+        && data.peaceDayRound is int && data.peaceDayRound >= 0 && data.peaceDayRound <= 999
+        && data.voteManipulatedRound is int && data.voteManipulatedRound >= 0 && data.voteManipulatedRound <= 999
+        && data.pendingHunterUid is string && data.pendingHunterUid.size() <= 128 && (data.pendingHunterUid.size() == 0 || isValidId(data.pendingHunterUid))
+        && data.pendingHunterNextPhase is string && data.pendingHunterNextPhase in ['', 'day', 'night']
+        && data.dawnSummary is string && data.dawnSummary.size() <= 400
+        && data.announcementLog is list && data.announcementLog.size() <= 25 && (data.announcementLog.size() == 0 || data.announcementLog[0] is string)
+        && data.winnerTeam is string && data.winnerTeam in ['', 'mafia', 'civil', 'neutral']
+        && data.winnerMessage is string && data.winnerMessage.size() <= 240
+        && data.revealedRoles is list && data.revealedRoles.size() <= 25 && (data.revealedRoles.size() == 0 || data.revealedRoles[0] is map)
+        && data.lobbyOpen is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CidadePublicPlayer
+    function isValidCidadePublicPlayer(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'avatarPhotoUrl', 'accentColor', 'alive',
+          'silencedRound', 'voteTargetUid', 'mayorRevealed',
+          'eliminatedReason', 'eliminatedRound', 'revealedRoleName', 'revealedTeam',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'avatarPhotoUrl', 'accentColor', 'alive', 'disconnected',
+          'silencedRound', 'voteTargetUid', 'mayorRevealed',
+          'eliminatedReason', 'eliminatedRound', 'revealedRoleName', 'revealedTeam', 'revealedIconKey',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && isValidNotificationImage(data.avatarPhotoUrl)
+        && isValidHexColorOptional(data.accentColor)
+        && data.alive is bool
+        && (!('disconnected' in data) || data.disconnected is bool)
+        && data.silencedRound is int && data.silencedRound >= 0 && data.silencedRound <= 999
+        && data.voteTargetUid is string && data.voteTargetUid.size() <= 128 && (data.voteTargetUid.size() == 0 || data.voteTargetUid == 'skip' || isValidId(data.voteTargetUid))
+        && data.mayorRevealed is bool
+        && data.eliminatedReason is string && data.eliminatedReason in ['', 'night', 'vote', 'hunter', 'psychopath', 'poison', 'companion', 'quit', 'spectator']
+        && data.eliminatedRound is int && data.eliminatedRound >= 0 && data.eliminatedRound <= 999
+        && data.revealedRoleName is string && data.revealedRoleName.size() <= 60
+        && data.revealedTeam is string && data.revealedTeam in ['', 'mafia', 'civil', 'neutral']
+        && (!('revealedIconKey' in data) || (data.revealedIconKey is string && data.revealedIconKey.size() <= 32))
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CidadePlayerSecret
+    function isValidCidadePlayerSecret(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'roleId', 'roleName', 'team', 'ability', 'description', 'color',
+          'nightActionRound', 'nightActionKind', 'nightTargetUid', 'nightNumber',
+          'psychoChallengeRound', 'psychoGuess',
+          'usedPoisonCandy', 'usedSilenceCandy', 'usedGuardKill', 'usedGuardProtect',
+          'usedMayorReveal', 'usedPeaceDayRound', 'usedManipulateRound',
+          'hunterShotRound', 'hunterTargetUid',
+          'nightReport', 'nightReportRound', 'mafiaAllies', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'roleId', 'roleName', 'team', 'ability', 'iconKey', 'description', 'color',
+          'nightActionRound', 'nightActionKind', 'nightTargetUid', 'nightNumber',
+          'psychoChallengeRound', 'psychoGuess',
+          'usedPoisonCandy', 'usedSilenceCandy', 'usedGuardKill', 'usedGuardProtect',
+          'usedMayorReveal', 'usedPeaceDayRound', 'usedManipulateRound',
+          'hunterShotRound', 'hunterTargetUid',
+          'nightReport', 'nightReportRound', 'mafiaAllies', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.roleId is string && data.roleId.size() >= 1 && data.roleId.size() <= 64
+        && data.roleName is string && data.roleName.size() >= 1 && data.roleName.size() <= 60
+        && data.team is string && data.team in ['mafia', 'civil', 'neutral']
+        && data.ability is string && data.ability in [
+          'serial_killer', 'assassin', 'psychopath', 'evidence_hider', 'confectioner',
+          'mayor', 'seer', 'hacker', 'angel', 'hunter', 'companion', 'night_watch',
+          'civilian', 'jester'
+        ]
+        && (!('iconKey' in data) || (data.iconKey is string && data.iconKey.size() <= 32))
+        && data.description is string && data.description.size() <= 240
+        && isValidHexColorOptional(data.color)
+        && data.nightActionRound is int && data.nightActionRound >= 0 && data.nightActionRound <= 999
+        && data.nightActionKind is string && data.nightActionKind in [
+          'none', 'kill', 'protect', 'investigate', 'camera', 'silence',
+          'poison_candy', 'silence_candy', 'visit', 'psycho_challenge',
+          'guard_kill', 'guard_protect'
+        ]
+        && data.nightTargetUid is string && data.nightTargetUid.size() <= 128 && (data.nightTargetUid.size() == 0 || isValidId(data.nightTargetUid))
+        && data.nightNumber is int && data.nightNumber >= 0 && data.nightNumber <= 6
+        && data.psychoChallengeRound is int && data.psychoChallengeRound >= 0 && data.psychoChallengeRound <= 999
+        && data.psychoGuess is int && data.psychoGuess >= 0 && data.psychoGuess <= 6
+        && data.usedPoisonCandy is bool
+        && data.usedSilenceCandy is bool
+        && data.usedGuardKill is bool
+        && data.usedGuardProtect is bool
+        && data.usedMayorReveal is bool
+        && data.usedPeaceDayRound is int && data.usedPeaceDayRound >= 0 && data.usedPeaceDayRound <= 999
+        && data.usedManipulateRound is int && data.usedManipulateRound >= 0 && data.usedManipulateRound <= 999
+        && data.hunterShotRound is int && data.hunterShotRound >= 0 && data.hunterShotRound <= 999
+        && data.hunterTargetUid is string && data.hunterTargetUid.size() <= 128 && (data.hunterTargetUid.size() == 0 || isValidId(data.hunterTargetUid))
+        && data.nightReport is string && data.nightReport.size() <= 300
+        && data.nightReportRound is int && data.nightReportRound >= 0 && data.nightReportRound <= 999
+        && data.mafiaAllies is list && data.mafiaAllies.size() <= 12 && (data.mafiaAllies.size() == 0 || data.mafiaAllies[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CidadeChatMessage
+    function isValidCidadeChatMessage(data, messageId) {
+      return data.keys().hasAll([
+          'id', 'senderUid', 'senderName', 'senderPhotoUrl',
+          'senderAccentColor', 'isAdmin', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'senderUid', 'senderName', 'senderPhotoUrl',
+          'senderAccentColor', 'isAdmin', 'text', 'createdAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.senderUid is string && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60
+        && isValidNotificationImage(data.senderPhotoUrl)
+        && isValidHexColorOptional(data.senderAccentColor)
+        && data.isAdmin is bool
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.createdAt is timestamp;
     }
 
     // Validation blueprint: FriendCode directory entry (zero PII)
@@ -1327,6 +1496,243 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(messageId)
         && (existing().senderUid == request.auth.uid || isAdmin());
+    }
+
+    match /cidadeRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(roomId)
+        && isValidCidadeRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(roomId)
+        && isValidCidadeRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(roomId);
+
+      match /players/{uid} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && exists(/databases/$(database)/documents/cidadeRooms/$(roomId));
+        allow list: if isSignedIn()
+          && isValidId(roomId)
+          && exists(/databases/$(database)/documents/cidadeRooms/$(roomId));
+
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && isValidCidadePublicPlayer(incoming(), uid)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/cidadeRooms/$(roomId))
+          && (
+            isAdmin()
+            || (
+              uid == request.auth.uid
+              && get(/databases/$(database)/documents/cidadeRooms/$(roomId)).data.lobbyOpen == true
+              && incoming().silencedRound == 0
+              && incoming().voteTargetUid == ''
+              && incoming().mayorRevealed == false
+              && incoming().eliminatedRound == 0
+              && incoming().revealedRoleName == ''
+              && incoming().revealedTeam == ''
+              && (!('revealedIconKey' in incoming()) || incoming().revealedIconKey == '')
+              && (
+                (
+                  get(/databases/$(database)/documents/cidadeRooms/$(roomId)).data.phase == 'lobby'
+                  && incoming().alive == true
+                  && (!('disconnected' in incoming()) || incoming().disconnected == false)
+                  && incoming().eliminatedReason == ''
+                )
+                || (
+                  get(/databases/$(database)/documents/cidadeRooms/$(roomId)).data.phase != 'lobby'
+                  && incoming().alive == false
+                  && incoming().disconnected == true
+                  && incoming().eliminatedReason == 'spectator'
+                )
+              )
+            )
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && isValidCidadePublicPlayer(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              uid == request.auth.uid
+              && incoming().silencedRound == existing().silencedRound
+              && incoming().mayorRevealed == existing().mayorRevealed
+              && incoming().revealedRoleName == existing().revealedRoleName
+              && incoming().revealedTeam == existing().revealedTeam
+              && (!('revealedIconKey' in incoming()) || incoming().revealedIconKey == existing().revealedIconKey)
+              && (
+                (
+                  existing().alive == true
+                  && incoming().alive == existing().alive
+                  && incoming().eliminatedReason == existing().eliminatedReason
+                  && incoming().eliminatedRound == existing().eliminatedRound
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'voteTargetUid', 'displayName', 'avatarPhotoUrl', 'accentColor', 'updatedAt'
+                  ])
+                )
+                || (
+                  existing().alive == true
+                  && incoming().alive == false
+                  && incoming().disconnected == true
+                  && incoming().eliminatedReason == 'quit'
+                  && incoming().voteTargetUid == ''
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'alive', 'disconnected', 'eliminatedReason', 'eliminatedRound', 'voteTargetUid', 'updatedAt'
+                  ])
+                )
+                || (
+                  existing().alive == false
+                  && incoming().alive == false
+                  && incoming().disconnected == existing().disconnected
+                  && incoming().eliminatedReason == existing().eliminatedReason
+                  && incoming().eliminatedRound == existing().eliminatedRound
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'displayName', 'avatarPhotoUrl', 'accentColor', 'updatedAt'
+                  ])
+                )
+              )
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && (
+            isAdmin()
+            || (
+              uid == request.auth.uid
+              && get(/databases/$(database)/documents/cidadeRooms/$(roomId)).data.phase == 'lobby'
+            )
+          );
+      }
+
+      match /secrets/{uid} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && (request.auth.uid == uid || isAdmin());
+        allow list: if isAdmin() && isValidId(roomId);
+
+        allow create: if isAdmin()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && isValidCidadePlayerSecret(incoming(), uid)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/cidadeRooms/$(roomId));
+
+        allow update: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(uid)
+          && isValidCidadePlayerSecret(incoming(), uid)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              uid == request.auth.uid
+              && incoming().roleId == existing().roleId
+              && incoming().roleName == existing().roleName
+              && incoming().team == existing().team
+              && incoming().ability == existing().ability
+              && incoming().description == existing().description
+              && incoming().color == existing().color
+              && incoming().nightReport == existing().nightReport
+              && incoming().nightReportRound == existing().nightReportRound
+              && incoming().mafiaAllies == existing().mafiaAllies
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'nightActionRound', 'nightActionKind', 'nightTargetUid', 'nightNumber',
+                'psychoChallengeRound', 'psychoGuess',
+                'usedMayorReveal', 'usedPeaceDayRound', 'usedManipulateRound',
+                'hunterShotRound', 'hunterTargetUid', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(roomId) && isValidId(uid);
+      }
+
+      match /dayChat/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(messageId)
+          && (isAdmin() || exists(/databases/$(database)/documents/cidadeRooms/$(roomId)/players/$(request.auth.uid)));
+        allow list: if isSignedIn()
+          && isValidId(roomId)
+          && (isAdmin() || exists(/databases/$(database)/documents/cidadeRooms/$(roomId)/players/$(request.auth.uid)));
+
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(messageId)
+          && isValidCidadeChatMessage(incoming(), messageId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().isAdmin == isAdmin()
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/cidadeRooms/$(roomId))
+          && (
+            isAdmin()
+            || (
+              get(/databases/$(database)/documents/cidadeRooms/$(roomId)).data.phase in ['lobby', 'dawn', 'day', 'voting', 'hunter_shot', 'ended']
+              && exists(/databases/$(database)/documents/cidadeRooms/$(roomId)/players/$(request.auth.uid))
+              && get(/databases/$(database)/documents/cidadeRooms/$(roomId)/players/$(request.auth.uid)).data.alive == true
+            )
+          );
+
+        allow update: if false;
+
+        allow delete: if isAdmin() && isValidId(roomId) && isValidId(messageId);
+      }
+
+      match /nightChat/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(messageId)
+          && (isAdmin() || get(/databases/$(database)/documents/cidadeRooms/$(roomId)/secrets/$(request.auth.uid)).data.team == 'mafia');
+        allow list: if isSignedIn()
+          && isValidId(roomId)
+          && (isAdmin() || get(/databases/$(database)/documents/cidadeRooms/$(roomId)/secrets/$(request.auth.uid)).data.team == 'mafia');
+
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(messageId)
+          && isValidCidadeChatMessage(incoming(), messageId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().isAdmin == isAdmin()
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/cidadeRooms/$(roomId))
+          && (
+            isAdmin()
+            || (
+              get(/databases/$(database)/documents/cidadeRooms/$(roomId)).data.phase == 'night'
+              && exists(/databases/$(database)/documents/cidadeRooms/$(roomId)/players/$(request.auth.uid))
+              && get(/databases/$(database)/documents/cidadeRooms/$(roomId)/players/$(request.auth.uid)).data.alive == true
+              && get(/databases/$(database)/documents/cidadeRooms/$(roomId)/secrets/$(request.auth.uid)).data.team == 'mafia'
+            )
+          );
+
+        allow update: if false;
+
+        allow delete: if isAdmin() && isValidId(roomId) && isValidId(messageId);
+      }
     }
   }
 }
