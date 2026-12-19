@@ -30,6 +30,7 @@ import {
   Sparkles,
   Star,
   StopCircle,
+  Trash2,
   Users,
   Utensils,
   Volume2,
@@ -137,6 +138,7 @@ interface LobbyViewProps {
   ) => void;
   onGrantDiceTurn?: (viewer: LiveViewer) => void;
   onEndDiceTurn?: () => void;
+  onRemoveViewer?: (viewer: LiveViewer) => void | Promise<void>;
   onExit: () => void;
 }
 
@@ -703,11 +705,13 @@ export function LobbyView({
   onTestSkillCheck,
   onGrantDiceTurn,
   onEndDiceTurn,
+  onRemoveViewer,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
   const [scBusy, setScBusy] = useState(false);
   const [timerBusy, setTimerBusy] = useState(false);
+  const [removingViewerId, setRemovingViewerId] = useState<string | null>(null);
   const [showSkillCheckHistory, setShowSkillCheckHistory] = useState(true);
   const [showDiceHistory, setShowDiceHistory] = useState(true);
   useEffect(() => {
@@ -718,8 +722,9 @@ export function LobbyView({
   const activePlayerId = party.diceActivePlayerId ?? '';
   const activePlayerName = party.diceActivePlayerName ?? '';
   const isMyTurn = Boolean(currentUserId && activePlayerId === currentUserId);
-  const canRollNow = isMyTurn && diceStatus === 'allowed' && lobbyOpen;
-  const alreadyRolledMyTurn = isMyTurn && diceStatus === 'rolled' && lobbyOpen;
+  const isPlayerTurnToRoll = !isGlobalAdmin && isMyTurn && diceStatus === 'allowed' && lobbyOpen;
+  const alreadyRolledMyTurn = !isGlobalAdmin && isMyTurn && diceStatus === 'rolled' && lobbyOpen;
+  const canRollNow = isGlobalAdmin || isPlayerTurnToRoll;
   const hasLastRoll = (party.diceLastSeq ?? 0) > 0 && Boolean(party.diceLastExpression);
   const sessionClosedForPlayer = !lobbyOpen && !isGlobalAdmin && !isPreview;
 
@@ -967,7 +972,7 @@ export function LobbyView({
         )}
 
         {/* GM Countdown Timer Presets */}
-        {isGlobalAdmin && !isPreview && (onStartTimer || onStopTimer) && (
+        {isGlobalAdmin && (onStartTimer || onStopTimer) && (
           <section
             aria-label="Temporizador da Mesa"
             className="theme-card flex flex-wrap items-center justify-between gap-2.5 p-3.5"
@@ -1031,7 +1036,7 @@ export function LobbyView({
         )}
 
         {/* Real-time Turn Notification Banner */}
-        {canRollNow && (
+        {isPlayerTurnToRoll && (
           <div
             role="alert"
             className="animate-turn-glow theme-card flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
@@ -1154,109 +1159,6 @@ export function LobbyView({
               {party.diceLastTotal}
             </span>
           </div>
-        )}
-
-        {/* Shared Collapsible Dice Roll History Feed */}
-        {diceRollResults.length > 0 && (
-          showDiceHistory ? (
-            <section
-              className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
-              aria-label="Histórico de Dados da Mesa"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
-                  style={{ color: 'var(--theme-text)' }}
-                >
-                  <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                  Histórico de Dados ({diceRollResults.length})
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowDiceHistory(false)}
-                  aria-label="Fechar histórico de dados"
-                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  Fechar
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {diceRollResults.slice(0, 12).map((res) => {
-                  const isSelf = Boolean(currentUserId && res.playerUid === currentUserId);
-                  const isCrit = res.flag === 'crit';
-                  const isFail = res.flag === 'fail';
-                  return (
-                    <div
-                      key={res.id}
-                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                        isCrit
-                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-                          : isFail
-                            ? 'border-red-400/40 bg-red-500/15 text-red-100'
-                            : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Dices
-                          className={`h-4 w-4 shrink-0 ${
-                            isCrit ? 'text-emerald-400' : isFail ? 'text-red-400' : 'text-amber-300'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-bold truncate">
-                            {res.playerName}
-                            {res.isGm ? ' (Mestre)' : isSelf ? ' (Você)' : ''}
-                          </p>
-                          <p className="font-mono text-[10px] opacity-85 truncate tabular-nums">
-                            {res.expression}
-                            {res.breakdown ? ` · ${res.breakdown}` : ''}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {(isCrit || isFail) && (
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                              isCrit ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
-                            }`}
-                          >
-                            {isCrit ? 'Crit' : 'Falha'}
-                          </span>
-                        )}
-                        <span
-                          className={`rounded-md px-2 py-0.5 font-mono text-sm font-extrabold tabular-nums ${
-                            isCrit
-                              ? 'bg-emerald-500 text-zinc-950'
-                              : isFail
-                                ? 'bg-red-500 text-white'
-                                : 'bg-amber-400 text-zinc-950'
-                          }`}
-                        >
-                          {res.total}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : (
-            <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
-              <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
-                <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                Histórico de Dados ({diceRollResults.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowDiceHistory(true)}
-                className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
-              >
-                Abrir
-              </button>
-            </div>
-          )
         )}
 
         {/* Prominent Collapsible Skill Check Results Feed */}
@@ -1657,6 +1559,115 @@ export function LobbyView({
           );
         })()}
 
+        {/* Shared Collapsible Dice Roll History Feed (directly below Skill Check) */}
+        {(diceRollResults.length > 0 || !isPreview || isGlobalAdmin) && (
+          showDiceHistory ? (
+            <section
+              className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+              aria-label="Histórico de Dados da Mesa"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
+                  style={{ color: 'var(--theme-text)' }}
+                >
+                  <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                  Histórico de Dados ({diceRollResults.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowDiceHistory(false)}
+                  aria-label="Fechar histórico de dados"
+                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Fechar
+                </button>
+              </div>
+              {diceRollResults.length === 0 ? (
+                <p className="text-xs py-1" style={{ color: 'var(--theme-text-muted)' }}>
+                  Nenhuma rolagem registrada ainda. Role um dado para aparecer aqui.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {diceRollResults.slice(0, 12).map((res) => {
+                    const isSelf = Boolean(currentUserId && res.playerUid === currentUserId);
+                    const isCrit = res.flag === 'crit';
+                    const isFail = res.flag === 'fail';
+                    return (
+                      <div
+                        key={res.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                          isCrit
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                            : isFail
+                              ? 'border-red-400/40 bg-red-500/15 text-red-100'
+                              : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Dices
+                            className={`h-4 w-4 shrink-0 ${
+                              isCrit ? 'text-emerald-400' : isFail ? 'text-red-400' : 'text-amber-300'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold truncate">
+                              {res.playerName}
+                              {res.isGm ? ' (Mestre)' : isSelf ? ' (Você)' : ''}
+                            </p>
+                            <p className="font-mono text-[10px] opacity-85 truncate tabular-nums">
+                              {res.expression}
+                              {res.breakdown ? ` · ${res.breakdown}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(isCrit || isFail) && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                                isCrit ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
+                              }`}
+                            >
+                              {isCrit ? 'Crit' : 'Falha'}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded-md px-2 py-0.5 font-mono text-sm font-extrabold tabular-nums ${
+                              isCrit
+                                ? 'bg-emerald-500 text-zinc-950'
+                                : isFail
+                                  ? 'bg-red-500 text-white'
+                                  : 'bg-amber-400 text-zinc-950'
+                            }`}
+                          >
+                            {res.total}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          ) : (
+            <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
+              <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
+                <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                Histórico de Dados ({diceRollResults.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowDiceHistory(true)}
+                className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+              >
+                Abrir
+              </button>
+            </div>
+          )
+        )}
+
         {/* Characters Lobby Grid (up to 12) */}
         <section aria-label="Lista de personagens no lobby" className="space-y-3">
           <div className="flex items-center justify-between">
@@ -1741,45 +1752,67 @@ export function LobbyView({
                       </div>
                     </div>
 
-                    {isGlobalAdmin && !isPreview && onGrantDiceTurn && (
+                    {isGlobalAdmin && (onGrantDiceTurn || onRemoveViewer) && (
                       <div className="flex flex-wrap items-center gap-1 shrink-0">
-                        {isWaitingRoll && onEndDiceTurn ? (
-                          <button
-                            type="button"
-                            onClick={onEndDiceTurn}
-                            className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-semibold"
-                          >
-                            <StopCircle className="h-3 w-3" aria-hidden="true" />
-                            Encerrar
-                          </button>
-                        ) : hasRolled ? (
-                          <>
+                        {onGrantDiceTurn && (
+                          isWaitingRoll && onEndDiceTurn ? (
+                            <button
+                              type="button"
+                              onClick={onEndDiceTurn}
+                              className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-semibold"
+                            >
+                              <StopCircle className="h-3 w-3" aria-hidden="true" />
+                              Encerrar
+                            </button>
+                          ) : hasRolled ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => onGrantDiceTurn(v)}
+                                className="touch-btn flex h-7 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[10px] font-bold text-zinc-950"
+                              >
+                                <RotateCw className="h-3 w-3" aria-hidden="true" />
+                                De novo
+                              </button>
+                              {onEndDiceTurn && (
+                                <button
+                                  type="button"
+                                  onClick={onEndDiceTurn}
+                                  className="touch-btn theme-btn-ghost flex h-7 items-center px-1.5 text-[10px] font-semibold"
+                                >
+                                  Fim
+                                </button>
+                              )}
+                            </>
+                          ) : (
                             <button
                               type="button"
                               onClick={() => onGrantDiceTurn(v)}
-                              className="touch-btn flex h-7 items-center gap-1 rounded-[var(--theme-radius-sm)] bg-amber-500 px-2 text-[10px] font-bold text-zinc-950"
+                              className="touch-btn theme-btn-primary flex h-7 items-center gap-1 px-2 text-[10px] font-semibold"
                             >
-                              <RotateCw className="h-3 w-3" aria-hidden="true" />
-                              De novo
+                              <Dices className="h-3 w-3" aria-hidden="true" />
+                              Dado
                             </button>
-                            {onEndDiceTurn && (
-                              <button
-                                type="button"
-                                onClick={onEndDiceTurn}
-                                className="touch-btn theme-btn-ghost flex h-7 items-center px-1.5 text-[10px] font-semibold"
-                              >
-                                Fim
-                              </button>
-                            )}
-                          </>
-                        ) : (
+                          )
+                        )}
+                        {onRemoveViewer && v.viewerId !== currentUserId && (
                           <button
                             type="button"
-                            onClick={() => onGrantDiceTurn(v)}
-                            className="touch-btn theme-btn-primary flex h-7 items-center gap-1 px-2 text-[10px] font-semibold"
+                            disabled={removingViewerId === v.viewerId}
+                            onClick={async () => {
+                              setRemovingViewerId(v.viewerId);
+                              try {
+                                await onRemoveViewer(v);
+                              } finally {
+                                setRemovingViewerId((cur) => (cur === v.viewerId ? null : cur));
+                              }
+                            }}
+                            title={`Remover ${v.displayName} da mesa`}
+                            aria-label={`Remover ${v.displayName} da mesa`}
+                            className="touch-btn flex h-7 items-center gap-1 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-2 text-[10px] font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50"
                           >
-                            <Dices className="h-3 w-3" aria-hidden="true" />
-                            Dado
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            Remover
                           </button>
                         )}
                       </div>
@@ -1797,9 +1830,17 @@ export function LobbyView({
         <button
           type="button"
           onClick={onOpenDice}
-          aria-label={canRollNow ? 'Sua vez! Jogar dado' : 'Ver dados'}
+          aria-label={
+            isPlayerTurnToRoll
+              ? 'Sua vez! Jogar dado'
+              : isGlobalAdmin
+                ? 'Abrir dados (Mestre)'
+                : 'Ver dados'
+          }
           className={`touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 ${
-            canRollNow ? 'animate-turn-glow bg-amber-500 text-zinc-950' : 'theme-btn-primary'
+            isPlayerTurnToRoll
+              ? 'animate-turn-glow bg-amber-500 text-zinc-950'
+              : 'theme-btn-primary'
           }`}
         >
           {canRollNow ? (
@@ -1807,7 +1848,7 @@ export function LobbyView({
           ) : (
             <Lock className="h-4 w-4" aria-hidden="true" />
           )}
-          <span>{canRollNow ? 'Jogar dado!' : 'Dados'}</span>
+          <span>{isPlayerTurnToRoll ? 'Jogar dado!' : 'Dados'}</span>
         </button>
       )}
 

@@ -870,7 +870,7 @@ export async function grantDiceTurn(
   playerName: string,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) {
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
     throw new Error('Entre com sua conta de Mestre para liberar o dado.');
   }
   const safeUid = sanitizeRemoteId(playerUid);
@@ -884,7 +884,14 @@ export async function grantDiceTurn(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível liberar o dado agora.',
+      );
+    }
   }
 }
 
@@ -900,7 +907,14 @@ export async function endDiceTurn(partyId: string): Promise<void> {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível encerrar o turno agora.',
+      );
+    }
   }
 }
 
@@ -1022,7 +1036,7 @@ export async function broadcastOwnerDiceRoll(
   _currentSeq?: number,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isValidPartyCode(partyId)) return;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) return;
   const path = `parties/${partyId}`;
   const partyRef = doc(db, 'parties', partyId);
   const safeTotal = clamp(Math.round(roll.total), -99999, 99999);
@@ -1067,7 +1081,14 @@ export async function broadcastOwnerDiceRoll(
       });
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível registrar a rolagem do Mestre na mesa.',
+      );
+    }
   }
 }
 
@@ -1300,16 +1321,70 @@ export async function removePartyViewer(
   const user = auth.currentUser;
   if (!user || !isValidPartyCode(partyId)) return;
   const safeUid = sanitizeRemoteId(viewerUid);
+  const isSelf = safeUid === user.uid;
+  if (!isSelf && !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode remover outro jogador da sessão.');
+  }
   const viewerPath = `parties/${partyId}/viewers/${safeUid}`;
   try {
+    let resolvedSeat = seatNumber;
+    if (!resolvedSeat) {
+      const viewerSnap = await getDoc(doc(db, 'parties', partyId, 'viewers', safeUid)).catch(() => null);
+      if (viewerSnap?.exists()) {
+        const vData = viewerSnap.data() as LiveViewer;
+        resolvedSeat = vData.seatNumber;
+      }
+    }
+
     const batch = writeBatch(db);
     batch.delete(doc(db, 'parties', partyId, 'viewers', safeUid));
-    if (seatNumber && seatNumber >= 1 && seatNumber <= 12) {
-      batch.delete(doc(db, 'parties', partyId, 'seats', String(seatNumber)));
+    if (resolvedSeat && resolvedSeat >= 1 && resolvedSeat <= 12) {
+      batch.delete(doc(db, 'parties', partyId, 'seats', String(resolvedSeat)));
     }
+
+    if (isGlobalAdminUser(user)) {
+      const [partySnap, charsSnap] = await Promise.all([
+        getDoc(doc(db, 'parties', partyId)).catch(() => null),
+        getDocs(
+          query(
+            collection(db, 'parties', partyId, 'characters'),
+            where('assignedPlayerId', '==', safeUid),
+            limit(12),
+          ),
+        ).catch(() => null),
+      ]);
+      if (partySnap?.exists()) {
+        const pData = partySnap.data() as LivePartyDoc;
+        if (pData.diceActivePlayerId === safeUid) {
+          batch.update(doc(db, 'parties', partyId), {
+            diceActivePlayerId: '',
+            diceActivePlayerName: '',
+            diceStatus: 'idle',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      if (charsSnap && !charsSnap.empty) {
+        charsSnap.forEach((charDoc) => {
+          batch.update(charDoc.ref, {
+            assignedPlayerId: '',
+            assignedPlayerName: '',
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+    }
+
     await batch.commit();
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, viewerPath);
+    try {
+      handleFirestoreError(error, OperationType.DELETE, viewerPath);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível remover o jogador da mesa.',
+      );
+    }
   }
 }
 
@@ -1909,13 +1984,17 @@ export async function findMyOwnedParties(ownerUid: string): Promise<LivePartyDoc
     const snap = await getDocs(
       query(collection(db, 'parties'), where('ownerId', '==', ownerUid), limit(5)),
     );
-    return snap.docs
-      .map((d) => d.data() as LivePartyDoc)
-      .sort((a, b) => {
-        const at = a.updatedAt?.toMillis?.() ?? 0;
-        const bt = b.updatedAt?.toMillis?.() ?? 0;
-        return bt - at;
-      });
+    const owned = snap.docs.map((d) => d.data() as LivePartyDoc);
+    if (owned.length > 0) {
+      return owned.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+    }
+    if (auth.currentUser && isGlobalAdminUser(auth.currentUser)) {
+      const adminSnap = await getDocs(query(collection(db, 'parties'), limit(10)));
+      return adminSnap.docs
+        .map((d) => d.data() as LivePartyDoc)
+        .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+    }
+    return [];
   } catch {
     return [];
   }
@@ -1987,7 +2066,14 @@ export async function reopenLobbySession(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível reabrir a sessão. Tente novamente.',
+      );
+    }
   }
 
   try {

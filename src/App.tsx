@@ -568,6 +568,8 @@ export default function App() {
   const prevTopNotifIdRef = useRef<string | null>(null);
   const prevTopGlobalNotifIdRef = useRef<string | null>(null);
   const prevClosedSeqRef = useRef<number | null>(null);
+  const wasViewerJoinedRef = useRef(false);
+  const latestWatchedLobbyOpenRef = useRef(true);
   const lastSeenSkillCheckSeqRef = useRef<number | null>(null);
   const localSkillCheckKeyRef = useRef(0);
   const seenSkillResultIdsRef = useRef<Set<string> | null>(null);
@@ -587,6 +589,7 @@ export default function App() {
   latestGroupNameRef.current = groupName;
   latestPartyIdRef.current = activePartyId;
   latestUserRef.current = user;
+  latestWatchedLobbyOpenRef.current = watchedParty?.lobbyOpen !== false;
 
   const effectiveWatchPartyId =
     watchPartyId ??
@@ -596,7 +599,7 @@ export default function App() {
     effectiveWatchPartyId !== null &&
     user !== null &&
     watchedParty !== null &&
-    watchedParty.ownerId === user.uid;
+    (watchedParty.ownerId === user.uid || isGlobalAdmin);
 
   const isLiveViewerMode = effectiveWatchPartyId !== null && !isWatchingOwnParty;
   const isLegacyReadOnly = sharedSnapshot !== null && effectiveWatchPartyId === null;
@@ -607,7 +610,7 @@ export default function App() {
     activePartyId &&
     ownerLiveParty &&
     ownerLiveParty.partyId === activePartyId &&
-    ownerLiveParty.ownerId === user.uid
+    (ownerLiveParty.ownerId === user.uid || isGlobalAdmin)
       ? activePartyId
       : null;
   latestPartyIdRef.current = confirmedOwnedPartyId;
@@ -721,10 +724,10 @@ export default function App() {
     if (appScreen === 'sheet') setAppScreen('home');
   }, [authReady, isGlobalAdmin, activePartyId, previewLobby, previewViewer, appScreen]);
 
-  // Bind activePartyId when global admin opens their own party via #party= link
+  // Bind activePartyId when global admin opens a party via #party= link
   useEffect(() => {
     if (!authReady || !isGlobalAdmin || !watchPartyId || !watchedParty || !user) return;
-    if (watchedParty.ownerId === user.uid && activePartyId !== watchPartyId) {
+    if ((watchedParty.ownerId === user.uid || isGlobalAdmin) && activePartyId !== watchPartyId) {
       setActivePartyId(watchPartyId);
       if (!groupName.trim() && watchedParty.partyName) {
         setGroupName(watchedParty.partyName);
@@ -948,7 +951,9 @@ export default function App() {
   }, [authReady, user?.uid]);
 
   // Subscribe to Notifications & Events for the active or watched party
-  const effectivePartyId = isLiveViewerMode ? effectiveWatchPartyId : confirmedOwnedPartyId;
+  const effectivePartyId = isLiveViewerMode
+    ? effectiveWatchPartyId
+    : (confirmedOwnedPartyId ?? (isGlobalAdmin ? activePartyId : null));
   useEffect(() => {
     if (!effectivePartyId) {
       setNotifications([]);
@@ -1385,9 +1390,10 @@ export default function App() {
     prevClosedSeqRef.current = seq;
   }, [isLiveViewerMode, watchedParty]);
 
-  // Subscribe to viewers list for signed-in viewer inside the lobby
+  // Subscribe to viewers list for signed-in viewer inside the lobby (and detect kick)
   useEffect(() => {
     if (!isLiveViewerMode || !effectiveWatchPartyId || !user) {
+      wasViewerJoinedRef.current = false;
       setWatchedViewers([]);
       return;
     }
@@ -1395,16 +1401,32 @@ export default function App() {
       effectiveWatchPartyId,
       (list) => {
         setWatchedViewers(list);
-        setViewerJoined(list.some((v) => v.viewerId === user.uid));
+        const stillJoined = list.some((v) => v.viewerId === user.uid);
+        if (
+          wasViewerJoinedRef.current &&
+          !stillJoined &&
+          !isGlobalAdmin &&
+          latestWatchedLobbyOpenRef.current
+        ) {
+          wasViewerJoinedRef.current = false;
+          setViewerJoined(false);
+          setViewerInspectChar(null);
+          setDiceModalOpen(false);
+          setViewerScreen('home');
+          showToast('Você foi removido da mesa pelo Mestre.');
+          return;
+        }
+        wasViewerJoinedRef.current = stillJoined;
+        setViewerJoined(stillJoined);
       },
       () => {
         setWatchedViewers([]);
       },
     );
     return unsub;
-  }, [isLiveViewerMode, effectiveWatchPartyId, user]);
+  }, [isLiveViewerMode, effectiveWatchPartyId, user, isGlobalAdmin]);
 
-  // Verify activePartyId exists & belongs to current user, and subscribe to dice turns
+  // Verify activePartyId exists & belongs to current user (or global admin), and subscribe to dice turns
   useEffect(() => {
     if (!authReady || !user || !activePartyId) {
       setViewers([]);
@@ -1423,7 +1445,7 @@ export default function App() {
           return;
         }
         const data = snap.data() as LivePartyDoc;
-        if (data.ownerId !== user.uid) {
+        if (data.ownerId !== user.uid && !isGlobalAdmin) {
           setOwnerLiveParty(null);
           setViewers([]);
           liveOwnerReady.current = false;
@@ -1452,7 +1474,7 @@ export default function App() {
     return () => {
       unsubPartyDoc();
     };
-  }, [authReady, user, activePartyId]);
+  }, [authReady, user, activePartyId, isGlobalAdmin]);
 
   // Subscribe to viewers and auto-remove ghost characters missing from GM local roster
   useEffect(() => {
@@ -1934,6 +1956,41 @@ export default function App() {
     showToast('Notificação removida.');
   };
 
+  const resolveAdminPartyId = async (createIfMissing = false): Promise<string | null> => {
+    if (!isGlobalAdmin || !user) return null;
+    const direct =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      effectiveWatchPartyId;
+    if (direct) return direct;
+    const owned = await findMyOwnedParties(user.uid).catch(() => []);
+    if (owned.length > 0) {
+      const foundId = owned[0].partyId;
+      setActivePartyId(foundId);
+      liveOwnerReady.current = true;
+      return foundId;
+    }
+    if (!createIfMissing) return null;
+    const cleanName = groupName.trim() || character.name.trim() || 'Mesa de RPG';
+    const newId = await createLiveParty(cleanName, character);
+    setGroupName(cleanName);
+    setActivePartyId(newId);
+    setSyncStatus('synced');
+    liveOwnerReady.current = true;
+    roster.forEach((entry, idx) => {
+      void upsertRemoteLobbyCharacter(newId, entry, idx).catch(() => {});
+    });
+    lastPublishedHomeRef.current = `${newId}|${cleanName}|true`;
+    void publishHomeActiveParty({
+      partyId: newId,
+      partyName: cleanName,
+      lobbyOpen: true,
+      currentConfig: homeConfig,
+      updatedByName: user.displayName || 'Mestre',
+    }).catch(() => {});
+    return newId;
+  };
+
   const handleCloseSession = async () => {
     if (!isGlobalAdmin || !user) {
       setAccountModalOpen(true);
@@ -1943,17 +2000,7 @@ export default function App() {
     if (closingSession) return;
     setClosingSession(true);
     try {
-      let targetPartyId =
-        confirmedOwnedPartyId ||
-        activePartyId ||
-        (isWatchingOwnParty ? effectiveWatchPartyId : null);
-      if (!targetPartyId) {
-        const owned = await findMyOwnedParties(user.uid);
-        if (owned.length > 0) {
-          targetPartyId = owned[0].partyId;
-          setActivePartyId(targetPartyId);
-        }
-      }
+      const targetPartyId = await resolveAdminPartyId(false);
       if (!targetPartyId) {
         showToast('Nenhuma mesa ativa encontrada para encerrar.');
         return;
@@ -1995,17 +2042,7 @@ export default function App() {
       showToast('Entre com a conta do Mestre para reabrir a sessão.');
       return;
     }
-    let targetPartyId =
-      confirmedOwnedPartyId ||
-      activePartyId ||
-      (isWatchingOwnParty ? effectiveWatchPartyId : null);
-    if (!targetPartyId) {
-      const owned = await findMyOwnedParties(user.uid).catch(() => []);
-      if (owned.length > 0) {
-        targetPartyId = owned[0].partyId;
-        setActivePartyId(targetPartyId);
-      }
-    }
+    const targetPartyId = await resolveAdminPartyId(false);
     if (!targetPartyId) {
       showToast('Nenhuma mesa salva encontrada para reabrir.');
       return;
@@ -2041,16 +2078,13 @@ export default function App() {
       showToast('Apenas o Mestre pode iniciar o temporizador.');
       return;
     }
-    const targetPartyId =
-      confirmedOwnedPartyId ||
-      activePartyId ||
-      (isWatchingOwnParty ? effectiveWatchPartyId : null);
-    if (!targetPartyId) {
-      showToast('Abra uma mesa ao vivo para usar o temporizador.');
-      return;
-    }
     const prevSeq = ownerLiveParty?.timerSeq ?? watchedParty?.timerSeq ?? 0;
     try {
+      const targetPartyId = await resolveAdminPartyId(true);
+      if (!targetPartyId) {
+        showToast('Abra uma mesa ao vivo para usar o temporizador.');
+        return;
+      }
       await startLobbyTimer(targetPartyId, seconds, prevSeq);
       showToast(
         seconds >= 60
@@ -2069,10 +2103,7 @@ export default function App() {
 
   const handleStopTimer = async () => {
     if (!isGlobalAdmin || !user) return;
-    const targetPartyId =
-      confirmedOwnedPartyId ||
-      activePartyId ||
-      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    const targetPartyId = await resolveAdminPartyId(false);
     if (!targetPartyId) return;
     const prevSeq = ownerLiveParty?.timerSeq ?? watchedParty?.timerSeq ?? 0;
     try {
@@ -2089,6 +2120,7 @@ export default function App() {
   };
 
   const handleViewerLeaveClosedRoom = () => {
+    wasViewerJoinedRef.current = false;
     if (user && effectiveWatchPartyId) {
       const myViewer = watchedViewers.find((v) => v.viewerId === user.uid);
       if (myViewer) {
@@ -2566,12 +2598,32 @@ export default function App() {
   };
 
   const handleRemoveViewer = async (viewerUid: string, seatNumber?: number) => {
-    if (!activePartyId) return;
+    if (!isGlobalAdmin || !user) {
+      showToast('Apenas o Mestre pode remover jogadores da mesa.');
+      return;
+    }
     try {
-      await removePartyViewer(activePartyId, viewerUid, seatNumber);
-      showToast('Jogador removido do lobby.');
-    } catch {
-      showToast('Erro ao remover jogador.');
+      const targetPartyId = await resolveAdminPartyId(false);
+      if (!targetPartyId) {
+        showToast('Nenhuma mesa ativa encontrada para remover o jogador.');
+        return;
+      }
+      await removePartyViewer(targetPartyId, viewerUid, seatNumber);
+      setRoster((prev) =>
+        prev.map((entry) =>
+          entry.assignedPlayerId === viewerUid
+            ? { ...entry, assignedPlayerId: '', assignedPlayerName: '' }
+            : entry,
+        ),
+      );
+      showToast('Jogador removido da mesa.');
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      showToast(
+        rawMsg && !rawMsg.startsWith('{')
+          ? rawMsg
+          : 'Erro ao remover jogador da mesa.',
+      );
     }
   };
 
@@ -2659,10 +2711,7 @@ export default function App() {
   };
 
   const handleGrantDiceTurn = async (viewer: LiveViewer) => {
-    const targetPartyId =
-      confirmedOwnedPartyId ||
-      activePartyId ||
-      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    const targetPartyId = await resolveAdminPartyId(false);
     if (!targetPartyId) {
       showToast('Abra uma mesa ao vivo para liberar o dado.');
       return;
@@ -2680,11 +2729,7 @@ export default function App() {
   };
 
   const handleEndDiceTurn = async (partyIdOverride?: string) => {
-    const pid =
-      partyIdOverride ??
-      confirmedOwnedPartyId ??
-      activePartyId ??
-      (isWatchingOwnParty ? effectiveWatchPartyId : null);
+    const pid = partyIdOverride ?? (await resolveAdminPartyId(false));
     if (!pid) return;
     try {
       await endDiceTurn(pid);
@@ -2699,23 +2744,34 @@ export default function App() {
   };
 
   const handleOwnerRollComplete = async (result: DiceRollResult) => {
-    if (!user || !activePartyId) return;
+    if (!user || !isGlobalAdmin) return;
+    const targetPartyId = await resolveAdminPartyId(previewLobby).catch(() => null);
+    if (!targetPartyId) return;
     const flag = result.isCritSuccess
       ? 'crit'
       : result.isCritFailure
         ? 'fail'
         : '';
-    await broadcastOwnerDiceRoll(
-      activePartyId,
-      {
-        expression: result.expression,
-        total: result.total,
-        breakdown: formatRollBreakdown(result),
-        flag,
-      },
-      user.displayName || 'Mestre',
-      ownerLiveParty?.diceLastSeq ?? 0,
-    );
+    try {
+      await broadcastOwnerDiceRoll(
+        targetPartyId,
+        {
+          expression: result.expression,
+          total: result.total,
+          breakdown: formatRollBreakdown(result),
+          flag,
+        },
+        user.displayName || 'Mestre',
+        ownerLiveParty?.diceLastSeq ?? watchedParty?.diceLastSeq ?? 0,
+      );
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      showToast(
+        rawMsg && !rawMsg.startsWith('{')
+          ? rawMsg
+          : 'Não foi possível enviar sua rolagem para a mesa.',
+      );
+    }
   };
 
   const handleViewerRollComplete = async (result: DiceRollResult) => {
@@ -3470,23 +3526,33 @@ export default function App() {
             onClose={() => setHomeBgModalOpen(false)}
             onNotify={showToast}
           />
-          {canViewerRoll && (
+          {(canViewerRoll || isGlobalAdmin) && (
             <button
               type="button"
               onClick={() => setDiceModalOpen(true)}
-              aria-label="Sua vez! Jogar dado"
-              className="animate-turn-glow touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full bg-amber-500 px-5 text-sm font-bold text-zinc-950 shadow-lg transition-transform active:scale-95"
+              aria-label={
+                canViewerRoll && !isGlobalAdmin
+                  ? 'Sua vez! Jogar dado'
+                  : 'Abrir rolador de dados'
+              }
+              className={`touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 ${
+                canViewerRoll && !isGlobalAdmin
+                  ? 'animate-turn-glow bg-amber-500 text-zinc-950'
+                  : 'theme-btn-primary'
+              }`}
             >
               <Dices className="h-5 w-5" aria-hidden="true" />
-              <span>Jogar dado!</span>
+              <span>{canViewerRoll && !isGlobalAdmin ? 'Jogar dado!' : 'Dados'}</span>
             </button>
           )}
           <DiceRollerModal
             open={diceModalOpen}
-            canRoll={canViewerRoll}
-            lockReason={viewerLockReason}
-            showEndTurn={isMyDiceTurn}
-            onRollComplete={handleViewerRollComplete}
+            canRoll={isGlobalAdmin ? true : canViewerRoll}
+            lockReason={isGlobalAdmin ? undefined : viewerLockReason}
+            showEndTurn={!isGlobalAdmin && isMyDiceTurn}
+            onRollComplete={
+              isGlobalAdmin ? handleOwnerRollComplete : handleViewerRollComplete
+            }
             onEndOwnTurn={() =>
               void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
             }
@@ -3613,23 +3679,33 @@ export default function App() {
             onClose={() => setAccountModalOpen(false)}
             onNotify={showToast}
           />
-          {canViewerRoll && (
+          {(canViewerRoll || isGlobalAdmin) && (
             <button
               type="button"
               onClick={() => setDiceModalOpen(true)}
-              aria-label="Sua vez! Jogar dado"
-              className="animate-turn-glow touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full bg-amber-500 px-5 text-sm font-bold text-zinc-950 shadow-lg transition-transform active:scale-95"
+              aria-label={
+                canViewerRoll && !isGlobalAdmin
+                  ? 'Sua vez! Jogar dado'
+                  : 'Abrir rolador de dados'
+              }
+              className={`touch-btn fixed right-5 bottom-5 z-30 flex h-14 items-center gap-2 rounded-full px-5 text-sm font-bold shadow-lg transition-transform active:scale-95 ${
+                canViewerRoll && !isGlobalAdmin
+                  ? 'animate-turn-glow bg-amber-500 text-zinc-950'
+                  : 'theme-btn-primary'
+              }`}
             >
               <Dices className="h-5 w-5" aria-hidden="true" />
-              <span>Jogar dado!</span>
+              <span>{canViewerRoll && !isGlobalAdmin ? 'Jogar dado!' : 'Dados'}</span>
             </button>
           )}
           <DiceRollerModal
             open={diceModalOpen}
-            canRoll={canViewerRoll}
-            lockReason={viewerLockReason}
-            showEndTurn={isMyDiceTurn}
-            onRollComplete={handleViewerRollComplete}
+            canRoll={isGlobalAdmin ? true : canViewerRoll}
+            lockReason={isGlobalAdmin ? undefined : viewerLockReason}
+            showEndTurn={!isGlobalAdmin && isMyDiceTurn}
+            onRollComplete={
+              isGlobalAdmin ? handleOwnerRollComplete : handleViewerRollComplete
+            }
             onEndOwnTurn={() =>
               void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
             }
@@ -3732,6 +3808,11 @@ export default function App() {
               ? () => void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
               : undefined
           }
+          onRemoveViewer={
+            isGlobalAdmin
+              ? (v) => void handleRemoveViewer(v.viewerId, v.seatNumber)
+              : undefined
+          }
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -3775,10 +3856,12 @@ export default function App() {
         />
         <DiceRollerModal
           open={diceModalOpen}
-          canRoll={canViewerRoll}
-          lockReason={viewerLockReason}
-          showEndTurn={isMyDiceTurn}
-          onRollComplete={handleViewerRollComplete}
+          canRoll={isGlobalAdmin ? true : canViewerRoll}
+          lockReason={isGlobalAdmin ? undefined : viewerLockReason}
+          showEndTurn={!isGlobalAdmin && isMyDiceTurn}
+          onRollComplete={
+            isGlobalAdmin ? handleOwnerRollComplete : handleViewerRollComplete
+          }
           onEndOwnTurn={() =>
             void handleEndDiceTurn(effectiveWatchPartyId ?? undefined)
           }
@@ -3947,8 +4030,8 @@ export default function App() {
           audioMuted={audioMuted}
           audioTrackLabel={activeTrackLabel}
           onEnableAudio={handleEnableTableAudio}
-          onStartTimer={isGlobalAdmin && activePartyId ? handleStartTimer : undefined}
-          onStopTimer={isGlobalAdmin && activePartyId ? handleStopTimer : undefined}
+          onStartTimer={isGlobalAdmin ? handleStartTimer : undefined}
+          onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
           onToggleSound={handleToggleSound}
           onOpenBackground={() => openPersonalModal('bg')}
           onOpenHome={() => {
@@ -3963,8 +4046,8 @@ export default function App() {
           onOpenFriends={() => setFriendsModalOpen(true)}
           onOpenSoundboard={() => setSoundboardOpen(true)}
           onInvitePlayers={() => void handleInvitePlayers()}
-          onCloseSession={activePartyId ? () => void handleCloseSession() : undefined}
-          onReopenSession={activePartyId ? () => void handleReopenSession() : undefined}
+          onCloseSession={isGlobalAdmin ? () => void handleCloseSession() : undefined}
+          onReopenSession={isGlobalAdmin ? () => void handleReopenSession() : undefined}
           onConfirmPresence={() => {}}
           onOpenDice={() => setDiceModalOpen(true)}
           onEndOwnTurn={() => {}}
@@ -3985,12 +4068,15 @@ export default function App() {
           }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
           onGrantDiceTurn={
-            isGlobalAdmin && activePartyId
-              ? (v) => void handleGrantDiceTurn(v)
-              : undefined
+            isGlobalAdmin ? (v) => void handleGrantDiceTurn(v) : undefined
           }
           onEndDiceTurn={
-            isGlobalAdmin && activePartyId ? () => void handleEndDiceTurn() : undefined
+            isGlobalAdmin ? () => void handleEndDiceTurn() : undefined
+          }
+          onRemoveViewer={
+            isGlobalAdmin
+              ? (v) => void handleRemoveViewer(v.viewerId, v.seatNumber)
+              : undefined
           }
           onExit={() => {
             setPreviewLobby(false);
@@ -4051,7 +4137,7 @@ export default function App() {
         />
         <DiceRollerModal
           open={diceModalOpen}
-          onRollComplete={user && activePartyId ? handleOwnerRollComplete : undefined}
+          onRollComplete={isGlobalAdmin && user ? handleOwnerRollComplete : undefined}
           onClose={() => setDiceModalOpen(false)}
         />
         <AccountProfileModal
@@ -4367,10 +4453,10 @@ export default function App() {
           onOpenPartyModal={isGlobalAdmin ? () => setPartyModalOpen(true) : undefined}
           onCreateQuickParty={isGlobalAdmin ? () => void handleCreateQuickParty() : undefined}
           onCloseSession={
-            isGlobalAdmin && activePartyId ? () => void handleCloseSession() : undefined
+            isGlobalAdmin ? () => void handleCloseSession() : undefined
           }
           onReopenSession={
-            isGlobalAdmin && activePartyId ? () => void handleReopenSession() : undefined
+            isGlobalAdmin ? () => void handleReopenSession() : undefined
           }
           closingSession={closingSession}
           onOpenAccount={() => setAccountModalOpen(true)}
@@ -4445,8 +4531,8 @@ export default function App() {
             onChangeGroupName={setGroupName}
             onCreateLiveParty={handleCreateLiveParty}
             onShareInvite={handleInvitePlayers}
-            onCloseSession={activePartyId ? handleCloseSession : undefined}
-            onReopenSession={activePartyId ? handleReopenSession : undefined}
+            onCloseSession={isGlobalAdmin ? handleCloseSession : undefined}
+            onReopenSession={isGlobalAdmin ? handleReopenSession : undefined}
             onDisconnectParty={handleDisconnectParty}
             onDeleteLiveParty={handleDeleteLiveParty}
             onJoinByCode={handleJoinByCode}
@@ -4919,6 +5005,7 @@ export default function App() {
               isLive={Boolean(user && activePartyId)}
               lobbyOpen={ownerLiveParty ? ownerLiveParty.lobbyOpen !== false : true}
               isGlobalAdmin={isGlobalAdmin}
+              currentUserId={user?.uid ?? null}
               skillCheckConfig={skillCheckConfig}
               skillCheckResults={skillCheckResults}
               diceRollResults={diceRollResults}
@@ -4937,6 +5024,11 @@ export default function App() {
               onAssignPlayer={handleAssignPlayer}
               onGrantDiceTurn={(v) => void handleGrantDiceTurn(v)}
               onEndDiceTurn={() => void handleEndDiceTurn()}
+              onRemoveViewer={
+                isGlobalAdmin
+                  ? (v) => void handleRemoveViewer(v.viewerId, v.seatNumber)
+                  : undefined
+              }
               onStartTimer={isGlobalAdmin ? handleStartTimer : undefined}
               onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
               onUpdateSkillCheckConfig={
@@ -4949,8 +5041,8 @@ export default function App() {
               onOpenLobbyPreview={() => setPreviewLobby(true)}
               onInvitePlayers={() => void handleInvitePlayers()}
               onOpenPartyModal={() => setPartyModalOpen(true)}
-              onCloseSession={activePartyId ? () => void handleCloseSession() : undefined}
-              onReopenSession={activePartyId ? () => void handleReopenSession() : undefined}
+              onCloseSession={isGlobalAdmin ? () => void handleCloseSession() : undefined}
+              onReopenSession={isGlobalAdmin ? () => void handleReopenSession() : undefined}
             />
           )}
 
@@ -5184,8 +5276,8 @@ export default function App() {
             onChangeGroupName={setGroupName}
             onCreateLiveParty={handleCreateLiveParty}
             onShareInvite={handleInvitePlayers}
-            onCloseSession={activePartyId ? handleCloseSession : undefined}
-            onReopenSession={activePartyId ? handleReopenSession : undefined}
+            onCloseSession={isGlobalAdmin ? handleCloseSession : undefined}
+            onReopenSession={isGlobalAdmin ? handleReopenSession : undefined}
             onDisconnectParty={handleDisconnectParty}
             onDeleteLiveParty={handleDeleteLiveParty}
             onJoinByCode={handleJoinByCode}
@@ -5274,7 +5366,7 @@ export default function App() {
 
       <DiceRollerModal
         open={diceModalOpen}
-        onRollComplete={user && activePartyId ? handleOwnerRollComplete : undefined}
+        onRollComplete={isGlobalAdmin && user ? handleOwnerRollComplete : undefined}
         onClose={() => setDiceModalOpen(false)}
       />
 

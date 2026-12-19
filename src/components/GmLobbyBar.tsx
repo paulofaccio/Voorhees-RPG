@@ -44,6 +44,7 @@ interface GmLobbyBarProps {
   isLive: boolean;
   lobbyOpen?: boolean;
   isGlobalAdmin?: boolean;
+  currentUserId?: string | null;
   skillCheckConfig?: SkillCheckConfigDoc;
   skillCheckResults?: SkillCheckResultDoc[];
   diceRollResults?: DiceRollResultDoc[];
@@ -62,6 +63,7 @@ interface GmLobbyBarProps {
   onAssignPlayer: (charId: string, viewerId: string, viewerName: string) => void;
   onGrantDiceTurn: (viewer: LiveViewer) => void;
   onEndDiceTurn: () => void;
+  onRemoveViewer?: (viewer: LiveViewer) => void | Promise<void>;
   onStartTimer?: (seconds: number) => void | Promise<void>;
   onStopTimer?: () => void | Promise<void>;
   onUpdateSkillCheckConfig?: (
@@ -104,6 +106,7 @@ export function GmLobbyBar({
   isLive,
   lobbyOpen = true,
   isGlobalAdmin = false,
+  currentUserId = null,
   skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
   skillCheckResults = [],
   diceRollResults = [],
@@ -122,6 +125,7 @@ export function GmLobbyBar({
   onAssignPlayer,
   onGrantDiceTurn,
   onEndDiceTurn,
+  onRemoveViewer,
   onStartTimer,
   onStopTimer,
   onUpdateSkillCheckConfig,
@@ -136,6 +140,7 @@ export function GmLobbyBar({
   const [scPrompt, setScPrompt] = useState(skillCheckConfig.prompt);
   const [scBusy, setScBusy] = useState(false);
   const [timerBusy, setTimerBusy] = useState(false);
+  const [removingViewerId, setRemovingViewerId] = useState<string | null>(null);
   const [showSkillHistory, setShowSkillHistory] = useState(true);
   const [showDiceHistory, setShowDiceHistory] = useState(true);
 
@@ -483,7 +488,7 @@ export function GmLobbyBar({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       {!isTurn && (
                         <button
                           type="button"
@@ -526,6 +531,27 @@ export function GmLobbyBar({
                           </button>
                         </>
                       )}
+
+                      {isGlobalAdmin && onRemoveViewer && v.viewerId !== currentUserId && (
+                        <button
+                          type="button"
+                          disabled={removingViewerId === v.viewerId}
+                          onClick={async () => {
+                            setRemovingViewerId(v.viewerId);
+                            try {
+                              await onRemoveViewer(v);
+                            } finally {
+                              setRemovingViewerId((cur) => (cur === v.viewerId ? null : cur));
+                            }
+                          }}
+                          title={`Remover ${v.displayName} da mesa`}
+                          aria-label={`Remover ${v.displayName} da mesa`}
+                          className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-2 text-[11px] font-semibold text-red-200 hover:bg-red-500/25 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Remover
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -549,69 +575,11 @@ export function GmLobbyBar({
               </div>
             )}
 
-          {diceRollResults.length > 0 && (
-            <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
-                  Histórico de Dados ({diceRollResults.length})
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowDiceHistory((v) => !v)}
-                  className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
-                >
-                  {showDiceHistory ? (
-                    <>
-                      <X className="h-3 w-3" aria-hidden="true" />
-                      Fechar
-                    </>
-                  ) : (
-                    'Abrir'
-                  )}
-                </button>
-              </div>
-              {showDiceHistory && (
-                <div className="flex flex-wrap gap-1.5">
-                  {diceRollResults.slice(0, 8).map((res) => (
-                    <span
-                      key={res.id}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
-                        res.flag === 'crit'
-                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-                          : res.flag === 'fail'
-                            ? 'border-red-400/40 bg-red-500/15 text-red-100'
-                            : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
-                      }`}
-                    >
-                      <span className="truncate max-w-[110px]">
-                        {res.playerName}
-                        {res.isGm ? ' (Mestre)' : ''}
-                      </span>
-                      <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                        {res.expression}
-                      </span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums ${
-                          res.flag === 'crit'
-                            ? 'bg-emerald-500 text-zinc-950'
-                            : res.flag === 'fail'
-                              ? 'bg-red-500 text-white'
-                              : 'bg-amber-400 text-zinc-950'
-                        }`}
-                      >
-                        {res.total}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
       )}
 
       {/* GM Countdown Timer Controls */}
-      {isGlobalAdmin && isLive && (onStartTimer || onStopTimer) && (
+      {isGlobalAdmin && (onStartTimer || onStopTimer) && (
         <div
           className="border-t pt-3 flex flex-wrap items-center justify-between gap-2"
           style={{ borderColor: 'var(--theme-divider)' }}
@@ -1035,6 +1003,73 @@ export function GmLobbyBar({
           </div>
         );
       })()}
+
+      {/* Dice Roll History directly below Skill Check */}
+      {(isLive || isGlobalAdmin || diceRollResults.length > 0) && (
+        <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
+          <div className="flex items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+              <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+              Histórico de Dados ({diceRollResults.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowDiceHistory((v) => !v)}
+              className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
+            >
+              {showDiceHistory ? (
+                <>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                  Fechar
+                </>
+              ) : (
+                'Abrir'
+              )}
+            </button>
+          </div>
+          {showDiceHistory && (
+            diceRollResults.length === 0 ? (
+              <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                Nenhuma rolagem registrada ainda. Role um dado para aparecer aqui.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {diceRollResults.slice(0, 8).map((res) => (
+                  <span
+                    key={res.id}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                      res.flag === 'crit'
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                        : res.flag === 'fail'
+                          ? 'border-red-400/40 bg-red-500/15 text-red-100'
+                          : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
+                    }`}
+                  >
+                    <span className="truncate max-w-[110px]">
+                      {res.playerName}
+                      {res.isGm ? ' (Mestre)' : ''}
+                    </span>
+                    <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                      {res.expression}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-extrabold tabular-nums ${
+                        res.flag === 'crit'
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : res.flag === 'fail'
+                            ? 'bg-red-500 text-white'
+                            : 'bg-amber-400 text-zinc-950'
+                      }`}
+                    >
+                      {res.total}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )
+          )}
+        </div>
+      )}
     </section>
   );
 }

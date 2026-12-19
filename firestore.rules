@@ -25,14 +25,14 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn()
-        && request.auth.token.email == 'paulosergiofaccio@gmail.com'
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'paulosergiofaccio@gmail.com'
         && request.auth.token.email_verified == true;
     }
 
     function isPartyOwner(partyId) {
       return isAdmin()
-        && exists(/databases/$(database)/documents/parties/$(partyId))
-        && get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId == request.auth.uid;
+        && exists(/databases/$(database)/documents/parties/$(partyId));
     }
 
     function isValidPartyTimer(data) {
@@ -579,8 +579,8 @@ service cloud.firestore {
     match /parties/{partyId} {
       // Anyone with the exact invite code (partyId) or published Home table may watch live (no PII stored).
       allow get: if isValidId(partyId);
-      // Only admin may list their owned parties.
-      allow list: if isAdmin() && existing().ownerId == request.auth.uid;
+      // Only admin may list parties.
+      allow list: if isAdmin();
 
       allow create: if isAdmin()
         && isValidId(partyId)
@@ -591,58 +591,44 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && isValidId(partyId)
-        && isValidParty(incoming(), partyId)
-        && incoming().ownerId == existing().ownerId
-        && incoming().partyId == existing().partyId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (
-          // Tier 1: Verified admin owner can update all mutable sheet, lobby, soundboard, and dice-turn fields
+          // Tier 1: Verified sole admin can update any field on own/legacy party docs (timer, session open/close, dice, sync, etc.)
           (isAdmin()
-            && existing().ownerId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'ownerName', 'partyName', 'characterName', 'level',
-              'themeId', 'customAccent', 'condition', 'possessionLevel',
-              'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax',
-              'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax',
-              'thirstCurrent', 'thirstMax', 'maxWeight', 'notes',
-              'showMana', 'showHunger', 'showThirst',
-              'bgImage', 'bgOverlay', 'avatarType', 'avatarIcon', 'avatarPhotoUrl',
-              'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus',
-              'diceLastExpression', 'diceLastTotal', 'diceLastBreakdown',
-              'diceLastBy', 'diceLastFlag', 'diceLastSeq',
-              'ambientRain', 'ambientWind', 'ambientFire',
-              'ambientOcean', 'ambientCrickets', 'ambientCave', 'ambientStorm', 'ambientDrone',
-              'ambientMusic', 'screenEffect', 'lobbyOpen', 'lobbyClosedSeq',
-              'sfxId', 'sfxSeq',
-              'timerDurationSec', 'timerEndsAtMs', 'timerRunning', 'timerSeq',
-              'updatedAt'
-            ]))
-          // Tier 2a: Active turn player may submit exactly one dice roll when status is 'allowed' and lobby is open
-          || (existing().get('lobbyOpen', true) == true
-            && existing().get('diceActivePlayerId', '') == request.auth.uid
-            && existing().get('diceStatus', 'idle') == 'allowed'
-            && incoming().diceStatus == 'rolled'
-            && incoming().diceActivePlayerId == existing().diceActivePlayerId
-            && incoming().diceLastSeq == existing().get('diceLastSeq', 0) + 1
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'diceStatus', 'diceLastExpression', 'diceLastTotal',
-              'diceLastBreakdown', 'diceLastBy', 'diceLastFlag',
-              'diceLastSeq', 'updatedAt'
-            ]))
-          // Tier 2b: Active turn player may end their own turn
-          || (existing().get('diceActivePlayerId', '') == request.auth.uid
-            && incoming().diceActivePlayerId == ''
-            && incoming().diceActivePlayerName == ''
-            && incoming().diceStatus == 'idle'
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus', 'updatedAt'
-            ]))
+            && isValidPartyTimer(incoming())
+            && (!('partyId' in incoming()) || incoming().partyId == partyId)
+            && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
+          // Tier 2a / 2b: Strict rules for non-admin players during their granted dice turn
+          || (isValidParty(incoming(), partyId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().partyId == existing().partyId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              // Tier 2a: Active turn player may submit exactly one dice roll when status is 'allowed' and lobby is open
+              (existing().get('lobbyOpen', true) == true
+                && existing().get('diceActivePlayerId', '') == request.auth.uid
+                && existing().get('diceStatus', 'idle') == 'allowed'
+                && incoming().diceStatus == 'rolled'
+                && incoming().diceActivePlayerId == existing().diceActivePlayerId
+                && incoming().diceLastSeq == existing().get('diceLastSeq', 0) + 1
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'diceStatus', 'diceLastExpression', 'diceLastTotal',
+                  'diceLastBreakdown', 'diceLastBy', 'diceLastFlag',
+                  'diceLastSeq', 'updatedAt'
+                ]))
+              // Tier 2b: Active turn player may end their own turn
+              || (existing().get('diceActivePlayerId', '') == request.auth.uid
+                && incoming().diceActivePlayerId == ''
+                && incoming().diceActivePlayerName == ''
+                && incoming().diceStatus == 'idle'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'diceActivePlayerId', 'diceActivePlayerName', 'diceStatus', 'updatedAt'
+                ]))
+            ))
         );
 
       allow delete: if isAdmin()
-        && isValidId(partyId)
-        && existing().ownerId == request.auth.uid;
+        && isValidId(partyId);
 
       match /items/{itemId} {
         allow get: if isValidId(partyId) && isValidId(itemId)
@@ -661,21 +647,12 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(partyId)
           && isValidId(itemId)
-          && isValidPartyItem(incoming(), itemId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
-          && incoming().id == existing().id
-          && incoming().updatedAt == request.time
           && isPartyOwner(partyId)
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'quantity', 'weight', 'description',
-            'visualType', 'icon', 'photoUrl', 'updatedAt'
-          ]);
+          && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp);
 
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(itemId)
-          && existing().ownerId == request.auth.uid
           && isPartyOwner(partyId);
       }
 
@@ -696,21 +673,12 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(partyId)
           && isValidId(spellId)
-          && isValidPartySpell(incoming(), spellId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
-          && incoming().id == existing().id
-          && incoming().updatedAt == request.time
           && isPartyOwner(partyId)
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'manaCost', 'description',
-            'visualType', 'icon', 'photoUrl', 'updatedAt'
-          ]);
+          && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp);
 
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(spellId)
-          && existing().ownerId == request.auth.uid
           && isPartyOwner(partyId);
       }
 
@@ -731,20 +699,12 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(partyId)
           && isValidId(attrId)
-          && isValidPartyAttribute(incoming(), attrId)
-          && existing().ownerId == request.auth.uid
-          && incoming().ownerId == existing().ownerId
-          && incoming().id == existing().id
-          && incoming().updatedAt == request.time
           && isPartyOwner(partyId)
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'value', 'updatedAt'
-          ]);
+          && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp);
 
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(attrId)
-          && existing().ownerId == request.auth.uid
           && isPartyOwner(partyId);
       }
 
@@ -822,34 +782,12 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(partyId)
           && isValidId(charId)
-          && isValidPartyCharacter(incoming(), charId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().id == existing().id
-          && incoming().updatedAt == request.time
-          && (
-            (existing().ownerId == request.auth.uid
-              && isPartyOwner(partyId)
-              && incoming().get('money', 0) == existing().get('money', 0)
-              && incoming().get('fame', 0) == existing().get('fame', 0)
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'level', 'condition', 'possessionLevel',
-                'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax', 'showMana',
-                'staminaCurrent', 'staminaMax', 'hungerCurrent', 'hungerMax', 'showHunger',
-                'thirstCurrent', 'thirstMax', 'showThirst',
-                'avatarType', 'avatarIcon', 'avatarPhotoUrl',
-                'assignedPlayerId', 'assignedPlayerName',
-                'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'sortOrder', 'updatedAt'
-              ]))
-            || (isAdmin()
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'money', 'fame', 'updatedAt'
-              ]))
-          );
+          && isPartyOwner(partyId)
+          && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp);
 
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(charId)
-          && existing().ownerId == request.auth.uid
           && isPartyOwner(partyId);
       }
 
@@ -857,12 +795,14 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(partyId)
           && isValidId(chatId)
-          && (existing().ownerId == request.auth.uid
+          && (isAdmin()
+            || existing().ownerId == request.auth.uid
             || request.auth.uid in existing().participantIds);
 
         allow list: if isSignedIn()
           && isValidId(partyId)
-          && (existing().ownerId == request.auth.uid
+          && (isAdmin()
+            || existing().ownerId == request.auth.uid
             || request.auth.uid in existing().participantIds);
 
         allow create: if isSignedIn()
@@ -873,12 +813,14 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().lastMessageAt == request.time
           && exists(/databases/$(database)/documents/parties/$(partyId))
-          && incoming().ownerId == get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId
           && (
-            // Party owner can create both DM and NPC fake-profile chats
-            isPartyOwner(partyId)
+            // Party owner (sole verified admin) can create both DM and NPC fake-profile chats
+            (isPartyOwner(partyId)
+              && (incoming().ownerId == request.auth.uid
+                || incoming().ownerId == get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId))
             // Regular lobby members can only create unlocked DM chats with themselves included
-            || (incoming().kind == 'dm'
+            || (incoming().ownerId == get(/databases/$(database)/documents/parties/$(partyId)).data.ownerId
+              && incoming().kind == 'dm'
               && incoming().isLocked == false
               && request.auth.uid in incoming().participantIds
               && isPartyMember(partyId))
@@ -887,26 +829,22 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(partyId)
           && isValidId(chatId)
-          && isValidPartyChat(incoming(), partyId, chatId)
-          && incoming().id == existing().id
-          && incoming().partyId == existing().partyId
-          && incoming().ownerId == existing().ownerId
-          && incoming().kind == existing().kind
-          && incoming().participantIds == existing().participantIds
-          && incoming().participantAId == existing().participantAId
-          && incoming().participantBId == existing().participantBId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
           && (
-            // Party owner can lock/unlock, rename fake profile, change photo/icon, update preview
+            // Verified admin / party owner can lock/unlock, rename fake profile, change photo/icon, update preview
             (isPartyOwner(partyId)
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'npcName', 'npcIcon', 'npcPhotoUrl', 'isLocked',
-                'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
-                'updatedAt'
-              ]))
+              && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
             // Non-owner participant can only update last-message preview when unlocked
-            || (request.auth.uid in existing().participantIds
+            || (isValidPartyChat(incoming(), partyId, chatId)
+              && incoming().id == existing().id
+              && incoming().partyId == existing().partyId
+              && incoming().ownerId == existing().ownerId
+              && incoming().kind == existing().kind
+              && incoming().participantIds == existing().participantIds
+              && incoming().participantAId == existing().participantAId
+              && incoming().participantBId == existing().participantBId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && request.auth.uid in existing().participantIds
               && existing().isLocked == false
               && incoming().isLocked == false
               && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -926,13 +864,15 @@ service cloud.firestore {
             && isValidId(partyId)
             && isValidId(chatId)
             && isValidId(messageId)
-            && (get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
+            && (isAdmin()
+              || get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
               || request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds);
 
           allow list: if isSignedIn()
             && isValidId(partyId)
             && isValidId(chatId)
-            && (get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
+            && (isAdmin()
+              || get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
               || request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds);
 
           allow create: if isSignedIn()
@@ -944,9 +884,7 @@ service cloud.firestore {
             && incoming().createdAt == request.time
             && exists(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId))
             && (
-              (isPartyOwner(partyId)
-                && (get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.ownerId == request.auth.uid
-                  || request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds))
+              isPartyOwner(partyId)
               || (incoming().isNpc == false
                 && request.auth.uid in get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.participantIds
                 && get(/databases/$(database)/documents/parties/$(partyId)/chats/$(chatId)).data.isLocked == false)
@@ -981,7 +919,6 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(notifId)
-          && existing().ownerId == request.auth.uid
           && isPartyOwner(partyId);
       }
 
@@ -1245,8 +1182,7 @@ service cloud.firestore {
       allow update: if false;
 
       allow delete: if isAdmin()
-        && isValidId(notifId)
-        && existing().authorUid == request.auth.uid;
+        && isValidId(notifId);
     }
 
     match /appConfig/{docId} {
