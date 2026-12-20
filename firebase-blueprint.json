@@ -983,6 +983,15 @@
           "type": "boolean",
           "description": "Whether the active Cidade Dorme room is open for players to join."
         },
+        "voorheesBio": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional creator bio displayed in the Conheça Voorhees panel."
+        },
+        "voorheesSocials": {
+          "type": "array",
+          "description": "Up to 8 creator social links displayed in the Conheça Voorhees panel."
+        },
         "updatedByName": {
           "type": "string",
           "minLength": 1,

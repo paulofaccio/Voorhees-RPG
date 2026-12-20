@@ -31,6 +31,7 @@ interface HomeBackgroundModalProps {
   open: boolean;
   config: HomeConfigDoc;
   adminDisplayName: string;
+  initialTab?: HomeBgTab;
   onClose: () => void;
   onNotify?: (msg: string) => void;
 }
@@ -44,6 +45,9 @@ async function compressHomeWallpaper(file: File): Promise<string> {
     [900, 0.65],
     [760, 0.58],
     [640, 0.52],
+    [520, 0.45],
+    [420, 0.4],
+    [340, 0.36],
   ];
   for (const [dim, quality] of attempts) {
     const dataUrl = await compressImageFile(file, dim, quality);
@@ -58,10 +62,11 @@ export function HomeBackgroundModal({
   open,
   config,
   adminDisplayName,
+  initialTab,
   onClose,
   onNotify,
 }: HomeBackgroundModalProps) {
-  const [tab, setTab] = useState<HomeBgTab>('preset');
+  const [tab, setTab] = useState<HomeBgTab>('upload');
   const [category, setCategory] = useState<BackgroundCategory>('all');
   const [search, setSearch] = useState('');
 
@@ -87,13 +92,16 @@ export function HomeBackgroundModal({
         : '',
     );
     setTab(
-      config.bgMode === 'upload'
-        ? 'upload'
-        : config.bgMode === 'url'
-          ? 'url'
-          : 'preset',
+      initialTab ??
+        (config.bgMode === 'upload'
+          ? 'upload'
+          : config.bgMode === 'url'
+            ? 'url'
+            : config.bgMode === 'preset'
+              ? 'preset'
+              : 'upload'),
     );
-  }, [open, config]);
+  }, [open, config, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -374,7 +382,7 @@ export function HomeBackgroundModal({
               }
             >
               <ImagePlus className="h-3.5 w-3.5" />
-              Foto do Aparelho
+              Minha Galeria
             </button>
             <button
               type="button"
@@ -503,7 +511,7 @@ export function HomeBackgroundModal({
               }}
             >
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Envie uma imagem do seu celular ou PC. Ela será otimizada automaticamente para carregar rápido em todos os aparelhos.
+                Escolha uma imagem da galeria do seu celular ou PC. Ela será otimizada automaticamente para que todos vejam na tela inicial.
               </p>
               <label
                 className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer"
@@ -513,7 +521,7 @@ export function HomeBackgroundModal({
                 }}
               >
                 <ImagePlus className="h-4 w-4" />
-                {busy ? 'Processando...' : 'Escolher Foto do Aparelho'}
+                {busy ? 'Otimizando foto...' : 'Escolher da Galeria'}
                 <input
                   type="file"
                   accept="image/*"

@@ -571,6 +571,29 @@ service cloud.firestore {
       );
     }
 
+    function isValidVoorheesSocial(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'platform', 'label', 'url'])
+        && item.keys().hasOnly(['id', 'platform', 'label', 'url'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 32 && item.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && item.platform is string && item.platform in ['instagram', 'youtube', 'twitch', 'tiktok', 'discord', 'x', 'website']
+        && item.label is string && item.label.size() >= 1 && item.label.size() <= 40
+        && item.url is string && item.url.size() >= 8 && item.url.size() <= 300 && item.url.matches('^https://[^\\s]+$');
+    }
+
+    function isValidVoorheesSocialList(list) {
+      return list is list
+        && list.size() <= 8
+        && (list.size() <= 0 || isValidVoorheesSocial(list[0]))
+        && (list.size() <= 1 || isValidVoorheesSocial(list[1]))
+        && (list.size() <= 2 || isValidVoorheesSocial(list[2]))
+        && (list.size() <= 3 || isValidVoorheesSocial(list[3]))
+        && (list.size() <= 4 || isValidVoorheesSocial(list[4]))
+        && (list.size() <= 5 || isValidVoorheesSocial(list[5]))
+        && (list.size() <= 6 || isValidVoorheesSocial(list[6]))
+        && (list.size() <= 7 || isValidVoorheesSocial(list[7]));
+    }
+
     // Validation blueprint: HomeConfig
     function isValidHomeConfig(data) {
       return data.keys().hasAll(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
@@ -578,6 +601,7 @@ service cloud.firestore {
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
           'activePartyId', 'activePartyName', 'activeLobbyOpen',
           'activeCidadeRoomId', 'activeCidadeOpen',
+          'voorheesBio', 'voorheesSocials',
           'updatedByName', 'updatedAt'
         ])
         && data.bgMode is string && data.bgMode in ['default', 'preset', 'upload', 'url']
@@ -597,6 +621,8 @@ service cloud.firestore {
           && (data.activeCidadeRoomId.size() == 0 || isValidId(data.activeCidadeRoomId))
         ))
         && (!('activeCidadeOpen' in data) || data.activeCidadeOpen is bool)
+        && (!('voorheesBio' in data) || (data.voorheesBio is string && data.voorheesBio.size() <= 500))
+        && (!('voorheesSocials' in data) || isValidVoorheesSocialList(data.voorheesSocials))
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
         && data.updatedAt is timestamp;
     }

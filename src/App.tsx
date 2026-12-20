@@ -180,6 +180,10 @@ import {
 import { PersonalBackgroundModal } from './components/PersonalBackgroundModal';
 import { SoundboardModal, AmbientFieldKey } from './components/SoundboardModal';
 import { HomeHubView } from './components/HomeHubView';
+import {
+  HomeChatsDrawer,
+  HomeChatsDrawerTab,
+} from './components/HomeChatsDrawer';
 import { ChatFriendOption, ChatHubView } from './components/ChatHubView';
 import {
   NotificationScope,
@@ -189,6 +193,7 @@ import { FriendsModal } from './components/FriendsModal';
 import { AccountProfileModal } from './components/AccountProfileModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { HomeBackgroundModal } from './components/HomeBackgroundModal';
+import { VoorheesModal } from './components/VoorheesModal';
 import {
   ActiveSkillCheckInstance,
   SkillCheckOverlay,
@@ -556,6 +561,10 @@ export default function App() {
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [homeBgModalOpen, setHomeBgModalOpen] = useState(false);
+  const [homeChatsDrawerOpen, setHomeChatsDrawerOpen] = useState(false);
+  const [homeChatsDrawerTab, setHomeChatsDrawerTab] =
+    useState<HomeChatsDrawerTab>('global');
+  const [voorheesModalOpen, setVoorheesModalOpen] = useState(false);
   const [activeSkillCheck, setActiveSkillCheck] =
     useState<ActiveSkillCheckInstance | null>(null);
   const [liveTugDuel, setLiveTugDuel] = useState<TugDuelDoc | null>(null);
@@ -2322,6 +2331,11 @@ export default function App() {
       );
       setActiveDirectChatId(chatId);
       setFriendsModalOpen(false);
+      setInspectedPlayer(null);
+      if (homeChatsDrawerOpen) {
+        setHomeChatsDrawerTab('private');
+        return;
+      }
       setPreviewLobby(false);
       setPreviewViewer(false);
       if (isLiveViewerMode) {
@@ -3811,10 +3825,8 @@ export default function App() {
             pendingFriendRequests={pendingFriendRequests}
             isOwnerOfParty={false}
             soundPrefs={soundPrefs}
-            globalChatMessages={globalChatMessages}
-            onSendGlobalChat={handleSendGlobalChatMessage}
-            onDeleteGlobalChat={handleDeleteGlobalChatMessage}
-            onOpenPlayerProfile={openPlayerProfile}
+            voorheesBio={homeConfig.voorheesBio}
+            voorheesSocialLabels={(homeConfig.voorheesSocials ?? []).map((s) => s.label)}
             onToggleSound={handleToggleSound}
             onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
             onOpenBackground={() => openPersonalModal('bg')}
@@ -3823,7 +3835,6 @@ export default function App() {
             }
             onOpenFonts={() => openPersonalModal('font')}
             onOpenNotifications={handleOpenNotifications}
-            onOpenFriends={() => setFriendsModalOpen(true)}
             onEnterLobby={() => {
               if (!watchedLobbyOpen) {
                 showToast('O lobby está encerrado por enquanto. Aguarde o Mestre reabrir!');
@@ -3832,12 +3843,8 @@ export default function App() {
               setViewerScreen('lobby');
             }}
             onOpenChats={() => {
-              if (!user) {
-                setAccountModalOpen(true);
-                showToast('Entre na sua conta para usar os chats.');
-              } else {
-                setViewerScreen('chats');
-              }
+              setHomeChatsDrawerTab('global');
+              setHomeChatsDrawerOpen(true);
             }}
             onOpenSheet={exitReadOnlyMode}
             onJoinByCode={handleJoinByCode}
@@ -3847,9 +3854,11 @@ export default function App() {
             activeCidadeRoomId={homeConfig.activeCidadeRoomId}
             activeCidadeOpen={homeConfig.activeCidadeOpen}
             onOpenCidadeDorme={handleOpenCidadeDorme}
+            onOpenVoorhees={() => setVoorheesModalOpen(true)}
           />
           <NotificationsModal
             open={notificationsModalOpen}
+            variant="drawer"
             currentUserId={user?.uid ?? null}
             isOwner={isGlobalAdmin}
             hasActiveParty={Boolean(effectiveWatchPartyId)}
@@ -3859,6 +3868,38 @@ export default function App() {
             onCreateNotification={handleCreateNotification}
             onDeleteNotification={handleDeleteNotification}
             onClose={() => setNotificationsModalOpen(false)}
+          />
+          <HomeChatsDrawer
+            open={homeChatsDrawerOpen}
+            initialTab={homeChatsDrawerTab}
+            currentUserId={user?.uid ?? null}
+            currentUserName={resolvedDisplayName || 'Jogador'}
+            isGlobalAdmin={isGlobalAdmin}
+            partyId={effectiveWatchPartyId}
+            partyOwnerId={watchedParty.ownerId}
+            partyOwnerName={watchedParty.ownerName}
+            isOwnerOfParty={false}
+            viewers={watchedViewers}
+            chats={watchedChats}
+            directChats={directChats}
+            friends={chatFriends}
+            myFriendCode={myFriendCode}
+            friendRequests={friendRequests}
+            friendProfiles={friendProfiles}
+            globalChatMessages={globalChatMessages}
+            activeDirectChatId={activeDirectChatId}
+            onClearActiveDirectChat={() => setActiveDirectChatId(null)}
+            onSendGlobalChat={handleSendGlobalChatMessage}
+            onDeleteGlobalChat={handleDeleteGlobalChatMessage}
+            onOpenPlayerProfile={openPlayerProfile}
+            onAddFriendByCode={handleAddFriendByCode}
+            onAcceptFriend={handleAcceptFriend}
+            onRemoveFriend={handleRemoveFriend}
+            onCopyFriendCode={() => void handleCopyFriendCode()}
+            onStartChatWithFriend={handleStartChatWithFriend}
+            onSignIn={() => setAccountModalOpen(true)}
+            onNotify={showToast}
+            onClose={() => setHomeChatsDrawerOpen(false)}
           />
           <FriendsModal
             open={friendsModalOpen}
@@ -3900,7 +3941,16 @@ export default function App() {
             open={homeBgModalOpen}
             config={homeConfig}
             adminDisplayName={resolvedDisplayName || 'Admin'}
+            initialTab="upload"
             onClose={() => setHomeBgModalOpen(false)}
+            onNotify={showToast}
+          />
+          <VoorheesModal
+            open={voorheesModalOpen}
+            config={homeConfig}
+            isGlobalAdmin={isGlobalAdmin}
+            adminDisplayName={resolvedDisplayName || 'Voorhees_S2'}
+            onClose={() => setVoorheesModalOpen(false)}
             onNotify={showToast}
           />
           {(canViewerRoll || isGlobalAdmin) && (
@@ -4852,10 +4902,8 @@ export default function App() {
           pendingFriendRequests={pendingFriendRequests}
           isOwnerOfParty={Boolean(isGlobalAdmin && activePartyId)}
           soundPrefs={soundPrefs}
-          globalChatMessages={globalChatMessages}
-          onSendGlobalChat={handleSendGlobalChatMessage}
-          onDeleteGlobalChat={handleDeleteGlobalChatMessage}
-          onOpenPlayerProfile={openPlayerProfile}
+          voorheesBio={homeConfig.voorheesBio}
+          voorheesSocialLabels={(homeConfig.voorheesSocials ?? []).map((s) => s.label)}
           onToggleSound={handleToggleSound}
           onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
           onOpenBackground={() => openPersonalModal('bg')}
@@ -4864,7 +4912,6 @@ export default function App() {
           }
           onOpenFonts={() => openPersonalModal('font')}
           onOpenNotifications={handleOpenNotifications}
-          onOpenFriends={() => setFriendsModalOpen(true)}
           onEnterLobby={() => {
             if (isGlobalAdmin) {
               setPreviewLobby(true);
@@ -4877,7 +4924,10 @@ export default function App() {
             handleJoinByCode(homeConfig.activePartyId);
             setViewerScreen('lobby');
           }}
-          onOpenChats={() => setAppScreen('chats')}
+          onOpenChats={() => {
+            setHomeChatsDrawerTab('global');
+            setHomeChatsDrawerOpen(true);
+          }}
           onOpenSheet={() => {
             if (isGlobalAdmin) {
               setAppScreen('sheet');
@@ -4900,9 +4950,11 @@ export default function App() {
           activeCidadeRoomId={homeConfig.activeCidadeRoomId}
           activeCidadeOpen={homeConfig.activeCidadeOpen}
           onOpenCidadeDorme={handleOpenCidadeDorme}
+          onOpenVoorhees={() => setVoorheesModalOpen(true)}
         />
         <NotificationsModal
           open={notificationsModalOpen}
+          variant="drawer"
           currentUserId={user?.uid ?? null}
           isOwner={isGlobalAdmin}
           hasActiveParty={Boolean(activePartyId)}
@@ -4912,6 +4964,38 @@ export default function App() {
           onCreateNotification={handleCreateNotification}
           onDeleteNotification={handleDeleteNotification}
           onClose={() => setNotificationsModalOpen(false)}
+        />
+        <HomeChatsDrawer
+          open={homeChatsDrawerOpen}
+          initialTab={homeChatsDrawerTab}
+          currentUserId={user?.uid ?? null}
+          currentUserName={resolvedDisplayName || (isGlobalAdmin ? 'Mestre' : 'Jogador')}
+          isGlobalAdmin={isGlobalAdmin}
+          partyId={isGlobalAdmin ? activePartyId : homeConfig.activePartyId || null}
+          partyOwnerId={user?.uid ?? ''}
+          partyOwnerName={resolvedDisplayName || 'Mestre'}
+          isOwnerOfParty={Boolean(isGlobalAdmin && activePartyId)}
+          viewers={viewers}
+          chats={isGlobalAdmin ? ownerChats : []}
+          directChats={directChats}
+          friends={chatFriends}
+          myFriendCode={myFriendCode}
+          friendRequests={friendRequests}
+          friendProfiles={friendProfiles}
+          globalChatMessages={globalChatMessages}
+          activeDirectChatId={activeDirectChatId}
+          onClearActiveDirectChat={() => setActiveDirectChatId(null)}
+          onSendGlobalChat={handleSendGlobalChatMessage}
+          onDeleteGlobalChat={handleDeleteGlobalChatMessage}
+          onOpenPlayerProfile={openPlayerProfile}
+          onAddFriendByCode={handleAddFriendByCode}
+          onAcceptFriend={handleAcceptFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onCopyFriendCode={() => void handleCopyFriendCode()}
+          onStartChatWithFriend={handleStartChatWithFriend}
+          onSignIn={() => setAccountModalOpen(true)}
+          onNotify={showToast}
+          onClose={() => setHomeChatsDrawerOpen(false)}
         />
         <FriendsModal
           open={friendsModalOpen}
@@ -4952,7 +5036,16 @@ export default function App() {
           open={homeBgModalOpen}
           config={homeConfig}
           adminDisplayName={resolvedDisplayName || 'Admin'}
+          initialTab="upload"
           onClose={() => setHomeBgModalOpen(false)}
+          onNotify={showToast}
+        />
+        <VoorheesModal
+          open={voorheesModalOpen}
+          config={homeConfig}
+          isGlobalAdmin={isGlobalAdmin}
+          adminDisplayName={resolvedDisplayName || 'Voorhees_S2'}
+          onClose={() => setVoorheesModalOpen(false)}
           onNotify={showToast}
         />
         {isGlobalAdmin && (

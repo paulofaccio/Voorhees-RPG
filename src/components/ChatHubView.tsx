@@ -49,6 +49,7 @@ interface ChatHubViewProps {
   directChats: DirectChatDoc[];
   friends: ChatFriendOption[];
   initialDirectChatId?: string | null;
+  compact?: boolean;
   onClearInitialDirectChat?: () => void;
   onOpenFriends?: () => void;
   onNotify: (msg: string) => void;
@@ -72,6 +73,7 @@ export function ChatHubView({
   directChats,
   friends,
   initialDirectChatId,
+  compact = false,
   onClearInitialDirectChat,
   onOpenFriends,
   onNotify,
@@ -471,68 +473,86 @@ export function ChatHubView({
   })();
 
   return (
-    <div className="relative z-10 mx-auto w-full max-w-5xl space-y-4">
+    <div className={compact ? 'flex h-full min-h-0 flex-col space-y-3' : 'relative z-10 mx-auto w-full max-w-5xl space-y-4'}>
       {/* Header */}
-      <div className="theme-card flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Voltar ao início"
-            className="touch-btn theme-btn-ghost flex h-10 w-10 shrink-0 items-center justify-center"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <div className="min-w-0">
-            <h1 className="theme-heading text-lg sm:text-xl font-bold truncate">
-              Chats Privados
-            </h1>
-            <p className="text-xs truncate" style={{ color: 'var(--theme-text-muted)' }}>
-              Converse por fora com amigos e jogadores, sem precisar estar em um lobby aberto.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onOpenFriends && (
-            <button
-              type="button"
-              onClick={onOpenFriends}
-              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
-            >
-              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              Amigos ({friends.length})
-            </button>
-          )}
-          {onOpenBackground && (
-            <button
-              type="button"
-              onClick={onOpenBackground}
-              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
-            >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              Visual
-            </button>
-          )}
+      {compact ? (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+            Mensagens diretas e conversas secretas da mesa.
+          </p>
           <button
             type="button"
             onClick={openNewModal}
-            className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
+            className="touch-btn theme-btn-primary flex h-10 shrink-0 items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Nova conversa
           </button>
         </div>
-      </div>
+      ) : (
+        <div className="theme-card flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Voltar ao início"
+              className="touch-btn theme-btn-ghost flex h-10 w-10 shrink-0 items-center justify-center"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="theme-heading text-lg sm:text-xl font-bold truncate">
+                Chats Privados
+              </h1>
+              <p className="text-xs truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                Converse por fora com amigos e jogadores, sem precisar estar em um lobby aberto.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenFriends && (
+              <button
+                type="button"
+                onClick={onOpenFriends}
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+              >
+                <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                Amigos ({friends.length})
+              </button>
+            )}
+            {onOpenBackground && (
+              <button
+                type="button"
+                onClick={onOpenBackground}
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                Visual
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={openNewModal}
+              className="touch-btn theme-btn-primary flex h-10 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Nova conversa
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Pane */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+      <div className={compact ? 'flex flex-1 min-h-0 flex-col' : 'grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch'}>
         {/* Conversations List */}
         <aside
-          className={`theme-card md:col-span-4 flex flex-col overflow-hidden ${
-            hasSelection ? 'hidden md:flex' : 'flex'
-          }`}
-          style={{ minHeight: '420px', maxHeight: '72dvh' }}
+          className={
+            compact
+              ? `theme-card-inset flex flex-1 min-h-0 flex-col overflow-hidden ${hasSelection ? 'hidden' : 'flex'}`
+              : `theme-card md:col-span-4 flex flex-col overflow-hidden ${hasSelection ? 'hidden md:flex' : 'flex'}`
+          }
+          style={compact ? { minHeight: '320px' } : { minHeight: '420px', maxHeight: '72dvh' }}
         >
           <div
             className="border-b px-4 py-3 text-xs font-bold uppercase tracking-wider flex items-center justify-between"
@@ -631,10 +651,12 @@ export function ChatHubView({
 
         {/* Active Thread Pane */}
         <section
-          className={`theme-card md:col-span-8 flex flex-col overflow-hidden ${
-            hasSelection ? 'flex' : 'hidden md:flex'
-          }`}
-          style={{ minHeight: '420px', maxHeight: '72dvh' }}
+          className={
+            compact
+              ? `theme-card-inset flex flex-1 min-h-0 flex-col overflow-hidden ${hasSelection ? 'flex' : 'hidden'}`
+              : `theme-card md:col-span-8 flex flex-col overflow-hidden ${hasSelection ? 'flex' : 'hidden md:flex'}`
+          }
+          style={compact ? { minHeight: '320px' } : { minHeight: '420px', maxHeight: '72dvh' }}
         >
           {!activeHeader ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -662,7 +684,7 @@ export function ChatHubView({
                     type="button"
                     onClick={() => setSelectedRef(null)}
                     aria-label="Voltar às conversas"
-                    className="touch-btn theme-btn-ghost flex md:hidden h-9 w-9 shrink-0 items-center justify-center"
+                    className={`touch-btn theme-btn-ghost flex ${compact ? '' : 'md:hidden'} h-9 w-9 shrink-0 items-center justify-center`}
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   </button>

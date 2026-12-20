@@ -1364,10 +1364,27 @@
   will-change: transform, opacity;
 }
 
+@keyframes drawer-slide-in-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(100%, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-drawer-in {
+  animation: drawer-slide-in-right 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-delta-float,
   .animate-sheet-up,
   .animate-fade-in,
+  .animate-drawer-in,
   .animate-hp-damage,
   .animate-hp-heal,
   .animate-hp-shield,

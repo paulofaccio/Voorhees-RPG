@@ -37,6 +37,7 @@ export interface UnifiedNotificationItem {
 
 interface NotificationsModalProps {
   open: boolean;
+  variant?: 'modal' | 'drawer';
   currentUserId: string | null;
   isOwner: boolean;
   hasActiveParty: boolean;
@@ -87,6 +88,7 @@ const KIND_META: Record<
 
 export function NotificationsModal({
   open,
+  variant = 'modal',
   currentUserId,
   isOwner,
   hasActiveParty,
@@ -196,9 +198,15 @@ export function NotificationsModal({
     }
   };
 
+  const isDrawer = variant === 'drawer';
+
   return (
     <div
-      className="animate-fade-in fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className={`animate-fade-in fixed inset-0 z-50 flex ${
+        isDrawer
+          ? 'justify-end'
+          : 'items-end sm:items-center justify-center p-0 sm:p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="notifications-title"
@@ -209,7 +217,11 @@ export function NotificationsModal({
         aria-hidden="true"
       />
       <div
-        className="animate-sheet-up relative w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-[var(--theme-radius)] sm:rounded-[var(--theme-radius)] border p-5 sm:p-6"
+        className={`relative w-full overflow-y-auto border ${
+          isDrawer
+            ? 'animate-drawer-in h-dvh max-w-md border-l p-5 sm:p-6 pb-safe'
+            : 'animate-sheet-up sm:max-w-lg max-h-[90dvh] rounded-t-[var(--theme-radius)] sm:rounded-[var(--theme-radius)] p-5 sm:p-6'
+        }`}
         style={{
           backgroundColor: 'var(--theme-surface)',
           borderColor: 'var(--theme-border-strong)',

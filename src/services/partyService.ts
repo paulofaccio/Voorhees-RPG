@@ -165,6 +165,22 @@ export interface UserPresenceProfile {
 
 export type HomeBgMode = 'default' | 'preset' | 'upload' | 'url';
 
+export type VoorheesSocialPlatform =
+  | 'instagram'
+  | 'youtube'
+  | 'twitch'
+  | 'tiktok'
+  | 'discord'
+  | 'x'
+  | 'website';
+
+export interface VoorheesSocialLink {
+  id: string;
+  platform: VoorheesSocialPlatform;
+  label: string;
+  url: string;
+}
+
 export interface HomeConfigDoc {
   bgMode: HomeBgMode;
   presetId: string;
@@ -175,6 +191,8 @@ export interface HomeConfigDoc {
   activeLobbyOpen?: boolean;
   activeCidadeRoomId?: string;
   activeCidadeOpen?: boolean;
+  voorheesBio?: string;
+  voorheesSocials?: VoorheesSocialLink[];
   updatedByName: string;
   updatedAt?: Timestamp;
 }
@@ -189,6 +207,8 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   activeLobbyOpen: true,
   activeCidadeRoomId: '',
   activeCidadeOpen: false,
+  voorheesBio: '',
+  voorheesSocials: [],
   updatedByName: 'Admin',
 };
 
@@ -2314,6 +2334,51 @@ export function safeHomeBgImageUrl(url?: string | null): string {
   return '';
 }
 
+const VALID_VOORHEES_PLATFORMS: VoorheesSocialPlatform[] = [
+  'instagram',
+  'youtube',
+  'twitch',
+  'tiktok',
+  'discord',
+  'x',
+  'website',
+];
+
+export function safeVoorheesSocialUrl(raw?: string | null): string {
+  if (typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^http:\/\//i.test(trimmed)) {
+    trimmed = `https://${trimmed.slice(7)}`;
+  } else if (!/^https:\/\//i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
+  if (trimmed.length < 8 || trimmed.length > 300 || !/^https:\/\/[^\s]+$/.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
+function sanitizeVoorheesSocials(raw: unknown): VoorheesSocialLink[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VoorheesSocialLink[] = [];
+  for (let i = 0; i < raw.length && out.length < 8; i += 1) {
+    const item = raw[i] as Partial<VoorheesSocialLink> | null;
+    if (!item || typeof item !== 'object') continue;
+    const rawId = typeof item.id === 'string' ? item.id.trim().replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const id = (rawId || `soc_${i + 1}`).slice(0, 32);
+    const platform: VoorheesSocialPlatform =
+      item.platform && VALID_VOORHEES_PLATFORMS.includes(item.platform)
+        ? item.platform
+        : 'website';
+    const label = (typeof item.label === 'string' ? item.label.trim() : '').slice(0, 40);
+    const url = safeVoorheesSocialUrl(item.url);
+    if (!label || !url) continue;
+    out.push({ id, platform, label, url });
+  }
+  return out;
+}
+
 export function subscribeToHomeConfig(
   onConfig: (config: HomeConfigDoc) => void,
   onError?: (err: unknown) => void,
@@ -2349,6 +2414,9 @@ export function subscribeToHomeConfig(
             : '',
         activeCidadeOpen:
           typeof data.activeCidadeOpen === 'boolean' ? data.activeCidadeOpen : false,
+        voorheesBio:
+          typeof data.voorheesBio === 'string' ? data.voorheesBio.slice(0, 500) : '',
+        voorheesSocials: sanitizeVoorheesSocials(data.voorheesSocials),
         updatedByName:
           typeof data.updatedByName === 'string' && data.updatedByName.trim()
             ? data.updatedByName.slice(0, 80)
@@ -2378,6 +2446,8 @@ export async function updateHomeConfig(payload: {
   activeLobbyOpen?: boolean;
   activeCidadeRoomId?: string;
   activeCidadeOpen?: boolean;
+  voorheesBio?: string;
+  voorheesSocials?: VoorheesSocialLink[];
   updatedByName?: string;
 }): Promise<void> {
   const user = auth.currentUser;
@@ -2391,7 +2461,14 @@ export async function updateHomeConfig(payload: {
     let existingLobbyOpen = true;
     let existingCidadeRoomId = '';
     let existingCidadeOpen = false;
-    if (payload.activePartyId === undefined || payload.activeCidadeRoomId === undefined) {
+    let existingVoorheesBio = '';
+    let existingVoorheesSocials: VoorheesSocialLink[] = [];
+    if (
+      payload.activePartyId === undefined ||
+      payload.activeCidadeRoomId === undefined ||
+      payload.voorheesBio === undefined ||
+      payload.voorheesSocials === undefined
+    ) {
       const snap = await getDoc(doc(db, 'appConfig', 'home'));
       if (snap.exists()) {
         const prev = snap.data() as Partial<HomeConfigDoc>;
@@ -2409,6 +2486,9 @@ export async function updateHomeConfig(payload: {
             : '';
         existingCidadeOpen =
           typeof prev.activeCidadeOpen === 'boolean' ? prev.activeCidadeOpen : false;
+        existingVoorheesBio =
+          typeof prev.voorheesBio === 'string' ? prev.voorheesBio.slice(0, 500) : '';
+        existingVoorheesSocials = sanitizeVoorheesSocials(prev.voorheesSocials);
       }
     }
     const nextPartyId =
@@ -2431,6 +2511,14 @@ export async function updateHomeConfig(payload: {
         : existingCidadeRoomId;
     const nextCidadeOpen =
       payload.activeCidadeOpen !== undefined ? payload.activeCidadeOpen : existingCidadeOpen;
+    const nextVoorheesBio =
+      payload.voorheesBio !== undefined
+        ? payload.voorheesBio.trim().slice(0, 500)
+        : existingVoorheesBio;
+    const nextVoorheesSocials =
+      payload.voorheesSocials !== undefined
+        ? sanitizeVoorheesSocials(payload.voorheesSocials)
+        : existingVoorheesSocials;
 
     await setDoc(doc(db, 'appConfig', 'home'), {
       bgMode: payload.bgMode,
@@ -2442,12 +2530,36 @@ export async function updateHomeConfig(payload: {
       activeLobbyOpen: nextLobbyOpen,
       activeCidadeRoomId: nextCidadeRoomId,
       activeCidadeOpen: nextCidadeOpen,
+      voorheesBio: nextVoorheesBio,
+      voorheesSocials: nextVoorheesSocials,
       updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function updateVoorheesProfile(payload: {
+  bio: string;
+  socials: VoorheesSocialLink[];
+  currentConfig?: HomeConfigDoc;
+  updatedByName?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode editar o painel Conheça Voorhees.');
+  }
+  const base = payload.currentConfig ?? DEFAULT_HOME_CONFIG;
+  return updateHomeConfig({
+    bgMode: base.bgMode,
+    presetId: base.presetId,
+    bgImage: base.bgImage,
+    bgOverlay: base.bgOverlay,
+    voorheesBio: payload.bio,
+    voorheesSocials: payload.socials,
+    updatedByName: payload.updatedByName || user.displayName || 'Admin',
+  });
 }
 
 export async function publishHomeActiveParty(payload: {
