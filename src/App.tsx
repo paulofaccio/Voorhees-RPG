@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowLeft,
@@ -150,6 +150,7 @@ import {
   triggerLobbySfx,
   updateLobbyAmbient,
   updateLobbyCharacterEconomy,
+  updateLobbyCharacterGang,
   updateLobbyMusic,
   updateLobbyScreenEffect,
   updateSkillCheckSettings,
@@ -159,7 +160,19 @@ import {
   upsertRemoteLobbyCharacter,
   upsertRemoteSpell,
 } from './services/partyService';
-import { ALL_PURCHASABLE_SKILLS_BY_ID } from './data/escolaBiblicaCatalog';
+import {
+  ALL_PURCHASABLE_SKILLS_BY_ID,
+  RPG_GANGS_BY_ID,
+  RpgGangId,
+} from './data/escolaBiblicaCatalog';
+import {
+  ChatReadState,
+  countUnreadGlobalMessages,
+  getThreadKey,
+  isThreadUnread,
+  loadChatReadState,
+  saveChatReadState,
+} from './utils/chatReadState';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import { DiceRollResult } from './utils/dice';
@@ -567,6 +580,9 @@ export default function App() {
   const [directChats, setDirectChats] = useState<DirectChatDoc[]>([]);
   const [activeDirectChatId, setActiveDirectChatId] = useState<string | null>(null);
   const [globalChatMessages, setGlobalChatMessages] = useState<GlobalChatMessageDoc[]>([]);
+  const [chatReadState, setChatReadState] = useState<ChatReadState>(() =>
+    loadChatReadState(null),
+  );
   const [inspectedPlayer, setInspectedPlayer] = useState<{ uid: string; name: string } | null>(null);
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -1289,7 +1305,48 @@ export default function App() {
     };
   }, [user, acceptedFriendUidsKey]);
 
-  // Fetch profile photos for players assigned to lobby character cards
+  useEffect(() => {
+    setChatReadState(loadChatReadState(user?.uid ?? null));
+  }, [user?.uid]);
+
+  const markGlobalChatRead = useCallback(
+    (latestMs = Date.now()) => {
+      if (!user?.uid) return;
+      setChatReadState((prev) => {
+        if (latestMs <= prev.globalLastSeenMs) return prev;
+        const next: ChatReadState = {
+          ...prev,
+          globalLastSeenMs: latestMs,
+        };
+        saveChatReadState(user.uid, next);
+        return next;
+      });
+    },
+    [user?.uid],
+  );
+
+  const markChatThreadRead = useCallback(
+    (scope: 'direct' | 'party', chatId: string, lastAtMs = Date.now()) => {
+      if (!user?.uid || !chatId) return;
+      const key = getThreadKey(scope, chatId);
+      setChatReadState((prev) => {
+        const current = prev.threads[key] ?? 0;
+        if (lastAtMs <= current) return prev;
+        const next: ChatReadState = {
+          ...prev,
+          threads: {
+            ...prev.threads,
+            [key]: lastAtMs,
+          },
+        };
+        saveChatReadState(user.uid, next);
+        return next;
+      });
+    },
+    [user?.uid],
+  );
+
+  // Fetch profile photos for players assigned to lobby character cards and chat participants
   const assignedLobbyPlayerUidsKey = Array.from(
     new Set(
       [
@@ -1299,7 +1356,17 @@ export default function App() {
           : []),
       ]
         .map((c) => c.assignedPlayerId?.trim() || '')
-        .filter((uid) => uid.length > 0),
+        .concat(
+          directChats.flatMap((c) => [c.participantAId, c.participantBId]),
+          watchedChats.flatMap((c) => [c.participantAId, c.participantBId, c.ownerId]),
+          ownerChats.flatMap((c) => [c.participantAId, c.participantBId, c.ownerId]),
+          watchedViewers.map((v) => v.viewerId),
+          viewers.map((v) => v.viewerId),
+          globalChatMessages.map((m) => m.senderUid),
+          friendRequests.flatMap((r) => [r.fromUid, r.toUid]),
+          watchedParty?.ownerId ? [watchedParty.ownerId] : [],
+        )
+        .filter((uid) => Boolean(uid && uid.trim().length > 0)),
     ),
   )
     .sort()
@@ -2393,6 +2460,7 @@ export default function App() {
         senderClass: userProfile?.characterClass || '',
         senderAccentColor: userProfile?.accentColor || '',
       });
+      markGlobalChatRead(Date.now());
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Não foi possível enviar mensagem.');
       throw err;
@@ -2474,6 +2542,24 @@ export default function App() {
     : null;
   const resolvedPhotoUrl =
     userProfile?.avatarPhotoUrl || user?.photoURL || null;
+
+  const activePartyChats = isLiveViewerMode
+    ? watchedChats
+    : isGlobalAdmin
+      ? ownerChats
+      : [];
+  const unreadGlobalCount = user
+    ? countUnreadGlobalMessages(globalChatMessages, user.uid, chatReadState)
+    : 0;
+  const unreadPrivateCount = user
+    ? directChats.filter((c) =>
+        isThreadUnread(c, 'direct', user.uid, resolvedDisplayName, chatReadState),
+      ).length +
+      activePartyChats.filter((c) =>
+        isThreadUnread(c, 'party', user.uid, resolvedDisplayName, chatReadState),
+      ).length
+    : 0;
+  const unreadChatCount = unreadGlobalCount + unreadPrivateCount;
 
   const playerProfileModalEl = (
     <PlayerProfileModal
@@ -2626,6 +2712,42 @@ export default function App() {
         err instanceof Error && err.message
           ? err.message
           : 'Não foi possível remover a habilidade.',
+      );
+    }
+  };
+
+  const handleAssignLobbyCharacterGang = async (
+    charId: string,
+    gangId: RpgGangId | '',
+  ) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode atribuir ou alterar a gangue de um jogador.');
+      return;
+    }
+    const targetPartyId = isLiveViewerMode
+      ? effectiveWatchPartyId
+      : confirmedOwnedPartyId;
+    if (!targetPartyId) {
+      showToast('Abra a mesa ao vivo para atribuir gangues aos personagens.');
+      return;
+    }
+    try {
+      await updateLobbyCharacterGang(targetPartyId, charId, gangId);
+      if (gangId) {
+        const gang = RPG_GANGS_BY_ID[gangId];
+        showToast(
+          gang
+            ? `Gangue "${gang.name}" atribuída ao personagem!`
+            : 'Gangue atribuída!',
+        );
+      } else {
+        showToast('Personagem removido da gangue.');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível atualizar a gangue.',
       );
     }
   };
@@ -3884,6 +4006,7 @@ export default function App() {
             purchasedSkills={purchasedSkills.filter(
               (ps) => ps.charId === liveInspectedChar.id,
             )}
+            gangId={liveInspectedChar.gangId ?? ''}
             onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
             onExit={() => setViewerInspectChar(null)}
           />
@@ -3985,7 +4108,7 @@ export default function App() {
             lobbyOpen={watchedLobbyOpen}
             partyName={watchedParty.partyName}
             partyCode={effectiveWatchPartyId}
-            chatCount={watchedChats.length + directChats.length}
+            chatCount={unreadChatCount}
             unreadNotifications={unreadNotifications}
             onlineFriendsCount={onlineFriendsCount}
             pendingFriendRequests={pendingFriendRequests}
@@ -4058,9 +4181,15 @@ export default function App() {
             myFriendCode={myFriendCode}
             friendRequests={friendRequests}
             friendProfiles={friendProfiles}
+            chatProfiles={resolvedLobbyPlayerProfiles}
+            readState={chatReadState}
+            unreadGlobalCount={unreadGlobalCount}
+            unreadPrivateCount={unreadPrivateCount}
             globalChatMessages={globalChatMessages}
             activeDirectChatId={activeDirectChatId}
             onClearActiveDirectChat={() => setActiveDirectChatId(null)}
+            onMarkGlobalRead={markGlobalChatRead}
+            onMarkThreadRead={markChatThreadRead}
             onSendGlobalChat={handleSendGlobalChatMessage}
             onDeleteGlobalChat={handleDeleteGlobalChatMessage}
             onOpenPlayerProfile={openPlayerProfile}
@@ -4231,8 +4360,11 @@ export default function App() {
               chats={watchedChats}
               directChats={directChats}
               friends={chatFriends}
+              chatProfiles={resolvedLobbyPlayerProfiles}
+              readState={chatReadState}
               initialDirectChatId={activeDirectChatId}
               onClearInitialDirectChat={() => setActiveDirectChatId(null)}
+              onMarkThreadRead={markChatThreadRead}
               onOpenFriends={() => setFriendsModalOpen(true)}
               onNotify={showToast}
               onOpenBackground={() => openPersonalModal('bg')}
@@ -4379,6 +4511,7 @@ export default function App() {
           personalBg={personalBg}
           soundEnabled={soundPrefs.enabled}
           unreadNotifications={unreadNotifications}
+          unreadChatCount={unreadPrivateCount}
           skillCheckConfig={skillCheckConfig}
           skillCheckResults={skillCheckResults}
           diceRollResults={diceRollResults}
@@ -4434,6 +4567,9 @@ export default function App() {
           purchasedSkills={purchasedSkills}
           onPurchaseSkill={handlePurchaseLobbySkill}
           onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
+          onAssignCharacterGang={
+            isGlobalAdmin ? handleAssignLobbyCharacterGang : undefined
+          }
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -4625,6 +4761,7 @@ export default function App() {
         avatarPhotoUrl: entry.character.avatar?.photoDataUrl ?? '',
         assignedPlayerId: entry.assignedPlayerId,
         assignedPlayerName: entry.assignedPlayerName,
+        gangId: remoteMatch?.gangId ?? '',
         money: remoteMatch?.money ?? entry.character.money ?? 0,
         fame: remoteMatch?.fame ?? entry.character.fame ?? 0,
         lastEventKind: entry.lastEventKind,
@@ -4654,6 +4791,7 @@ export default function App() {
           personalBg={personalBg}
           soundEnabled={soundPrefs.enabled}
           unreadNotifications={unreadNotifications}
+          unreadChatCount={unreadPrivateCount}
           skillCheckConfig={skillCheckConfig}
           skillCheckResults={skillCheckResults}
           diceRollResults={diceRollResults}
@@ -4718,6 +4856,9 @@ export default function App() {
           purchasedSkills={purchasedSkills}
           onPurchaseSkill={handlePurchaseLobbySkill}
           onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
+          onAssignCharacterGang={
+            isGlobalAdmin ? handleAssignLobbyCharacterGang : undefined
+          }
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -4926,8 +5067,11 @@ export default function App() {
             chats={isGlobalAdmin ? ownerChats : []}
             directChats={directChats}
             friends={chatFriends}
+            chatProfiles={resolvedLobbyPlayerProfiles}
+            readState={chatReadState}
             initialDirectChatId={activeDirectChatId}
             onClearInitialDirectChat={() => setActiveDirectChatId(null)}
+            onMarkThreadRead={markChatThreadRead}
             onOpenFriends={() => setFriendsModalOpen(true)}
             onNotify={showToast}
             onOpenBackground={() => openPersonalModal('bg')}
@@ -5079,7 +5223,7 @@ export default function App() {
               : homeConfig.activePartyName || 'Ficha de Status RPG'
           }
           partyCode={isGlobalAdmin ? activePartyId : homeConfig.activePartyId || null}
-          chatCount={isGlobalAdmin ? ownerChats.length + directChats.length : directChats.length}
+          chatCount={unreadChatCount}
           unreadNotifications={unreadNotifications}
           onlineFriendsCount={onlineFriendsCount}
           pendingFriendRequests={pendingFriendRequests}
@@ -5171,9 +5315,15 @@ export default function App() {
           myFriendCode={myFriendCode}
           friendRequests={friendRequests}
           friendProfiles={friendProfiles}
+          chatProfiles={resolvedLobbyPlayerProfiles}
+          readState={chatReadState}
+          unreadGlobalCount={unreadGlobalCount}
+          unreadPrivateCount={unreadPrivateCount}
           globalChatMessages={globalChatMessages}
           activeDirectChatId={activeDirectChatId}
           onClearActiveDirectChat={() => setActiveDirectChatId(null)}
+          onMarkGlobalRead={markGlobalChatRead}
+          onMarkThreadRead={markChatThreadRead}
           onSendGlobalChat={handleSendGlobalChatMessage}
           onDeleteGlobalChat={handleDeleteGlobalChatMessage}
           onOpenPlayerProfile={openPlayerProfile}

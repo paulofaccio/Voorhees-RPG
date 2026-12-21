@@ -483,6 +483,12 @@
         },
         "money": { "type": "integer", "description": "Player currency/money (-999999..999999), editable only by admin." },
         "fame": { "type": "integer", "description": "Player fame/reputation (-999999..999999), editable only by admin." },
+        "gangId": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": ["", "bullies", "nerds", "jocks", "preppies", "gossipers", "freaks", "arties", "bikers"],
+          "description": "Optional gang ID assigned exclusively by the GM."
+        },
         "lastEventKind": {
           "type": "string",
           "enum": ["", "damage", "heal", "shield", "levelup"]
@@ -636,6 +642,11 @@
         "lastMessageSenderName": {
           "type": "string",
           "maxLength": 80
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "lastMessageAt": {
           "type": "string",
@@ -1151,6 +1162,11 @@
           "type": "string",
           "maxLength": 80
         },
+        "lastMessageSenderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "lastMessageAt": {
           "type": "string",
           "format": "date-time"
@@ -1610,10 +1626,16 @@
         "skillId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "skillName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "description": { "type": "string", "minLength": 1, "maxLength": 360 },
-        "source": { "type": "string", "enum": ["shop", "class"] },
+        "source": { "type": "string", "enum": ["shop", "class", "gang"] },
+        "gangId": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": ["", "bullies", "nerds", "jocks", "preppies", "gossipers", "freaks", "arties", "bikers"],
+          "description": "Optional gang ID when source is gang."
+        },
         "categoryLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
         "currency": { "type": "string", "enum": ["money", "fame"] },
-        "cost": { "type": "integer" },
+        "cost": { "type": "integer", "description": "Skill cost (0..999)." },
         "buyerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" }
       },

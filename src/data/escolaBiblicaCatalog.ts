@@ -9,7 +9,7 @@ export type SkillCategoryId =
   | 'diversas';
 
 export type SkillCurrency = '$' | '★';
-export type PurchasedSkillSource = 'shop' | 'class';
+export type PurchasedSkillSource = 'shop' | 'class' | 'gang';
 
 export interface ShopSkillDefinition {
   id: string;
@@ -823,6 +823,508 @@ export const RPG_CLASSES: RpgClassDefinition[] = [
   },
 ];
 
+export type RpgGangId =
+  | 'bullies'
+  | 'nerds'
+  | 'jocks'
+  | 'preppies'
+  | 'gossipers'
+  | 'freaks'
+  | 'arties'
+  | 'bikers';
+
+export const VALID_GANG_IDS: RpgGangId[] = [
+  'bullies',
+  'nerds',
+  'jocks',
+  'preppies',
+  'gossipers',
+  'freaks',
+  'arties',
+  'bikers',
+];
+
+export interface RpgGangMove {
+  name: string;
+  description: string;
+  damage?: string;
+  staminaCost?: string;
+}
+
+export interface RpgGangSkillDefinition {
+  id: string;
+  gangId: RpgGangId;
+  gangName: string;
+  name: string;
+  description: string;
+  cost: number;
+  currency: '★';
+}
+
+export interface RpgGangDefinition {
+  id: RpgGangId;
+  name: string;
+  subtitle: string;
+  description: string;
+  incomeSource: string;
+  imageUrl: string;
+  accentColor: string;
+  moves: RpgGangMove[];
+  skills: RpgGangSkillDefinition[];
+}
+
+export const RPG_GANGS: RpgGangDefinition[] = [
+  {
+    id: 'bullies',
+    name: 'OS BULLIES',
+    subtitle: 'Os Valentões',
+    description:
+      'OS BULLIES SÃO UM GRUPO DESORGANIZADO, NÃO POSSUEM UM AMBIENTE ESPECÍFICO MAS GERALMENTE ANDAM EM BANDO E ENCURRALAM SUA VÍTIMA. SÃO BONS DE BRIGA.',
+    incomeSource:
+      'OS VALENTÕES GANHAM DINHEIRO COM A INTIMIDAÇÃO ESCOLAR USANDO SUA HABILIDADE OU SENDO PAGOS PARA BATER EM ALGUÉM.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__33__20261215_194824_0032_db5ed4b8.png',
+    accentColor: '#ef4444',
+    moves: [
+      {
+        name: 'CUECÃO',
+        description:
+          'O CUECÃO SUSPENDE O JOGADOR NO AR PELA CUECA, ATORDOA POR UMA RODADA (PRECISA ATACAR POR TRÁS PARA FUNCIONAR).',
+        damage: '1',
+        staminaCost: '2',
+      },
+      {
+        name: 'QUEBRA-CRÂNIO',
+        description: 'ARREMESSA O JOGADOR CONTRA O CHÃO.',
+        damage: '3 + FORÇA',
+        staminaCost: '5',
+      },
+      {
+        name: 'AGARRAR',
+        description:
+          'VOCÊ ENTRA EM UMA DISPUTA DE FORÇAS CONTRA ALGUM JOGADOR (1D6 + FORÇA, MELHOR DE 3; PODE GASTAR ESTAMINA PARA ACRESCENTAR NA PONTUAÇÃO). SE VENCER, PODE FAZER OUTRO GOLPE COM TOTAL SUCESSO OU EMPURRAR ATÉ ALGUM LUGAR (LIXEIRA, PENDURAR OU EMPURRAR).',
+        staminaCost: '2',
+      },
+      {
+        name: 'MONTAR ENCIMA',
+        description:
+          'VOCÊ MANTÉM O ADVERSÁRIO DE REFÉM DANDO 3 SOCOS A CADA RODADA, DISPUTANDO TESTE DE FORÇA A CADA RODADA (EXCETO SE ALGUM ALIADO DELE TE ATACAR).',
+        damage: '3 por rodada',
+        staminaCost: '4 (1 p/ cada rodada em cima)',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_bullies_intimidar',
+        gangId: 'bullies',
+        gangName: 'OS BULLIES',
+        name: 'INTIMIDAR',
+        description:
+          'VOCÊ ESCOLHE UM JOGADOR PARA INTIMIDAR. ELE USARÁ 3D10 + BRAVURA, PRECISANDO SUPERAR 22. CASO ELE PERCA, ELE DEVERÁ 5 DÓLARES PARA O BULLIER.',
+        cost: 5,
+        currency: '★',
+      },
+      {
+        id: 'gang_bullies_oposicao',
+        gangId: 'bullies',
+        gangName: 'OS BULLIES',
+        name: 'OPOSIÇÃO',
+        description:
+          'QUANDO FOR PEGO POR UMA FREIRA INSPETORA, VOCÊ GANHA +5 NO TESTE DE FORÇA.',
+        cost: 10,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'nerds',
+    name: 'OS NERDS',
+    subtitle: 'Os Esquisitos',
+    description:
+      'GERALMENTE APENAS OS NERDS SE GOSTAM, O GRUPO QUE AS PESSOAS MAIS MENOSPREZAM, EVITANDO CONTATO OU FAZENDO BULLYING.',
+    incomeSource:
+      'OS NERDS FATURAM COM SERVIÇOS DE LIÇÃO DE CASA, COM SUAS MESAS DE RPG PAGAS E COM A VENDA DE WALKIE-TALKIES.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__34__20261215_194824_0033_00917135.png',
+    accentColor: '#22c55e',
+    moves: [
+      {
+        name: 'ARRANHÃO',
+        description:
+          'CAUSA SANGRAMENTO, -1 POR RODADA (JOGADOR PODE TIRAR UMA RODADA PARA SEGURAR O FERIMENTO E O EFEITO SERÁ CANCELADO).',
+        damage: '2',
+        staminaCost: '3',
+      },
+      {
+        name: 'JOELHADA NA BARRIGA',
+        description: 'ATORDOA POR 1 RODADA.',
+        damage: '2',
+        staminaCost: '3',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_nerds_dados_extras',
+        gangId: 'nerds',
+        gangName: 'OS NERDS',
+        name: 'DADOS EXTRAS',
+        description:
+          'UMA VEZ POR SESSÃO VOCÊ PODE USAR UM DADO (1D10) A MAIS PARA CONSEGUIR UM TESTE QUE FALHOU.',
+        cost: 10,
+        currency: '★',
+      },
+      {
+        id: 'gang_nerds_estudos',
+        gangId: 'nerds',
+        gangName: 'OS NERDS',
+        name: 'ESTUDOS',
+        description: 'VOCÊ ACRESCENTA +5 EM TESTES DE INTELECTO.',
+        cost: 5,
+        currency: '★',
+      },
+      {
+        id: 'gang_nerds_nivel_maximo',
+        gangId: 'nerds',
+        gangName: 'OS NERDS',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description: 'SUA GANGUE APRENDE UM GOLPE NOVO DA PREFERÊNCIA DE VOCÊS.',
+        cost: 50,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'jocks',
+    name: 'OS JOCKS',
+    subtitle: 'Os Atletas',
+    description:
+      'OS JOCKS SÃO DESDE O FORTÃO MALHADO ATÉ A LÍDER DE TORCIDA GATA. OS ATLETAS COSTUMAM FICAR EM UMA ÁREA TREINANDO OU JOGANDO ALGO, SÃO POPULARES E "BEM VISTOS" NO GERAL.',
+    incomeSource:
+      'NÃO POSSUEM UMA RENDA ATIVA. SEUS FÃS PAGAM PRESENTES PARA ELES EM FORMA DE ADMIRAÇÃO.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__35__20261215_194824_0034_328ff87e.png',
+    accentColor: '#3b82f6',
+    moves: [
+      {
+        name: 'JOELHADA VOADORA',
+        description: 'SALTA POR 3 METROS DERRUBANDO O INIMIGO.',
+        damage: '3',
+        staminaCost: '4',
+      },
+      {
+        name: 'MONTAR ENCIMA',
+        description:
+          'VOCÊ MANTÉM O ADVERSÁRIO DE REFÉM DANDO 3 SOCOS A CADA RODADA, DISPUTANDO TESTE DE FORÇA A CADA RODADA (EXCETO SE ALGUM ALIADO DELE TE ATACAR).',
+        damage: '3 por rodada',
+        staminaCost: '4 (1 p/ cada rodada em cima)',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_jocks_maratona',
+        gangId: 'jocks',
+        gangName: 'OS JOCKS',
+        name: 'MARATONA',
+        description:
+          'NINGUÉM É NATURAL... UMA VEZ POR SESSÃO, EM UM COMBATE, VOCÊ PODE USAR ESSA HABILIDADE PARA CORRER 10 METROS.',
+        cost: 10,
+        currency: '★',
+      },
+      {
+        id: 'gang_jocks_ate_a_falha',
+        gangId: 'jocks',
+        gangName: 'OS JOCKS',
+        name: 'ATÉ A FALHA',
+        description:
+          'UMA VEZ POR SESSÃO, AO USAR ESSA HABILIDADE EM UM COMBATE, AO ESGOTAR TODA ESTAMINA, VOCÊ RECUPERA METADE DELA DE VOLTA.',
+        cost: 15,
+        currency: '★',
+      },
+      {
+        id: 'gang_jocks_nivel_maximo',
+        gangId: 'jocks',
+        gangName: 'OS JOCKS',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description: 'SUA GANGUE APRENDE UM GOLPE NOVO DA PREFERÊNCIA DE VOCÊS.',
+        cost: 50,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'preppies',
+    name: 'OS PREPPIES',
+    subtitle: 'Os Riquinhos',
+    description:
+      'OS RIQUINHOS EM SUA ESMAGADORA MAIORIA NÃO SE ENTURMAM COM OUTROS GRUPOS. GRANDE PARTE SÃO MESQUINHOS QUE SE ACHAM MELHOR QUE TODO MUNDO. ELES POSSUEM UM DORMITÓRIO EXCLUSIVO FINANCIADO PELOS RESPECTIVOS FAMILIARES.',
+    incomeSource:
+      'OS RIQUINHOS RECEBEM MESADA ENVIADA PELOS SEUS RESPONSÁVEIS. MAS TAMBÉM VENDEM BEBIDAS ALCOÓLICAS ESCONDIDAS.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__36__20261215_194824_0035_f6a239f5.png',
+    accentColor: '#eab308',
+    moves: [
+      {
+        name: 'DEFESA APRIMORADA',
+        description:
+          'PODE SE DEFENDER DE QUALQUER GOLPE (MENOS AGARRAR) GASTANDO O MESMO VALOR DE ESTAMINA QUE O GOLPE DO INIMIGO CUSTAR.',
+      },
+      {
+        name: 'JOELHADA NA BARRIGA',
+        description: 'ATORDOA POR 1 RODADA.',
+        damage: '2',
+        staminaCost: '3',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_preppies_zona_segura',
+        gangId: 'preppies',
+        gangName: 'OS PREPPIES',
+        name: 'ZONA SEGURA',
+        description:
+          'O DORMITÓRIO EXCLUSIVO DOS RIQUINHOS É A ZONA SEGURA DELES, NÃO TEM COMO ATACÁ-LOS LÁ DENTRO.',
+        cost: 0,
+        currency: '★',
+      },
+      {
+        id: 'gang_preppies_voz_de_prisao',
+        gangId: 'preppies',
+        gangName: 'OS PREPPIES',
+        name: 'VOZ DE PRISÃO',
+        description:
+          'UMA VEZ POR SESSÃO, UM RIQUINHO PODE FAZER UMA ACUSAÇÃO FALSA CONTRA QUALQUER PERSONAGEM E ELE IRÁ AUTOMATICAMENTE CUMPRIR DETENÇÃO.',
+        cost: 10,
+        currency: '★',
+      },
+      {
+        id: 'gang_preppies_nivel_maximo',
+        gangId: 'preppies',
+        gangName: 'OS PREPPIES',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description: 'SUA GANGUE APRENDE UM GOLPE NOVO DA PREFERÊNCIA DE VOCÊS.',
+        cost: 40,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'gossipers',
+    name: 'OS GOSSIPERS',
+    subtitle: 'Os Fofoqueiros',
+    description:
+      'OS GOSSIPERS SÃO FOFOQUEIROS DE ALTA CATEGORIA, SABEM DE TUDO E TODOS. CUIDADO COM O QUE VOCÊ FALA PRA ELE, OU MELHOR, CUIDADO COM A PAREDE, ELAS TÊM OUVIDOS. ELES GOSTAM DE INTRIGA, MAS TAMBÉM DE AJUDAR QUANDO QUEREM.',
+    incomeSource:
+      'OS GOSSIPERS VENDEM SEGREDOS, PEDIDOS DE ESPIONAGEM (STALKER) E INFORMAÇÕES VALIOSAS.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__40__20261215_194824_0039_4d6ae9fd.png',
+    accentColor: '#c084fc',
+    moves: [
+      {
+        name: 'ARRANHÃO',
+        description:
+          'CAUSA SANGRAMENTO, -1 POR RODADA (JOGADOR PODE TIRAR UMA RODADA PARA SEGURAR O FERIMENTO E O EFEITO SERÁ CANCELADO).',
+        damage: '2',
+        staminaCost: '3',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_gossipers_stalker',
+        gangId: 'gossipers',
+        gangName: 'OS GOSSIPERS',
+        name: 'STALKER',
+        description:
+          'UMA VEZ POR SESSÃO, ELE PODE USAR SUA HABILIDADE PARA PERSEGUIR UM JOGADOR QUE ESTIVER FAZENDO ALGO SOZINHO PARA DESCOBRIR COM DETALHES TUDO QUE ACONTECEU.',
+        cost: 10,
+        currency: '★',
+      },
+      {
+        id: 'gang_gossipers_segredo',
+        gangId: 'gossipers',
+        gangName: 'OS GOSSIPERS',
+        name: 'SEGREDO',
+        description: 'AS TRANCAS DE SEUS ARMÁRIOS SÃO INVIOLÁVEIS.',
+        cost: 5,
+        currency: '★',
+      },
+      {
+        id: 'gang_gossipers_nivel_maximo',
+        gangId: 'gossipers',
+        gangName: 'OS GOSSIPERS',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description: 'SUA GANGUE APRENDE UM GOLPE NOVO DA PREFERÊNCIA DE VOCÊS.',
+        cost: 50,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'freaks',
+    name: 'OS FREAKS',
+    subtitle: 'Os Alternativos',
+    description:
+      'OS ALTERNATIVOS VÃO DOS GÓTICOS, EMOS ATÉ OS PUNKS, LOLITAS E GYARU. OS ALTERNATIVOS SE UNEM POR SER CONHECIDOS COMO ABERRAÇÕES, ELES GOSTAM DE ORGANIZAR FESTAS EM ÁREAS ISOLADAS DO INTERNATO.',
+    incomeSource:
+      'OS ALTERNATIVOS VENDEM BARALHOS DE TAROT, POÇÕES DO AMOR E COCAÍNA.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__39__20261215_194824_0038_b9509ba5.png',
+    accentColor: '#8b5cf6',
+    moves: [
+      {
+        name: 'MORDIDA NO BRAÇO',
+        description:
+          'AO SER PEGO DE SURPRESA, MANTIDO COMO REFÉM OU SER SEGURADO. MORDE PARA ESCAPAR.',
+        damage: '2',
+        staminaCost: '2',
+      },
+      {
+        name: 'MONTAR ENCIMA',
+        description:
+          'VOCÊ MANTÉM O ADVERSÁRIO DE REFÉM DANDO 3 SOCOS A CADA RODADA, DISPUTANDO TESTE DE FORÇA A CADA RODADA (EXCETO SE ALGUM ALIADO DELE TE ATACAR).',
+        damage: '3 por rodada',
+        staminaCost: '4 (1 p/ cada rodada em cima)',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_freaks_cemiterio',
+        gangId: 'freaks',
+        gangName: 'OS FREAKS',
+        name: 'CEMITÉRIO',
+        description:
+          'AO ENTRAR EM COMBATE COM MAIS DE 1 PESSOA, VOCÊ PENALIZA O PRIMEIRO DADO DE TODO MUNDO COM (-2).',
+        cost: 15,
+        currency: '★',
+      },
+      {
+        id: 'gang_freaks_spikes',
+        gangId: 'freaks',
+        gangName: 'OS FREAKS',
+        name: 'SPIKES',
+        description: 'VOCÊ TEM UMA CHOKER E PODE USÁ-LA PARA COMBATE.',
+        cost: 5,
+        currency: '★',
+      },
+      {
+        id: 'gang_freaks_nivel_maximo',
+        gangId: 'freaks',
+        gangName: 'OS FREAKS',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description: 'SUA GANGUE APRENDE UM GOLPE NOVO DA PREFERÊNCIA DE VOCÊS.',
+        cost: 50,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'arties',
+    name: 'OS ARTIES',
+    subtitle: 'Os Artistas',
+    description:
+      'OS ARTISTAS SÃO DESDE OS DESENHISTAS ATÉ OS AMANTES DO TEATRO, ELES FREQUENTAM O DRAMA CLUB QUE É UM AMBIENTE DESTINADO À ARTE. EMBORA NÃO POSSUAM MUITAS HABILIDADES DE LUTA, ELES COMPENSAM EM OUTROS ASPECTOS.',
+    incomeSource:
+      'OS ARTISTAS VENDEM A ARTE FEITA EM PINTURAS, APRESENTAÇÕES E MACONHA.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__38__20261215_194824_0037_02f2e521.png',
+    accentColor: '#ec4899',
+    moves: [
+      {
+        name: 'MORDIDA NO BRAÇO',
+        description:
+          'AO SER PEGO DE SURPRESA, MANTIDO COMO REFÉM OU SER SEGURADO. MORDE PARA ESCAPAR.',
+        damage: '2',
+        staminaCost: '2',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_arties_treino',
+        gangId: 'arties',
+        gangName: 'OS ARTIES',
+        name: 'TREINO',
+        description:
+          'DURANTE UM COMBATE, VOCÊ PODE COPIAR OS GOLPES DE LUTA DO SEU ADVERSÁRIO, MAS ANTES ELE PRECISA USAR CONTRA VOCÊ PRIMEIRO.',
+        cost: 10,
+        currency: '★',
+      },
+      {
+        id: 'gang_arties_encantador',
+        gangId: 'arties',
+        gangName: 'OS ARTIES',
+        name: 'ENCANTADOR',
+        description:
+          'ANIMAIS COMO RATOS E CORVOS COSTUMAM AJUDAR VOCÊS DE VEZ EM QUANDO: CAMINHOS, DICAS E OBJETIVOS.',
+        cost: 5,
+        currency: '★',
+      },
+      {
+        id: 'gang_arties_nivel_maximo',
+        gangId: 'arties',
+        gangName: 'OS ARTIES',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description:
+          'SUA GANGUE APRENDE TODOS OS GOLPES AO ATINGIR A FAMA NECESSÁRIA.',
+        cost: 50,
+        currency: '★',
+      },
+    ],
+  },
+  {
+    id: 'bikers',
+    name: 'OS BIKERS',
+    subtitle: 'Os Pilotos',
+    description:
+      'OS BIKERS GOSTAM DE ANDAR DE SKATE, MOTO OU BICICLETA, POSSUEM CONHECIMENTO MECÂNICO E COSTUMAM SER ESTILOSOS.',
+    incomeSource:
+      'FAZENDO SERVIÇOS DE CONSERTO, SERVIÇOS DE ARROMBAMENTO DE CADEADOS EM ARMÁRIOS ESCOLARES E TRABALHOS MECÂNICOS.',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__37__20261215_194824_0036_791b2ba2.png',
+    accentColor: '#f97316',
+    moves: [
+      {
+        name: 'QUEBRA-CRÂNIO',
+        description: 'ARREMESSA O JOGADOR CONTRA O CHÃO.',
+        damage: '3 + FORÇA',
+        staminaCost: '5',
+      },
+      {
+        name: 'AGARRAR',
+        description:
+          'VOCÊ ENTRA EM UMA DISPUTA DE FORÇAS CONTRA ALGUM JOGADOR (1D6 + FORÇA, MELHOR DE 3; PODE GASTAR ESTAMINA PARA ACRESCENTAR NA PONTUAÇÃO). SE VENCER, PODE FAZER OUTRO GOLPE COM TOTAL SUCESSO OU EMPURRAR ATÉ ALGUM LUGAR.',
+        staminaCost: '2',
+      },
+    ],
+    skills: [
+      {
+        id: 'gang_bikers_mao_na_graxa',
+        gangId: 'bikers',
+        gangName: 'OS BIKERS',
+        name: 'MÃO NA GRAXA',
+        description: 'GANHAM +5 AO TENTAR ARROMBAR CADEADOS DE ARMÁRIOS.',
+        cost: 5,
+        currency: '★',
+      },
+      {
+        id: 'gang_bikers_blitz',
+        gangId: 'bikers',
+        gangName: 'OS BIKERS',
+        name: 'BLITZ',
+        description:
+          'DURANTE UMA PERSEGUIÇÃO, VOCÊ PODE JOGAR GASOLINA PARA QUE QUEM ESTIVER TE PERSEGUINDO ESCORREGUE. (SÓ PODE USAR UMA VEZ POR SESSÃO)',
+        cost: 10,
+        currency: '★',
+      },
+      {
+        id: 'gang_bikers_nivel_maximo',
+        gangId: 'bikers',
+        gangName: 'OS BIKERS',
+        name: 'GANGUE NÍVEL MÁXIMO',
+        description: 'SUA GANGUE APRENDE UM GOLPE NOVO DA PREFERÊNCIA DE VOCÊS.',
+        cost: 40,
+        currency: '★',
+      },
+    ],
+  },
+];
+
+export const RPG_GANGS_BY_ID: Record<RpgGangId, RpgGangDefinition> =
+  Object.fromEntries(RPG_GANGS.map((g) => [g.id, g])) as Record<
+    RpgGangId,
+    RpgGangDefinition
+  >;
+
 export interface CatalogPurchasableSkill {
   id: string;
   name: string;
@@ -830,6 +1332,7 @@ export interface CatalogPurchasableSkill {
   source: PurchasedSkillSource;
   categoryLabel: string;
   categoryId: string;
+  gangId?: RpgGangId;
   cost: number;
   currency: SkillCurrency;
   accentHex: string;
@@ -860,7 +1363,338 @@ export const ALL_PURCHASABLE_SKILLS: CatalogPurchasableSkill[] = [
       accentHex: cls.accentColor,
     })),
   ),
+  ...RPG_GANGS.flatMap((gang) =>
+    gang.skills.map((skill) => ({
+      id: skill.id,
+      name: skill.name,
+      description: skill.description,
+      source: 'gang' as const,
+      categoryLabel: gang.name,
+      categoryId: gang.id,
+      gangId: gang.id,
+      cost: skill.cost,
+      currency: skill.currency,
+      accentHex: gang.accentColor,
+    })),
+  ),
 ];
 
 export const ALL_PURCHASABLE_SKILLS_BY_ID: Record<string, CatalogPurchasableSkill> =
   Object.fromEntries(ALL_PURCHASABLE_SKILLS.map((s) => [s.id, s]));
+
+export interface RpgItemSheetImage {
+  id: string;
+  title: string;
+  imageUrl: string;
+}
+
+export const RPG_ITEM_SHEETS: RpgItemSheetImage[] = [
+  {
+    id: 'sheet_protecao',
+    title: 'Itens de Proteção',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__6__20261215_194822_0005_6755a4b1.png',
+  },
+  {
+    id: 'sheet_combate_1',
+    title: 'Itens de Combate',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__9__20261215_194822_0008_a50d24ea.png',
+  },
+  {
+    id: 'sheet_combate_2',
+    title: 'Itens de Combate 2',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__7__20261215_194822_0006_7d77f8de.png',
+  },
+  {
+    id: 'sheet_ritual',
+    title: 'Itens do Ritual',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__8__20261215_194822_0007_2a75af77.png',
+  },
+  {
+    id: 'sheet_artefatos',
+    title: 'Artefatos',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__10__20261215_194822_0009_9851c55e.png',
+  },
+  {
+    id: 'sheet_auxilio',
+    title: 'Itens de Auxílio',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__11__20261215_194822_0010_c5c1e17d.png',
+  },
+  {
+    id: 'sheet_entorpecentes',
+    title: 'Entorpecentes',
+    imageUrl: '/assets/aistudio/BOAS_VINDAS__12__20261215_194822_0011_eea1b3da.png',
+  },
+];
+
+export interface RpgConsultationItem {
+  id: string;
+  name: string;
+  groupLabel: string;
+  tierLabel?: string;
+  description: string;
+}
+
+export const RPG_CONSULTATION_ITEMS: RpgConsultationItem[] = [
+  // Itens de Proteção
+  {
+    id: 'item_cruz_madeira',
+    name: 'Cruz de Madeira',
+    groupLabel: 'Itens de Proteção',
+    tierLabel: 'Nível 1',
+    description:
+      'Protege 1 ataque sobrenatural em uma pequena área (4m² a partir do objeto).',
+  },
+  {
+    id: 'item_cruz_prata',
+    name: 'Cruz de Prata',
+    groupLabel: 'Itens de Proteção',
+    tierLabel: 'Nível 2',
+    description: 'Protege 2 ataques sobrenaturais em uma pequena área.',
+  },
+  {
+    id: 'item_cruz_gotica',
+    name: 'Cruz Gótica',
+    groupLabel: 'Itens de Proteção',
+    tierLabel: 'Nível 3',
+    description: 'Protege 3 ataques sobrenaturais em uma área média.',
+  },
+  {
+    id: 'item_agua_benta',
+    name: 'Água Benta',
+    groupLabel: 'Itens de Proteção',
+    tierLabel: 'Nível 1',
+    description: 'Ao arremessar, paralisa a entidade por 1 rodada. 1 uso.',
+  },
+  {
+    id: 'item_frasco_maior',
+    name: 'Frasco Maior',
+    groupLabel: 'Itens de Proteção',
+    tierLabel: 'Nível 2',
+    description: 'Ao arremessar, paralisa a entidade por 1 rodada. 2 usos.',
+  },
+  {
+    id: 'item_acetre',
+    name: 'Acetre',
+    groupLabel: 'Itens de Proteção',
+    tierLabel: 'Nível 3',
+    description: 'Ao arremessar, paralisa a entidade por 1 rodada. 3 usos.',
+  },
+
+  // Itens de Combate 2
+  {
+    id: 'item_estatua_santa',
+    name: 'Estátua da Santa',
+    groupLabel: 'Itens de Combate',
+    description:
+      'Ao beijar a estátua, pode usá-la apenas uma vez. Você fica protegido de um golpe sobrenatural pelas próximas 3 rodadas; caso seja atacado, o efeito acaba.',
+  },
+  {
+    id: 'item_estatua_anjo',
+    name: 'Estátua de Anjo',
+    groupLabel: 'Itens de Combate',
+    description:
+      'Ao quebrar a pequena estátua de anjo, regenera seus pontos de karma.',
+  },
+  {
+    id: 'item_incensario',
+    name: 'Incensário',
+    groupLabel: 'Itens de Combate',
+    description:
+      'Usado para desacelerar entidades malignas que estiverem te perseguindo; assim que usado, dura 3 rodadas.',
+  },
+  {
+    id: 'item_hostia',
+    name: 'Hóstia',
+    groupLabel: 'Itens de Combate',
+    description: 'Ao consumir, sua próxima ação não custa estamina.',
+  },
+  {
+    id: 'item_calice_vinho',
+    name: 'Cálice de Vinho',
+    groupLabel: 'Itens de Combate',
+    description: 'Ao beber, você regenera 3 pontos de saúde.',
+  },
+  {
+    id: 'item_sal_negro_protecao',
+    name: 'Sal Negro',
+    groupLabel: 'Itens de Combate',
+    description:
+      'Use em portas ou crie círculos para se proteger de espíritos e demônios.',
+  },
+
+  // Itens de Combate (Armas & Drogas)
+  {
+    id: 'item_cantil_whisky',
+    name: 'Cantil de Whisky',
+    groupLabel: 'Itens de Combate',
+    tierLabel: 'Entorpecente',
+    description:
+      'Ao consumir, o jogador ganha +2 de bravura até o efeito de embriagado passar.',
+  },
+  {
+    id: 'item_cocaina',
+    name: 'Cocaína',
+    groupLabel: 'Itens de Combate',
+    tierLabel: 'Entorpecente',
+    description: 'Ao consumir, o jogador recupera 6 pontos de estamina.',
+  },
+  {
+    id: 'item_maconha',
+    name: 'Maconha',
+    groupLabel: 'Itens de Combate',
+    tierLabel: 'Entorpecente',
+    description:
+      'Ao consumir, o jogador se locomove por 7 metros no combate uma única vez.',
+  },
+  {
+    id: 'item_choker',
+    name: 'Choker',
+    groupLabel: 'Itens de Combate',
+    description:
+      'Ao enrolar na mão como um soco inglês, causa mais dano em golpes com socos. Dano: +2.',
+  },
+  {
+    id: 'item_candelabro',
+    name: 'Candelabro',
+    groupLabel: 'Itens de Combate',
+    description: 'Usado para rituais e também para atacar. Dano: 2 + Força.',
+  },
+  {
+    id: 'item_vibrador',
+    name: 'Vibrador',
+    groupLabel: 'Itens de Combate',
+    description: 'Usado para atacar. Dano: 1 + Força.',
+  },
+
+  // Itens do Ritual
+  {
+    id: 'item_batom',
+    name: 'Batom',
+    groupLabel: 'Itens do Ritual',
+    description: 'Objeto usado para desenhar pentagramas e selar portais.',
+  },
+  {
+    id: 'item_terco',
+    name: 'Terço',
+    groupLabel: 'Itens do Ritual',
+    description: 'Item necessário para realizar o ritual.',
+  },
+  {
+    id: 'item_velas',
+    name: 'Velas',
+    groupLabel: 'Itens do Ritual',
+    description: 'Objeto necessário para realizar o ritual.',
+  },
+  {
+    id: 'item_livro_maldito',
+    name: 'Livro Maldito',
+    groupLabel: 'Itens do Ritual',
+    description:
+      'Livro necessário para completar o ritual. (Obrigatório encontrá-lo)',
+  },
+  {
+    id: 'item_caixa_demonio',
+    name: 'Caixa de Demônio',
+    groupLabel: 'Itens do Ritual',
+    description:
+      'Prisão espiritual de seres malignos; prende demônios se usado corretamente.',
+  },
+  {
+    id: 'item_sal_negro_ritual',
+    name: 'Sal Negro (Ritual)',
+    groupLabel: 'Itens do Ritual',
+    description: 'Também usado para finalizar o ritual.',
+  },
+
+  // Artefatos
+  {
+    id: 'item_apito_asteca',
+    name: 'Apito Asteca',
+    groupLabel: 'Artefatos',
+    description:
+      'Você pode ter duas ações. 1- Você apita e pode invocar um ser paranormal aleatório. 2- Você pode usá-lo para parar uma interação direta do Diabo.',
+  },
+  {
+    id: 'item_totem_indigena',
+    name: 'Totem Indígena',
+    groupLabel: 'Artefatos',
+    description: 'Usado para reanimar um colega morto.',
+  },
+  {
+    id: 'item_adaga',
+    name: 'Adaga',
+    groupLabel: 'Artefatos',
+    description: 'Usado para derrotar a Freira Matriarca.',
+  },
+  {
+    id: 'item_filtro_sonhos',
+    name: 'Filtro dos Sonhos',
+    groupLabel: 'Artefatos',
+    description:
+      'Ao pendurar em um cômodo, seres sobrenaturais são atraídos para o filtro para o destruir, ignorando quem estiver por perto até quebrá-lo.',
+  },
+  {
+    id: 'item_mascara_asteca',
+    name: 'Máscara Asteca',
+    groupLabel: 'Artefatos',
+    description: 'Ao usar, nenhuma entidade sobrenatural te enxergará.',
+  },
+  {
+    id: 'item_sangue_celestial',
+    name: 'Sangue Celestial',
+    groupLabel: 'Artefatos',
+    description:
+      'Usado para exterminar qualquer criatura quando banhado em alguma arma (exceto o Diabo ou o Seraphim) e também para enlouquecer os curiosos.',
+  },
+
+  // Itens de Auxílio
+  {
+    id: 'item_tarot',
+    name: 'Tarot',
+    groupLabel: 'Itens de Auxílio',
+    description:
+      'Usado para guiar consulentes, previsões e conselhos. (Roleplay)',
+  },
+  {
+    id: 'item_tabuleiro_ouija',
+    name: 'Tabuleiro Ouija',
+    groupLabel: 'Itens de Auxílio',
+    description: 'Objeto para comunicação com espíritos.',
+  },
+  {
+    id: 'item_biblia_sagrada',
+    name: 'Bíblia Sagrada',
+    groupLabel: 'Itens de Auxílio',
+    description: 'Objeto usado para estudo.',
+  },
+  {
+    id: 'item_chaves_madre',
+    name: 'Chaves da Madre',
+    groupLabel: 'Itens de Auxílio',
+    description:
+      'Para acessar a sala do livro, precisa da chave da Freira Madre.',
+  },
+  {
+    id: 'item_dinheiro',
+    name: 'Dinheiro',
+    groupLabel: 'Itens de Auxílio',
+    description: 'Usado para comprar itens ou subornar.',
+  },
+  {
+    id: 'item_pocao_amor',
+    name: 'Poção do Amor',
+    groupLabel: 'Itens de Auxílio',
+    description: 'Quem tomar se apaixonará pela dona da poção.',
+  },
+];
+
+export const ENTORPECENTES_RULES = {
+  drugsIncluded: ['Cantil de Whisky', 'Cocaína', 'Maconha'],
+  summary:
+    'Quando usar algum desses 3 itens considerados como "Drogas", você fica no efeito de Embriagado por 2 rodadas. Cuidado! Ao usar dois tipos de drogas diferentes em um curto período de tempo, pode te causar Overdose.',
+  drunkEffect:
+    'Embriagado: Causa confusão mental, verá coisas que não saberá se é verdade ou não, pode fazer você tropeçar e também dificulta um ponto de DT em golpes.',
+  overdoseEffect:
+    'Overdose: Ao usar uma dose alta de entorpecentes, você entra em overdose. Caso tenha overdose com alguém por perto, essa pessoa irá te socorrer e o teste será mais fácil: aliado que socorre joga 3D6 e a pessoa em overdose joga 1D6 para ajudar no teste; somando os dois valores, vocês precisam superar 12. Caso tenha uma overdose sozinho, suas chances de sobrevivência são baixas: você joga 1D6 e precisa tirar 6.',
+};
+

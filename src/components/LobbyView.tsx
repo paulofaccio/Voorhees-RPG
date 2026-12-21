@@ -63,6 +63,12 @@ import {
   safeProfilePhotoUrl,
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
+import {
+  RPG_GANGS,
+  RPG_GANGS_BY_ID,
+  RpgGangId,
+  VALID_GANG_IDS,
+} from '../data/escolaBiblicaCatalog';
 import { VisualThumbnail } from './IconLibrary';
 import { AnimatedBackground } from './AnimatedBackground';
 import { AudioUnlockBanner } from './SessionTimerBanner';
@@ -84,6 +90,7 @@ interface LobbyViewProps {
   personalBg: PersonalBackgroundSettings;
   soundEnabled: boolean;
   unreadNotifications?: number;
+  unreadChatCount?: number;
   skillCheckConfig?: SkillCheckConfigDoc;
   skillCheckResults?: SkillCheckResultDoc[];
   diceRollResults?: DiceRollResultDoc[];
@@ -156,6 +163,7 @@ interface LobbyViewProps {
   purchasedSkills?: PartyPurchasedSkillDoc[];
   onPurchaseSkill?: (charId: string, skillId: string) => Promise<void>;
   onRefundSkill?: (purchaseId: string) => Promise<void>;
+  onAssignCharacterGang?: (charId: string, gangId: RpgGangId | '') => Promise<void>;
   onExit: () => void;
 }
 
@@ -180,6 +188,7 @@ function LobbyCharacterCard({
   assignedPlayerPhotoUrl = null,
   purchasedSkillCount = 0,
   onAdjustEconomy,
+  onAssignGang,
   onClick,
 }: {
   char: LiveLobbyCharacter;
@@ -188,11 +197,13 @@ function LobbyCharacterCard({
   assignedPlayerPhotoUrl?: string | null;
   purchasedSkillCount?: number;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
+  onAssignGang?: (gangId: RpgGangId | '') => Promise<void>;
   onClick?: () => void;
 }) {
   const [editingEco, setEditingEco] = useState(false);
   const [manualStep, setManualStep] = useState('10');
   const [savingEco, setSavingEco] = useState(false);
+  const [savingGang, setSavingGang] = useState(false);
   const [fx, setFx] = useState<LobbyCardFx | null>(null);
   const prevRef = useRef({
     hp: char.hpCurrent,
@@ -565,44 +576,101 @@ function LobbyCharacterCard({
         </div>
       )}
 
-      {/* Money & Fame Strip */}
+      {/* Money, Fame & Gang Strip */}
       <div
         className="border-t pt-1.5 space-y-1.5"
         style={{ borderColor: 'var(--theme-divider)' }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-[11px] font-mono tabular-nums">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
-              <Coins className="h-3 w-3" aria-hidden="true" />
-              {char.money ?? 0}
-            </span>
-            <span className="inline-flex items-center gap-1 font-semibold text-purple-300">
-              <Award className="h-3 w-3" aria-hidden="true" />
-              {char.fame ?? 0}
-            </span>
-            {purchasedSkillCount > 0 && (
-              <span
-                className="font-sans text-[10px] font-medium"
-                style={{ color: 'var(--theme-text-muted)' }}
-              >
-                · {purchasedSkillCount} hab.
-              </span>
-            )}
-          </div>
+        {(() => {
+          const charGangId: RpgGangId | '' =
+            char.gangId && VALID_GANG_IDS.includes(char.gangId as RpgGangId)
+              ? (char.gangId as RpgGangId)
+              : '';
+          const charGang = charGangId ? RPG_GANGS_BY_ID[charGangId] : null;
+          return (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] sm:text-[11px] font-mono tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+                    <Coins className="h-3 w-3" aria-hidden="true" />
+                    {char.money ?? 0}
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-purple-300">
+                    <Award className="h-3 w-3" aria-hidden="true" />
+                    {char.fame ?? 0}
+                  </span>
+                  {purchasedSkillCount > 0 && (
+                    <span
+                      className="font-sans text-[10px] font-medium"
+                      style={{ color: 'var(--theme-text-muted)' }}
+                    >
+                      · {purchasedSkillCount} hab.
+                    </span>
+                  )}
+                  {charGang && (
+                    <span
+                      className="inline-flex items-center gap-1 font-sans text-[10px] font-bold truncate"
+                      style={{ color: charGang.accentColor }}
+                    >
+                      <Swords className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      {charGang.name}
+                    </span>
+                  )}
+                </div>
 
-          {isGlobalAdmin && onAdjustEconomy && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setEditingEco((v) => !v);
-              }}
-              className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-200"
-            >
-              {editingEco ? 'Fechar' : '$/Fama'}
-            </button>
-          )}
-        </div>
+                {isGlobalAdmin && onAdjustEconomy && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingEco((v) => !v);
+                    }}
+                    className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-sans text-[10px] font-bold text-amber-200"
+                  >
+                    {editingEco ? 'Fechar' : '$/Fama'}
+                  </button>
+                )}
+              </div>
+
+              {isGlobalAdmin && onAssignGang && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex items-center justify-between gap-1.5 pt-0.5"
+                >
+                  <span
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold shrink-0"
+                    style={{ color: 'var(--theme-text-muted)' }}
+                  >
+                    <Swords className="h-2.5 w-2.5" aria-hidden="true" />
+                    Gangue:
+                  </span>
+                  <select
+                    aria-label={`Atribuir gangue para ${char.name || 'Personagem'}`}
+                    disabled={savingGang}
+                    value={charGangId}
+                    onChange={async (e) => {
+                      const nextGang = (e.target.value as RpgGangId | '') || '';
+                      setSavingGang(true);
+                      try {
+                        await onAssignGang(nextGang);
+                      } finally {
+                        setSavingGang(false);
+                      }
+                    }}
+                    className="theme-input h-7 min-w-0 flex-1 max-w-[155px] px-2 text-[10px] font-semibold disabled:opacity-55"
+                  >
+                    <option value="">Sem gangue</option>
+                    {RPG_GANGS.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {isGlobalAdmin && onAdjustEconomy && editingEco && (() => {
           const money = char.money ?? 0;
@@ -733,6 +801,7 @@ export function LobbyView({
   personalBg,
   soundEnabled,
   unreadNotifications = 0,
+  unreadChatCount = 0,
   skillCheckConfig = DEFAULT_SKILL_CHECK_CONFIG,
   skillCheckResults = [],
   diceRollResults = [],
@@ -771,6 +840,7 @@ export function LobbyView({
   purchasedSkills = [],
   onPurchaseSkill,
   onRefundSkill,
+  onAssignCharacterGang,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -928,10 +998,15 @@ export function LobbyView({
             <button
               type="button"
               onClick={onOpenChats}
-              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+              className="touch-btn theme-btn-ghost relative flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
             >
               <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              Chats
+              <span>Chats</span>
+              {unreadChatCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold tabular-nums text-white shadow">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
             </button>
             <button
               type="button"
@@ -1923,6 +1998,11 @@ export function LobbyView({
                         ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
                         : undefined
                     }
+                    onAssignGang={
+                      isGlobalAdmin && onAssignCharacterGang
+                        ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
+                        : undefined
+                    }
                     onClick={
                       onInspectCharacter && !sessionClosedForPlayer
                         ? () => onInspectCharacter(char)
@@ -1935,7 +2015,7 @@ export function LobbyView({
           )}
         </section>
 
-        {/* Fixed In-Lobby Skill Shop & Classes Section */}
+        {/* Fixed In-Lobby Skill Shop, Classes, Items & Gangs Section */}
         {(() => {
           const assignedCharacter = currentUserId
             ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
@@ -1944,7 +2024,7 @@ export function LobbyView({
             ? (assignedPlayerProfiles[assignedCharacter.assignedPlayerId] ?? null)
             : null;
           return (
-            <section aria-label="Loja de Habilidades e Classes">
+            <section aria-label="Loja de Habilidades, Classes, Itens e Gangues">
               <EscolaBiblicaCatalogPanel
                 mode="lobby"
                 lobbyOpen={lobbyOpen}
@@ -1956,6 +2036,7 @@ export function LobbyView({
                 purchasedSkills={purchasedSkills}
                 onPurchaseSkill={onPurchaseSkill}
                 onRefundSkill={onRefundSkill}
+                onAssignCharacterGang={onAssignCharacterGang}
               />
             </section>
           );

@@ -18,6 +18,7 @@ import {
   Sparkles,
   StopCircle,
   Store,
+  Swords,
   Type,
   User as UserIcon,
   Users,
@@ -74,7 +75,7 @@ interface HomeHubViewProps {
   activeCidadeOpen?: boolean;
   onOpenCidadeDorme?: (roomId?: string | null) => void;
   onOpenVoorhees?: () => void;
-  onOpenSkillShop?: (initialTab?: 'shop' | 'classes') => void;
+  onOpenSkillShop?: (initialTab?: 'shop' | 'classes' | 'items' | 'gangs') => void;
 }
 
 export function HomeHubView({
@@ -171,7 +172,7 @@ export function HomeHubView({
   const myTitle = (userProfile?.profileTitle || '').trim();
   const myClass = (userProfile?.characterClass || '').trim();
   const myStatus = (userProfile?.statusText || '').trim();
-  const chatsBadgeCount = pendingFriendRequests > 0 ? pendingFriendRequests : chatCount;
+  const chatsBadgeCount = chatCount;
 
   return (
     <div className="relative z-10 min-h-dvh w-full flex flex-col">
@@ -243,18 +244,16 @@ export function HomeHubView({
             >
               <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Chats</span>
-              {(chatsBadgeCount > 0 || onlineFriendsCount > 0) && (
-                <span
-                  className="inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums text-white"
-                  style={{
-                    backgroundColor:
-                      pendingFriendRequests > 0 ? '#ef4444' : 'var(--theme-accent)',
-                    color:
-                      pendingFriendRequests > 0 ? '#ffffff' : 'var(--theme-accent-contrast)',
-                  }}
-                >
-                  {pendingFriendRequests > 0 ? pendingFriendRequests : chatsBadgeCount}
+              {chatsBadgeCount > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-bold tabular-nums text-white shadow">
+                  {chatsBadgeCount > 9 ? '9+' : chatsBadgeCount}
                 </span>
+              )}
+              {chatsBadgeCount === 0 && pendingFriendRequests > 0 && (
+                <span
+                  title="Pedidos de amizade pendentes"
+                  className="inline-flex h-2.5 w-2.5 rounded-full bg-amber-400"
+                />
               )}
             </button>
 
@@ -733,22 +732,22 @@ export function HomeHubView({
                     ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
-                    Consulte todas as 48 habilidades da loja ($ e ★) e as 5 classes jogáveis antes ou durante a sessão. As compras são feitas no lobby aberto.
+                    Consulte todas as 48 habilidades da loja ($ e ★), as 5 classes jogáveis, as 8 gangues e a lista completa de itens antes ou durante a sessão. As compras são feitas no lobby aberto.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.unlock();
                     onOpenSkillShop('shop');
                   }}
-                  className="touch-btn theme-btn-primary flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                  className="touch-btn theme-btn-primary flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
                 >
                   <Store className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  Consultar Loja de Habilidades (48)
+                  <span className="truncate">Habilidades (48)</span>
                 </button>
 
                 <button
@@ -757,10 +756,34 @@ export function HomeHubView({
                     soundEngine.unlock();
                     onOpenSkillShop('classes');
                   }}
-                  className="touch-btn theme-btn-ghost flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
                 >
                   <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  Consultar Classes (5)
+                  <span className="truncate">Classes (5)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenSkillShop('items');
+                  }}
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                >
+                  <ScrollText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Itens (7)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenSkillShop('gangs');
+                  }}
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                >
+                  <Swords className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Gangues (8)</span>
                 </button>
               </div>
             </section>

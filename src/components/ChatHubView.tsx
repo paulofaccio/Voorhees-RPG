@@ -19,16 +19,19 @@ import {
   DirectChatDoc,
   LiveViewer,
   PartyChatDoc,
+  UserPresenceProfile,
   createPartyChat,
   deleteDirectChat,
   deletePartyChat,
   getOrCreateDirectChat,
+  safeProfilePhotoUrl,
   sendChatMessage,
   sendDirectMessage,
   subscribeToChatMessages,
   subscribeToDirectMessages,
   updatePartyChatSettings,
 } from '../services/partyService';
+import { ChatReadState, isThreadUnread } from '../utils/chatReadState';
 import { GAME_GALLERY, RPG_ICONS, VisualThumbnail } from './IconLibrary';
 
 export interface ChatFriendOption {
@@ -48,9 +51,12 @@ interface ChatHubViewProps {
   chats: PartyChatDoc[];
   directChats: DirectChatDoc[];
   friends: ChatFriendOption[];
+  chatProfiles?: Record<string, UserPresenceProfile>;
+  readState?: ChatReadState;
   initialDirectChatId?: string | null;
   compact?: boolean;
   onClearInitialDirectChat?: () => void;
+  onMarkThreadRead?: (scope: 'direct' | 'party', chatId: string, lastAtMs?: number) => void;
   onOpenFriends?: () => void;
   onNotify: (msg: string) => void;
   onOpenBackground?: () => void;
@@ -72,9 +78,12 @@ export function ChatHubView({
   chats,
   directChats,
   friends,
+  chatProfiles = {},
+  readState,
   initialDirectChatId,
   compact = false,
   onClearInitialDirectChat,
+  onMarkThreadRead,
   onOpenFriends,
   onNotify,
   onOpenBackground,
@@ -146,6 +155,23 @@ export function ChatHubView({
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, selectedRef]);
 
+  useEffect(() => {
+    if (!selectedRef || !onMarkThreadRead) return;
+    const thread =
+      selectedRef.scope === 'direct'
+        ? directChats.find((c) => c.id === selectedRef.id)
+        : chats.find((c) => c.id === selectedRef.id);
+    if (!thread) return;
+    const lastAtMs = thread.lastMessageAt?.toMillis?.() ?? 0;
+    onMarkThreadRead(selectedRef.scope, selectedRef.id, Math.max(Date.now(), lastAtMs));
+  }, [
+    selectedRef,
+    messages.length,
+    directChats,
+    chats,
+    onMarkThreadRead,
+  ]);
+
   // Selectable players from the current/saved lobby
   const selectableLobbyPlayers = useMemo(() => {
     const list: { id: string; name: string }[] = [];
@@ -174,23 +200,33 @@ export function ChatHubView({
       const otherName =
         c.participantAId === currentUserId ? c.participantBName : c.participantAName;
       const friendMatch = friends.find((f) => f.uid === otherUid);
+      const otherProfile = chatProfiles[otherUid];
+      const syncedPhoto = safeProfilePhotoUrl(otherProfile?.avatarPhotoUrl);
+      const unread = readState
+        ? isThreadUnread(c, 'direct', currentUserId, currentUserName, readState)
+        : false;
       return {
         scope: 'direct' as const,
         key: `direct:${c.id}`,
         id: c.id,
-        title: friendMatch?.name || otherName,
+        title: otherProfile?.displayName || friendMatch?.name || otherName,
         subtitle: friendMatch?.online ? 'Amigo · Online' : 'Amigo · por fora',
         lastMessageText: c.lastMessageText,
+        unread,
         isLocked: false,
         online: Boolean(friendMatch?.online),
-        visualType: 'icon' as const,
+        visualType: syncedPhoto ? ('photo' as const) : ('icon' as const),
         icon: 'users' as RpgIconId,
-        photoUrl: null as string | null,
+        photoUrl: syncedPhoto || null,
+        lastAtMs: c.lastMessageAt?.toMillis?.() ?? 0,
         ts: c.lastMessageAt?.toMillis?.() ?? c.createdAt?.toMillis?.() ?? 0,
       };
     });
 
     const partyItems = chats.map((chat) => {
+      const unread = readState
+        ? isThreadUnread(chat, 'party', currentUserId, currentUserName, readState)
+        : false;
       if (chat.kind === 'npc') {
         const targetName =
           chat.participantAId === partyOwnerId
@@ -203,36 +239,56 @@ export function ChatHubView({
           title: chat.npcName || 'Desconhecido',
           subtitle: isOwner ? `Perfil falso · para ${targetName}` : 'Mensagem privada',
           lastMessageText: chat.lastMessageText,
+          unread,
           isLocked: chat.isLocked,
           online: false,
           visualType: chat.npcPhotoUrl ? ('photo' as const) : ('icon' as const),
           icon: (chat.npcIcon || 'ghost') as RpgIconId,
           photoUrl: chat.npcPhotoUrl || null,
+          lastAtMs: chat.lastMessageAt?.toMillis?.() ?? 0,
           ts: chat.lastMessageAt?.toMillis?.() ?? chat.createdAt?.toMillis?.() ?? 0,
         };
       }
+      const otherUid =
+        chat.participantAId === currentUserId
+          ? chat.participantBId
+          : chat.participantAId;
       const otherName =
         chat.participantAId === currentUserId
           ? chat.participantBName
           : chat.participantAName;
+      const otherProfile = chatProfiles[otherUid];
+      const syncedPhoto = safeProfilePhotoUrl(otherProfile?.avatarPhotoUrl);
       return {
         scope: 'party' as const,
         key: `party:${chat.id}`,
         id: chat.id,
-        title: otherName,
+        title: otherProfile?.displayName || otherName,
         subtitle: 'Conversa da mesa',
         lastMessageText: chat.lastMessageText,
+        unread,
         isLocked: chat.isLocked,
         online: false,
-        visualType: 'icon' as const,
+        visualType: syncedPhoto ? ('photo' as const) : ('icon' as const),
         icon: 'crown' as RpgIconId,
-        photoUrl: null,
+        photoUrl: syncedPhoto || null,
+        lastAtMs: chat.lastMessageAt?.toMillis?.() ?? 0,
         ts: chat.lastMessageAt?.toMillis?.() ?? chat.createdAt?.toMillis?.() ?? 0,
       };
     });
 
     return [...directItems, ...partyItems].sort((a, b) => b.ts - a.ts);
-  }, [directChats, chats, friends, currentUserId, partyOwnerId, isOwner]);
+  }, [
+    directChats,
+    chats,
+    friends,
+    chatProfiles,
+    readState,
+    currentUserId,
+    currentUserName,
+    partyOwnerId,
+    isOwner,
+  ]);
 
   const openNewModal = () => {
     if (friends.length > 0) {
@@ -429,13 +485,15 @@ export function ChatHubView({
           ? selectedDirect.participantBName
           : selectedDirect.participantAName;
       const friendMatch = friends.find((f) => f.uid === otherUid);
+      const otherProfile = chatProfiles[otherUid];
+      const syncedPhoto = safeProfilePhotoUrl(otherProfile?.avatarPhotoUrl);
       return {
         key: `direct:${selectedDirect.id}`,
-        title: friendMatch?.name || otherName,
+        title: otherProfile?.displayName || friendMatch?.name || otherName,
         subtitle: friendMatch?.online ? 'Amigo · Online agora' : 'Chat privado com amigo',
-        visualType: 'icon' as const,
+        visualType: syncedPhoto ? ('photo' as const) : ('icon' as const),
         icon: 'users' as RpgIconId,
-        photoUrl: null as string | null,
+        photoUrl: syncedPhoto || null,
         canReply: true,
         canDelete: true,
         isNpc: false,
@@ -448,21 +506,35 @@ export function ChatHubView({
         selectedParty.participantAId === partyOwnerId
           ? selectedParty.participantBName
           : selectedParty.participantAName;
+      const otherUid =
+        selectedParty.participantAId === currentUserId
+          ? selectedParty.participantBId
+          : selectedParty.participantAId;
       const otherName =
         selectedParty.participantAId === currentUserId
           ? selectedParty.participantBName
           : selectedParty.participantAName;
+      const otherProfile = chatProfiles[otherUid];
+      const syncedPhoto = safeProfilePhotoUrl(otherProfile?.avatarPhotoUrl);
       return {
         key: `party:${selectedParty.id}`,
-        title: isNpc ? selectedParty.npcName || 'Desconhecido' : otherName,
+        title: isNpc
+          ? selectedParty.npcName || 'Desconhecido'
+          : otherProfile?.displayName || otherName,
         subtitle: isNpc
           ? isOwner
             ? `Perfil falso · para ${targetName}`
             : 'Mensagem privada'
           : 'Conversa privada',
-        visualType: isNpc && selectedParty.npcPhotoUrl ? ('photo' as const) : ('icon' as const),
+        visualType: isNpc
+          ? selectedParty.npcPhotoUrl
+            ? ('photo' as const)
+            : ('icon' as const)
+          : syncedPhoto
+            ? ('photo' as const)
+            : ('icon' as const),
         icon: (isNpc ? selectedParty.npcIcon || 'ghost' : 'crown') as RpgIconId,
-        photoUrl: isNpc ? selectedParty.npcPhotoUrl || null : null,
+        photoUrl: isNpc ? selectedParty.npcPhotoUrl || null : syncedPhoto || null,
         canReply: isOwner || !selectedParty.isLocked,
         canDelete: isOwner || selectedParty.kind === 'dm',
         isNpc,
@@ -593,6 +665,11 @@ export function ChatHubView({
                     onClick={() => {
                       setSelectedRef({ scope: item.scope, id: item.id });
                       setConfirmDeleteKey(null);
+                      onMarkThreadRead?.(
+                        item.scope,
+                        item.id,
+                        Math.max(Date.now(), item.lastAtMs),
+                      );
                     }}
                     className="touch-btn flex w-full items-center gap-2.5 rounded-[var(--theme-radius-sm)] border p-2.5 text-left transition-colors"
                     style={
@@ -601,10 +678,16 @@ export function ChatHubView({
                             backgroundColor: 'var(--theme-accent-soft)',
                             borderColor: 'var(--theme-accent)',
                           }
-                        : {
-                            backgroundColor: 'var(--theme-surface-inset)',
-                            borderColor: 'var(--theme-divider)',
-                          }
+                        : item.unread
+                          ? {
+                              backgroundColor:
+                                'color-mix(in srgb, var(--theme-accent) 10%, var(--theme-surface-inset))',
+                              borderColor: 'var(--theme-accent)',
+                            }
+                          : {
+                              backgroundColor: 'var(--theme-surface-inset)',
+                              borderColor: 'var(--theme-divider)',
+                            }
                     }
                   >
                     <div className="relative shrink-0">
@@ -618,6 +701,12 @@ export function ChatHubView({
                       {item.online && (
                         <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-zinc-900 bg-emerald-400" />
                       )}
+                      {item.unread && (
+                        <span
+                          aria-label="Mensagem não lida"
+                          className="absolute -top-1 -right-1 h-3 w-3 rounded-full border-2 border-zinc-900 bg-red-500"
+                        />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1.5">
@@ -627,17 +716,28 @@ export function ChatHubView({
                         >
                           {item.title}
                         </span>
-                        {item.isLocked && (
-                          <Lock
-                            className="h-3 w-3 shrink-0"
-                            style={{ color: 'var(--danger-text)' }}
-                            aria-label="Respostas bloqueadas"
-                          />
-                        )}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {item.unread && (
+                            <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white">
+                              Nova
+                            </span>
+                          )}
+                          {item.isLocked && (
+                            <Lock
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--danger-text)' }}
+                              aria-label="Respostas bloqueadas"
+                            />
+                          )}
+                        </div>
                       </div>
                       <p
-                        className="text-[11px] truncate"
-                        style={{ color: 'var(--theme-text-muted)' }}
+                        className={`text-[11px] truncate ${item.unread ? 'font-semibold' : ''}`}
+                        style={{
+                          color: item.unread
+                            ? 'var(--theme-text)'
+                            : 'var(--theme-text-muted)',
+                        }}
                       >
                         {item.lastMessageText || item.subtitle}
                       </p>
@@ -790,18 +890,23 @@ export function ChatHubView({
                 ) : (
                   messages.map((msg) => {
                     const mine = msg.senderUid === currentUserId;
+                    const senderPhoto = msg.isNpc
+                      ? msg.senderPhotoUrl || null
+                      : safeProfilePhotoUrl(chatProfiles[msg.senderUid]?.avatarPhotoUrl) ||
+                        safeProfilePhotoUrl(msg.senderPhotoUrl) ||
+                        null;
                     return (
                       <div
                         key={msg.id}
                         className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}
                       >
-                        {!mine && msg.isNpc && (
+                        {!mine && (
                           <VisualThumbnail
-                            visualType={msg.senderPhotoUrl ? 'photo' : 'icon'}
-                            icon={(msg.senderIcon || 'ghost') as RpgIconId}
-                            photoDataUrl={msg.senderPhotoUrl || null}
+                            visualType={senderPhoto ? 'photo' : 'icon'}
+                            icon={(msg.isNpc ? msg.senderIcon || 'ghost' : 'users') as RpgIconId}
+                            photoDataUrl={senderPhoto}
                             alt={msg.senderName}
-                            sizeClass="h-8 w-8"
+                            sizeClass="h-8 w-8 shrink-0"
                           />
                         )}
                         <div

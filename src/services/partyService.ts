@@ -41,6 +41,8 @@ import {
 import {
   ALL_PURCHASABLE_SKILLS_BY_ID,
   PurchasedSkillSource,
+  RpgGangId,
+  VALID_GANG_IDS,
 } from '../data/escolaBiblicaCatalog';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
@@ -248,6 +250,7 @@ export interface PartyChatDoc {
   isLocked: boolean;
   lastMessageText: string;
   lastMessageSenderName: string;
+  lastMessageSenderId?: string;
   lastMessageAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -298,6 +301,7 @@ export interface LiveLobbyCharacter {
   avatarPhotoUrl: string;
   assignedPlayerId: string;
   assignedPlayerName: string;
+  gangId?: RpgGangId | '';
   money?: number;
   fame?: number;
   lastEventKind: LobbyEventKind;
@@ -559,6 +563,7 @@ function buildRemoteLobbyCharacterFields(
     avatarPhotoUrl: avatarType === 'photo' ? safeAvatarPhoto : '',
     assignedPlayerId: safePlayerId,
     assignedPlayerName: (entry.assignedPlayerName ?? '').trim().slice(0, 80),
+    gangId: '' as string,
     money: clamp(c.money ?? 0, -999999, 999999),
     fame: clamp(c.fame ?? 0, -999999, 999999),
     lastEventKind: validEvents.includes(entry.lastEventKind)
@@ -840,6 +845,7 @@ export async function upsertRemoteLobbyCharacter(
       const {
         id: _id,
         ownerId: _ownerId,
+        gangId: _gangId,
         money: _money,
         fame: _fame,
         ...mutable
@@ -852,6 +858,7 @@ export async function upsertRemoteLobbyCharacter(
       const isAdmin = isGlobalAdminUser(user);
       await setDoc(ref, {
         ...payload,
+        gangId: '',
         money: isAdmin ? payload.money : 0,
         fame: isAdmin ? payload.fame : 0,
         updatedAt: serverTimestamp(),
@@ -880,6 +887,36 @@ export async function updateLobbyCharacterEconomy(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateLobbyCharacterGang(
+  partyId: string,
+  charId: string,
+  gangId: RpgGangId | '',
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode atribuir ou alterar a gangue de um jogador.');
+  }
+  const safeGangId: RpgGangId | '' =
+    gangId !== '' && VALID_GANG_IDS.includes(gangId) ? gangId : '';
+  const safeId = sanitizeRemoteId(charId);
+  const path = `parties/${partyId}/characters/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'parties', partyId, 'characters', safeId), {
+      gangId: safeGangId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível atualizar a gangue do personagem.',
+      );
+    }
   }
 }
 
@@ -1912,6 +1949,7 @@ export async function sendChatMessage(
     batch.update(doc(db, 'parties', partyId, 'chats', safeChatId), {
       lastMessageText: cleanText.slice(0, 160),
       lastMessageSenderName: senderName,
+      lastMessageSenderId: user.uid,
       lastMessageAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2941,6 +2979,7 @@ export interface DirectChatDoc {
   participantBName: string;
   lastMessageText: string;
   lastMessageSenderName: string;
+  lastMessageSenderId?: string;
   lastMessageAt?: Timestamp;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -3026,6 +3065,7 @@ export async function sendDirectMessage(
     batch.update(doc(db, 'directChats', safeChatId), {
       lastMessageText: cleanText.slice(0, 160),
       lastMessageSenderName: senderName,
+      lastMessageSenderId: user.uid,
       lastMessageAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3804,6 +3844,7 @@ export interface PartyPurchasedSkillDoc {
   description: string;
   source: PurchasedSkillSource;
   categoryLabel: string;
+  gangId?: RpgGangId | '';
   currency: PurchasedSkillCurrency;
   cost: number;
   buyerUid: string;
@@ -3870,7 +3911,7 @@ export async function purchaseLobbySkill(
 
   const dbCurrency: PurchasedSkillCurrency =
     skillDef.currency === '★' ? 'fame' : 'money';
-  const cost = clamp(Math.round(skillDef.cost), 1, 999);
+  const cost = clamp(Math.round(skillDef.cost), 0, 999);
   const path = `parties/${partyId}/purchasedSkills/${purchaseId}`;
 
   const partyRef = doc(db, 'parties', partyId);
@@ -3910,6 +3951,18 @@ export async function purchaseLobbySkill(
         );
       }
 
+      if (skillDef.source === 'gang') {
+        if (!skillDef.gangId) {
+          throw new Error('Habilidade de gangue inválida.');
+        }
+        const charGangId = typeof charData.gangId === 'string' ? charData.gangId : '';
+        if (charGangId !== skillDef.gangId) {
+          throw new Error(
+            `Apenas membros autorizados pelo Mestre em "${skillDef.categoryLabel}" podem comprar esta habilidade.`,
+          );
+        }
+      }
+
       if (purchaseSnap.exists()) {
         throw new Error('Este personagem já possui essa habilidade.');
       }
@@ -3923,31 +3976,33 @@ export async function purchaseLobbySkill(
           ? Math.round(charData.fame)
           : 0;
 
-      if (dbCurrency === 'money') {
-        if (currentMoney < cost) {
-          throw new Error(
-            `Dinheiro insuficiente ($${currentMoney} disponível, precisa de $${cost}).`,
-          );
+      if (cost > 0) {
+        if (dbCurrency === 'money') {
+          if (currentMoney < cost) {
+            throw new Error(
+              `Dinheiro insuficiente ($${currentMoney} disponível, precisa de $${cost}).`,
+            );
+          }
+          tx.update(charRef, {
+            money: clamp(currentMoney - cost, 0, 999999),
+            fame: clamp(currentFame, -999999, 999999),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          if (currentFame < cost) {
+            throw new Error(
+              `Fama insuficiente (★${currentFame} disponível, precisa de ★${cost}).`,
+            );
+          }
+          tx.update(charRef, {
+            money: clamp(currentMoney, -999999, 999999),
+            fame: clamp(currentFame - cost, 0, 999999),
+            updatedAt: serverTimestamp(),
+          });
         }
-        tx.update(charRef, {
-          money: clamp(currentMoney - cost, 0, 999999),
-          fame: clamp(currentFame, -999999, 999999),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        if (currentFame < cost) {
-          throw new Error(
-            `Fama insuficiente (★${currentFame} disponível, precisa de ★${cost}).`,
-          );
-        }
-        tx.update(charRef, {
-          money: clamp(currentMoney, -999999, 999999),
-          fame: clamp(currentFame - cost, 0, 999999),
-          updatedAt: serverTimestamp(),
-        });
       }
 
-      const payload = {
+      const baseDoc: Omit<PartyPurchasedSkillDoc, 'createdAt'> = {
         id: purchaseId,
         partyId,
         charId: safeCharId,
@@ -3956,16 +4011,16 @@ export async function purchaseLobbySkill(
         description: skillDef.description.slice(0, 360),
         source: skillDef.source,
         categoryLabel: skillDef.categoryLabel.slice(0, 40),
+        ...(skillDef.gangId ? { gangId: skillDef.gangId } : {}),
         currency: dbCurrency,
         cost,
         buyerUid: user.uid,
+      };
+      tx.set(purchaseRef, {
+        ...baseDoc,
         createdAt: serverTimestamp(),
-      };
-      tx.set(purchaseRef, payload);
-      createdDoc = {
-        ...payload,
-        createdAt: undefined,
-      };
+      });
+      createdDoc = baseDoc;
     });
 
     if (!createdDoc) {
@@ -4024,16 +4079,18 @@ export async function refundLobbySkill(
             : 0;
         const refundAmount = clamp(Math.round(pData.cost ?? 0), 0, 999);
 
-        if (pData.currency === 'money') {
-          tx.update(charRef, {
-            money: clamp(currentMoney + refundAmount, -999999, 999999),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          tx.update(charRef, {
-            fame: clamp(currentFame + refundAmount, -999999, 999999),
-            updatedAt: serverTimestamp(),
-          });
+        if (refundAmount > 0) {
+          if (pData.currency === 'money') {
+            tx.update(charRef, {
+              money: clamp(currentMoney + refundAmount, -999999, 999999),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.update(charRef, {
+              fame: clamp(currentFame + refundAmount, -999999, 999999),
+              updatedAt: serverTimestamp(),
+            });
+          }
         }
       }
     });

@@ -338,7 +338,7 @@ service cloud.firestore {
           'thirstCurrent', 'thirstMax', 'showThirst',
           'avatarType', 'avatarIcon', 'avatarPhotoUrl',
           'assignedPlayerId', 'assignedPlayerName',
-          'money', 'fame',
+          'money', 'fame', 'gangId',
           'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'sortOrder', 'updatedAt'
         ])
         && data.id is string && data.id == charId && isValidId(data.id)
@@ -370,6 +370,7 @@ service cloud.firestore {
         && data.assignedPlayerName is string && data.assignedPlayerName.size() <= 80
         && (!('money' in data) || (data.money is int && data.money >= -999999 && data.money <= 999999))
         && (!('fame' in data) || (data.fame is int && data.fame >= -999999 && data.fame <= 999999))
+        && (!('gangId' in data) || (data.gangId is string && data.gangId.size() <= 32 && data.gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
         && data.lastEventKind is string && data.lastEventKind in ['', 'damage', 'heal', 'shield', 'levelup']
         && data.lastEventDelta is int && data.lastEventDelta >= -9999 && data.lastEventDelta <= 9999
         && data.lastEventSeq is int && data.lastEventSeq >= 0 && data.lastEventSeq <= 1000000
@@ -385,7 +386,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'partyId', 'charId', 'skillId', 'skillName', 'description',
-          'source', 'categoryLabel', 'currency', 'cost', 'buyerUid', 'createdAt'
+          'source', 'gangId', 'categoryLabel', 'currency', 'cost', 'buyerUid', 'createdAt'
         ])
         && data.id is string && data.id == purchaseId && isValidId(data.id)
         && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
@@ -393,10 +394,13 @@ service cloud.firestore {
         && data.skillId is string && data.skillId.size() >= 1 && data.skillId.size() <= 80 && data.skillId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 80
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 360
-        && data.source is string && data.source in ['shop', 'class']
+        && data.source is string && data.source in ['shop', 'class', 'gang']
+        && (!('gangId' in data) || (data.gangId is string && data.gangId.size() <= 32 && data.gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
+        && (data.source != 'gang' || ('gangId' in data && data.gangId in ['bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
         && data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 40
         && data.currency is string && data.currency in ['money', 'fame']
-        && data.cost is int && data.cost >= 1 && data.cost <= 999
+        && data.cost is int && data.cost >= 0 && data.cost <= 999
+        && (data.cost >= 1 || data.skillId == 'gang_preppies_zona_segura')
         && data.buyerUid is string && isValidId(data.buyerUid)
         && data.createdAt is timestamp
         && data.id == data.charId + '__' + data.skillId;
@@ -426,8 +430,8 @@ service cloud.firestore {
           'id', 'partyId', 'ownerId', 'kind', 'participantIds',
           'participantAId', 'participantAName', 'participantBId', 'participantBName',
           'npcName', 'npcIcon', 'npcPhotoUrl', 'isLocked',
-          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
-          'createdAt', 'updatedAt'
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId',
+          'lastMessageAt', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == chatId && isValidId(data.id)
         && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
@@ -447,6 +451,11 @@ service cloud.firestore {
         && data.isLocked is bool
         && data.lastMessageText is string && data.lastMessageText.size() <= 160
         && data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 80
+        && (!('lastMessageSenderId' in data) || (
+          data.lastMessageSenderId is string
+          && data.lastMessageSenderId.size() <= 128
+          && (data.lastMessageSenderId.size() == 0 || isValidId(data.lastMessageSenderId))
+        ))
         && data.lastMessageAt is timestamp
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -856,8 +865,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'participantIds', 'participantAId', 'participantAName',
           'participantBId', 'participantBName',
-          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
-          'createdAt', 'updatedAt'
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId',
+          'lastMessageAt', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == chatId && isValidId(data.id)
         && data.participantIds is list && data.participantIds.size() == 2
@@ -869,6 +878,11 @@ service cloud.firestore {
         && data.participantBId in data.participantIds
         && data.lastMessageText is string && data.lastMessageText.size() <= 160
         && data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 80
+        && (!('lastMessageSenderId' in data) || (
+          data.lastMessageSenderId is string
+          && data.lastMessageSenderId.size() <= 128
+          && (data.lastMessageSenderId.size() == 0 || isValidId(data.lastMessageSenderId))
+        ))
         && data.lastMessageAt is timestamp
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1089,6 +1103,7 @@ service cloud.firestore {
           && isValidId(charId)
           && (
             (isPartyOwner(partyId)
+              && (!('gangId' in incoming()) || (incoming().gangId is string && incoming().gangId.size() <= 32 && incoming().gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
               && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
             || (isValidPartyCharacter(incoming(), charId)
               && existing().assignedPlayerId == request.auth.uid
@@ -1129,13 +1144,18 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/parties/$(partyId))
           && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId))
+          && (
+            incoming().source != 'gang'
+            || get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('gangId', '') == incoming().gangId
+          )
           && (
             isPartyOwner(partyId)
             || (
-              exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId))
-              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.assignedPlayerId == request.auth.uid
+              get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.assignedPlayerId == request.auth.uid
               && (
-                (incoming().currency == 'money'
+                (incoming().cost == 0 && incoming().skillId == 'gang_preppies_zona_segura')
+                || (incoming().currency == 'money'
                   && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) >= incoming().cost
                   && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0)
                     == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) - incoming().cost)
@@ -1212,8 +1232,8 @@ service cloud.firestore {
               && existing().isLocked == false
               && incoming().isLocked == false
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
-                'updatedAt'
+                'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId',
+                'lastMessageAt', 'updatedAt'
               ]))
           );
 
@@ -1523,7 +1543,8 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'lastMessageText', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'
+          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId',
+          'lastMessageAt', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn()

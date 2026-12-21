@@ -23,6 +23,7 @@ import {
   safeHexColorOptional,
   safeProfilePhotoUrl,
 } from '../services/partyService';
+import { ChatReadState } from '../utils/chatReadState';
 import { ChatFriendOption, ChatHubView } from './ChatHubView';
 
 export type HomeChatsDrawerTab = 'global' | 'private' | 'friends';
@@ -44,9 +45,15 @@ interface HomeChatsDrawerProps {
   myFriendCode: string;
   friendRequests: FriendRequestDoc[];
   friendProfiles: Record<string, UserPresenceProfile>;
+  chatProfiles?: Record<string, UserPresenceProfile>;
+  readState?: ChatReadState;
+  unreadGlobalCount?: number;
+  unreadPrivateCount?: number;
   globalChatMessages: GlobalChatMessageDoc[];
   activeDirectChatId: string | null;
   onClearActiveDirectChat: () => void;
+  onMarkGlobalRead?: (latestMs?: number) => void;
+  onMarkThreadRead?: (scope: 'direct' | 'party', chatId: string, lastAtMs?: number) => void;
   onSendGlobalChat: (text: string) => Promise<void>;
   onDeleteGlobalChat: (messageId: string) => Promise<void>;
   onOpenPlayerProfile: (uid: string, fallbackName: string) => void;
@@ -90,9 +97,15 @@ export function HomeChatsDrawer({
   myFriendCode,
   friendRequests,
   friendProfiles,
+  chatProfiles = {},
+  readState,
+  unreadGlobalCount = 0,
+  unreadPrivateCount = 0,
   globalChatMessages,
   activeDirectChatId,
   onClearActiveDirectChat,
+  onMarkGlobalRead,
+  onMarkThreadRead,
   onSendGlobalChat,
   onDeleteGlobalChat,
   onOpenPlayerProfile,
@@ -127,6 +140,15 @@ export function HomeChatsDrawer({
   }, [open, activeDirectChatId]);
 
   useEffect(() => {
+    if (!open || tab !== 'global' || !currentUserId || !onMarkGlobalRead) return;
+    const latestMs = globalChatMessages.reduce((max, msg) => {
+      const ms = msg.createdAt?.toMillis?.() ?? 0;
+      return ms > max ? ms : max;
+    }, 0);
+    onMarkGlobalRead(Math.max(Date.now(), latestMs));
+  }, [open, tab, currentUserId, globalChatMessages, onMarkGlobalRead]);
+
+  useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -142,7 +164,6 @@ export function HomeChatsDrawer({
 
   if (!open) return null;
 
-  const privateCount = chats.length + directChats.length;
   const acceptedFriends = friendRequests.filter((r) => r.status === 'accepted');
   const incomingPending = friendRequests.filter(
     (r) => r.status === 'pending' && r.toUid === currentUserId,
@@ -281,6 +302,11 @@ export function HomeChatsDrawer({
           >
             <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">Chat Geral</span>
+            {unreadGlobalCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold tabular-nums text-white">
+                {unreadGlobalCount > 9 ? '9+' : unreadGlobalCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -299,9 +325,12 @@ export function HomeChatsDrawer({
             }
           >
             <MessageCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate tabular-nums">
-              Privados{privateCount > 0 ? ` (${privateCount})` : ''}
-            </span>
+            <span className="truncate">Privados</span>
+            {unreadPrivateCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold tabular-nums text-white">
+                {unreadPrivateCount > 9 ? '9+' : unreadPrivateCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -321,7 +350,7 @@ export function HomeChatsDrawer({
           >
             <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate tabular-nums">
-              Amigos{incomingPending.length > 0 ? ` (${incomingPending.length})` : friendsList.length > 0 ? ` (${friendsList.length})` : ''}
+              Amigos{incomingPending.length > 0 ? ` (${incomingPending.length})` : ''}
             </span>
           </button>
         </div>
@@ -362,10 +391,20 @@ export function HomeChatsDrawer({
                   globalChatMessages.map((msg) => {
                     const isMine = msg.senderUid === currentUserId;
                     const canDelete = isMine || isGlobalAdmin;
-                    const accent = safeHexColorOptional(msg.senderAccentColor) || 'var(--theme-accent)';
-                    const photo = safeProfilePhotoUrl(msg.senderPhotoUrl);
+                    const liveProfile = chatProfiles[msg.senderUid];
+                    const accent =
+                      safeHexColorOptional(liveProfile?.accentColor || msg.senderAccentColor) ||
+                      'var(--theme-accent)';
+                    const photo =
+                      safeProfilePhotoUrl(liveProfile?.avatarPhotoUrl) ||
+                      safeProfilePhotoUrl(msg.senderPhotoUrl);
                     const timeStr = formatMessageTime(msg);
-                    const meta = [msg.senderTitle, msg.senderClass].filter(Boolean).join(' · ');
+                    const meta = [
+                      liveProfile?.profileTitle || msg.senderTitle,
+                      liveProfile?.characterClass || msg.senderClass,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
 
                     return (
                       <div
@@ -495,8 +534,11 @@ export function HomeChatsDrawer({
                 chats={chats}
                 directChats={directChats}
                 friends={friends}
+                chatProfiles={chatProfiles}
+                readState={readState}
                 initialDirectChatId={activeDirectChatId}
                 onClearInitialDirectChat={onClearActiveDirectChat}
+                onMarkThreadRead={onMarkThreadRead}
                 onOpenFriends={() => setTab('friends')}
                 onNotify={onNotify}
                 onBack={onClose}

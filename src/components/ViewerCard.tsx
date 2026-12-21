@@ -31,6 +31,11 @@ import {
 } from 'lucide-react';
 import { PartyPurchasedSkillDoc } from '../services/partyService';
 import {
+  RPG_GANGS_BY_ID,
+  RpgGangId,
+  VALID_GANG_IDS,
+} from '../data/escolaBiblicaCatalog';
+import {
   CONDITION_OPTIONS,
   CharacterCondition,
   CharacterState,
@@ -74,6 +79,7 @@ interface ViewerCardProps {
   onOpenBackground?: () => void;
   onConfirmPresence?: () => void;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void> | void;
+  gangId?: RpgGangId | '';
   purchasedSkills?: PartyPurchasedSkillDoc[];
   onRefundSkill?: (purchaseId: string) => Promise<void>;
   onExit: () => void;
@@ -178,6 +184,7 @@ export function ViewerCard({
   onOpenBackground,
   onConfirmPresence,
   onAdjustEconomy,
+  gangId = '',
   purchasedSkills = [],
   onRefundSkill,
   onExit,
@@ -441,6 +448,9 @@ export function ViewerCard({
                   >
                     Nível {character.level ?? 1} · {partyName}
                     {ownerName ? ` · Mestre: ${ownerName}` : ''}
+                    {gangId && VALID_GANG_IDS.includes(gangId as RpgGangId)
+                      ? ` · Gangue: ${RPG_GANGS_BY_ID[gangId as RpgGangId].name}`
+                      : ''}
                   </p>
                   <h1 className="theme-heading mt-0.5 text-2xl sm:text-[28px] font-bold leading-tight truncate">
                     {character.name || 'Personagem sem nome'}
