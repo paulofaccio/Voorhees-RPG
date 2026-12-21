@@ -11,9 +11,9 @@ import {
   Moon,
   ShieldCheck,
   Skull,
-  Trees,
   User as UserIcon,
   UserPlus,
+  Wand2,
 } from 'lucide-react';
 import {
   formatAuthErrorMessage,
@@ -524,39 +524,39 @@ export function PreLobbyView({
                 </button>
               )}
 
-              {/* Locked World 3: PRÓXIMO RPG: PERDIDOS NA FLORESTA */}
+              {/* Locked World 3: RPG - CONGREGAÇÃO DAS BRUXAS */}
               <button
                 type="button"
                 aria-disabled="true"
                 onClick={handleLockedClick}
-                className="relative flex flex-col justify-between gap-6 rounded-2xl border border-white/15 p-6 text-left opacity-80 transition-colors hover:border-white/25 cursor-not-allowed"
+                className="relative flex flex-col justify-between gap-6 rounded-2xl border border-purple-400/20 p-6 text-left opacity-85 transition-colors hover:border-purple-400/35 cursor-not-allowed"
                 style={{
                   background:
-                    'linear-gradient(155deg, rgba(16, 48, 36, 0.45) 0%, rgba(12, 16, 22, 0.94) 65%)',
+                    'linear-gradient(155deg, rgba(109, 40, 217, 0.34) 0%, rgba(15, 10, 24, 0.94) 65%)',
                 }}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-950/60 text-emerald-300/70">
-                    <Trees className="h-6 w-6" aria-hidden="true" />
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-purple-400/30 bg-purple-950/70 text-purple-300/80">
+                    <Wand2 className="h-6 w-6" aria-hidden="true" />
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-purple-200/75">
                     <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     Trancado
                   </span>
                 </div>
 
                 <div className="space-y-1.5">
-                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-200">
-                    PRÓXIMO RPG: PERDIDOS NA FLORESTA
+                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-100">
+                    RPG - CONGREGAÇÃO DAS BRUXAS
                   </h2>
-                  <p className="text-xs leading-relaxed text-zinc-400">
+                  <p className="text-xs leading-relaxed text-zinc-300/80">
                     {lockedNotice
                       ? 'Esta campanha ainda está bloqueada. Aguarde a abertura oficial pelo Mestre!'
                       : 'Nova campanha em preparo. Esta opção permanecerá bloqueada até o lançamento.'}
                   </p>
                 </div>
 
-                <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-white/15 bg-black/40 px-4 text-sm font-bold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+                <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-purple-300/15 bg-black/40 px-4 text-sm font-bold uppercase tracking-wider text-purple-100/70 whitespace-nowrap">
                   <span>Opção Bloqueada</span>
                   <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </div>

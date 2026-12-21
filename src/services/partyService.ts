@@ -4733,7 +4733,7 @@ export function subscribeToNpcProfiles(
 export async function upsertNpcProfilePhoto(
   npcId: string,
   photoUrl: string,
-): Promise<void> {
+): Promise<string> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Apenas o Mestre pode alterar fotos dos personagens.');
@@ -4742,7 +4742,11 @@ export async function upsertNpcProfilePhoto(
   if (!safeNpcId) {
     throw new Error('Identificador do personagem inválido.');
   }
-  const safePhoto = safeProfilePhotoUrl(photoUrl);
+  const trimmedPhoto = (photoUrl || '').trim();
+  const safePhoto = trimmedPhoto ? safeProfilePhotoUrl(trimmedPhoto) : '';
+  if (trimmedPhoto && !safePhoto) {
+    throw new Error('Formato de imagem inválido ou muito grande para sincronização.');
+  }
   const path = `npcProfiles/${safeNpcId}`;
   try {
     await setDoc(doc(db, 'npcProfiles', safeNpcId), {
@@ -4751,6 +4755,7 @@ export async function upsertNpcProfilePhoto(
       updatedByUid: user.uid,
       updatedAt: serverTimestamp(),
     });
+    return safePhoto;
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -4758,6 +4763,7 @@ export async function upsertNpcProfilePhoto(
       throw toReadableServiceError(wrapped, 'Não foi possível salvar a foto do personagem.');
     }
   }
+  return safePhoto;
 }
 
 export function subscribeToUserNpcRelationships(

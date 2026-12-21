@@ -55,11 +55,11 @@ async function compressNpcPortrait(file: File): Promise<string> {
   ];
   for (const [dim, quality] of attempts) {
     const dataUrl = await compressImageFile(file, dim, quality);
-    if (dataUrl.length <= 215000) {
+    if (dataUrl.length <= 215000 && safeProfilePhotoUrl(dataUrl)) {
       return dataUrl;
     }
   }
-  throw new Error('A foto ficou muito grande. Tente outra imagem menor.');
+  throw new Error('A foto ficou muito grande ou em formato incompatível. Tente JPG ou PNG.');
 }
 
 function getLevelAccent(level: number): string {
@@ -137,7 +137,7 @@ export function NpcCharactersModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isGlobalAdmin]);
 
-  // Subscribe to shared NPC photos
+  // Subscribe to shared NPC photos (independent of which user profile is selected)
   useEffect(() => {
     if (!open || !currentUserId) {
       setNpcProfiles({});
@@ -146,8 +146,15 @@ export function NpcCharactersModal({
     return subscribeToNpcProfiles(
       true,
       (profiles) => setNpcProfiles(profiles),
-      () => {},
+      (err) => {
+        onNotify?.(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar as fotos dos personagens.',
+        );
+      },
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, currentUserId]);
 
   // Subscribe to selected user's NPC relationships
@@ -162,8 +169,15 @@ export function NpcCharactersModal({
       effectiveTargetUid,
       true,
       (map) => setRelationships(map),
-      () => {},
+      (err) => {
+        onNotify?.(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar os relacionamentos deste usuário.',
+        );
+      },
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, effectiveTargetUid]);
 
   useEffect(() => {
@@ -301,7 +315,15 @@ export function NpcCharactersModal({
     setUploadingPhotoNpcId(npc.id);
     try {
       const compressed = await compressNpcPortrait(file);
-      await upsertNpcProfilePhoto(npc.id, compressed);
+      const savedPhoto = await upsertNpcProfilePhoto(npc.id, compressed);
+      setNpcProfiles((prev) => ({
+        ...prev,
+        [npc.id]: {
+          npcId: npc.id,
+          photoUrl: savedPhoto,
+          updatedByUid: currentUserId || '',
+        },
+      }));
       onNotify?.(`Foto de ${npc.name} atualizada para todos!`);
     } catch (err) {
       onNotify?.(
@@ -319,7 +341,15 @@ export function NpcCharactersModal({
     setUploadingPhotoNpcId(npc.id);
     try {
       await upsertNpcProfilePhoto(npc.id, '');
-      onNotify?.(`Foto de ${npc.name} removida.`);
+      setNpcProfiles((prev) => ({
+        ...prev,
+        [npc.id]: {
+          npcId: npc.id,
+          photoUrl: '',
+          updatedByUid: currentUserId || '',
+        },
+      }));
+      onNotify?.(`Foto de ${npc.name} removida para todos.`);
     } catch (err) {
       onNotify?.(
         err instanceof Error
