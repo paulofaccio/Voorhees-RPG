@@ -1599,6 +1599,29 @@
         "nightReport", "nightReportRound", "mafiaAllies", "updatedAt"
       ]
     },
+    "PartyPurchasedSkill": {
+      "title": "PartyPurchasedSkill",
+      "description": "Skill purchased by an assigned player (or refunded by GM) inside a live party.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "charId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "skillId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "skillName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "source": { "type": "string", "enum": ["shop", "class"] },
+        "categoryLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currency": { "type": "string", "enum": ["money", "fame"] },
+        "cost": { "type": "integer" },
+        "buyerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "partyId", "charId", "skillId", "skillName", "description",
+        "source", "categoryLabel", "currency", "cost", "buyerUid", "createdAt"
+      ]
+    },
     "CidadeChatMessage": {
       "title": "CidadeChatMessage",
       "description": "Immutable chat message inside a Cidade Dorme day or secret mafia night chat.",
@@ -1647,6 +1670,10 @@
     "/parties/{partyId}/characters/{charId}": {
       "schema": { "$ref": "#/entities/PartyCharacter" },
       "description": "Character roster cards shown in the live lobby (owner writes only, all viewers read)."
+    },
+    "/parties/{partyId}/purchasedSkills/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PartyPurchasedSkill" },
+      "description": "Unique skills purchased by assigned players with money or fame during an open lobby."
     },
     "/parties/{partyId}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/PartyNotification" },

@@ -53,12 +53,16 @@ import {
   LivePartyDoc,
   LiveViewer,
   LobbyEventKind,
+  PartyPurchasedSkillDoc,
   SKILL_CHECK_SPEED_META,
   SkillCheckConfigDoc,
   SkillCheckModeSetting,
   SkillCheckResultDoc,
   SkillCheckSpeed,
+  UserPresenceProfile,
+  safeProfilePhotoUrl,
 } from '../services/partyService';
+import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
 import { VisualThumbnail } from './IconLibrary';
 import { AnimatedBackground } from './AnimatedBackground';
 import { AudioUnlockBanner } from './SessionTimerBanner';
@@ -148,6 +152,10 @@ interface LobbyViewProps {
   onEndDiceTurn?: () => void;
   onRemoveViewer?: (viewer: LiveViewer) => void | Promise<void>;
   onOpenPlayerProfile?: (uid: string, fallbackName: string) => void;
+  assignedPlayerProfiles?: Record<string, UserPresenceProfile>;
+  purchasedSkills?: PartyPurchasedSkillDoc[];
+  onPurchaseSkill?: (charId: string, skillId: string) => Promise<void>;
+  onRefundSkill?: (purchaseId: string) => Promise<void>;
   onExit: () => void;
 }
 
@@ -169,12 +177,16 @@ function LobbyCharacterCard({
   char,
   isMine,
   isGlobalAdmin = false,
+  assignedPlayerPhotoUrl = null,
+  purchasedSkillCount = 0,
   onAdjustEconomy,
   onClick,
 }: {
   char: LiveLobbyCharacter;
   isMine: boolean;
   isGlobalAdmin?: boolean;
+  assignedPlayerPhotoUrl?: string | null;
+  purchasedSkillCount?: number;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
   onClick?: () => void;
 }) {
@@ -352,12 +364,42 @@ function LobbyCharacterCard({
                   <Star className="h-2.5 w-2.5" aria-hidden="true" />
                   Nv.{char.level}
                 </span>
-                {isMine ? (
-                  <span
-                    className="font-semibold truncate"
-                    style={{ color: 'var(--theme-accent-text)' }}
-                  >
-                    Seu perfil
+                {char.assignedPlayerId ? (
+                  <span className="inline-flex items-center gap-1 min-w-0">
+                    {safeProfilePhotoUrl(assignedPlayerPhotoUrl) ? (
+                      <img
+                        src={safeProfilePhotoUrl(assignedPlayerPhotoUrl)!}
+                        alt={char.assignedPlayerName || 'Jogador'}
+                        className="h-4 w-4 shrink-0 rounded-full object-cover border border-white/25"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold uppercase"
+                        style={{
+                          backgroundColor: isMine
+                            ? 'var(--theme-accent)'
+                            : 'var(--theme-surface-elevated)',
+                          color: isMine
+                            ? 'var(--theme-accent-contrast)'
+                            : 'var(--theme-text)',
+                        }}
+                      >
+                        {(char.assignedPlayerName || (isMine ? 'V' : 'J')).charAt(0)}
+                      </span>
+                    )}
+                    <span
+                      className={`truncate max-w-[85px] sm:max-w-[120px] ${
+                        isMine ? 'font-semibold' : ''
+                      }`}
+                      style={{
+                        color: isMine
+                          ? 'var(--theme-accent-text)'
+                          : 'var(--theme-text-muted)',
+                      }}
+                    >
+                      {isMine ? 'Seu perfil' : char.assignedPlayerName || 'Vinculado'}
+                    </span>
                   </span>
                 ) : (
                   char.assignedPlayerName && (
@@ -538,6 +580,14 @@ function LobbyCharacterCard({
               <Award className="h-3 w-3" aria-hidden="true" />
               {char.fame ?? 0}
             </span>
+            {purchasedSkillCount > 0 && (
+              <span
+                className="font-sans text-[10px] font-medium"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
+                · {purchasedSkillCount} hab.
+              </span>
+            )}
           </div>
 
           {isGlobalAdmin && onAdjustEconomy && (
@@ -717,6 +767,10 @@ export function LobbyView({
   onEndDiceTurn,
   onRemoveViewer,
   onOpenPlayerProfile,
+  assignedPlayerProfiles = {},
+  purchasedSkills = [],
+  onPurchaseSkill,
+  onRefundSkill,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -1153,83 +1207,203 @@ export function LobbyView({
           </div>
         )}
 
-        {/* Prominent Collapsible Skill Check Results Feed */}
-        {skillCheckResults.length > 0 && (
-          showSkillCheckHistory ? (
-            <section
-              className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
-              aria-label="Resultados de Skill Check"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
-                  style={{ color: 'var(--theme-text)' }}
-                >
+        {/* Side-by-Side Row: Skill Checks History + Dice Roll History */}
+        {(skillCheckResults.length > 0 || diceRollResults.length > 0 || !isPreview || isGlobalAdmin) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+            {/* Skill Check Results Feed */}
+            {showSkillCheckHistory ? (
+              <section
+                className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+                aria-label="Resultados de Skill Check"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider min-w-0 truncate"
+                    style={{ color: 'var(--theme-text)' }}
+                  >
+                    <Zap className="h-3.5 w-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Skill Checks ({skillCheckResults.length})
+                    </span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowSkillCheckHistory(false)}
+                    aria-label="Fechar histórico de Skill Checks"
+                    className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-bold whitespace-nowrap"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Fechar
+                  </button>
+                </div>
+                {skillCheckResults.length === 0 ? (
+                  <p className="text-xs py-1" style={{ color: 'var(--theme-text-muted)' }}>
+                    Nenhuma Skill Check registrada ainda.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {skillCheckResults.slice(0, 6).map((res) => (
+                      <div
+                        key={res.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs ${
+                          res.passed
+                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                            : 'border-red-400/40 bg-red-500/15 text-red-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {res.passed ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                          ) : (
+                            <XCircle className="h-4 w-4 text-red-400 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-bold truncate">{res.playerName}</p>
+                            <p className="text-[10px] opacity-80 tabular-nums">
+                              {res.speed ? `${SKILL_CHECK_SPEED_META[res.speed].shortLabel} · ` : ''}
+                              {(res.reactionMs / 1000).toFixed(2)}s
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                            res.passed
+                              ? 'bg-emerald-500 text-zinc-950'
+                              : 'bg-red-500 text-white'
+                          }`}
+                        >
+                          {res.passed ? 'Acertou' : 'Errou'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
                   <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                  Últimas Skill Checks da Mesa ({skillCheckResults.length})
-                </h2>
+                  Skill Checks ({skillCheckResults.length})
+                </span>
                 <button
                   type="button"
-                  onClick={() => setShowSkillCheckHistory(false)}
-                  aria-label="Fechar histórico de Skill Checks"
+                  onClick={() => setShowSkillCheckHistory(true)}
                   className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
                 >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  Fechar
+                  Abrir
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {skillCheckResults.slice(0, 9).map((res) => (
-                  <div
-                    key={res.id}
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                      res.passed
-                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-                        : 'border-red-400/40 bg-red-500/15 text-red-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {res.passed ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                      ) : (
-                        <XCircle className="h-4 w-4 text-red-400 shrink-0" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="font-bold truncate">{res.playerName}</p>
-                        <p className="text-[10px] opacity-80 tabular-nums">
-                          {res.speed ? `${SKILL_CHECK_SPEED_META[res.speed].shortLabel} · ` : ''}
-                          {(res.reactionMs / 1000).toFixed(2)}s
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                        res.passed
-                          ? 'bg-emerald-500 text-zinc-950'
-                          : 'bg-red-500 text-white'
-                      }`}
-                    >
-                      {res.passed ? 'Acertou' : 'Errou'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : (
-            <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
-              <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
-                <Zap className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                Últimas Skill Checks ({skillCheckResults.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowSkillCheckHistory(true)}
-                className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+            )}
+
+            {/* Dice Roll History Feed */}
+            {showDiceHistory ? (
+              <section
+                className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+                aria-label="Histórico de Dados da Mesa"
               >
-                Abrir
-              </button>
-            </div>
-          )
+                <div className="flex items-center justify-between gap-2">
+                  <h2
+                    className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider min-w-0 truncate"
+                    style={{ color: 'var(--theme-text)' }}
+                  >
+                    <Dices className="h-3.5 w-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Histórico de Dados ({diceRollResults.length})
+                    </span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowDiceHistory(false)}
+                    aria-label="Fechar histórico de dados"
+                    className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-bold whitespace-nowrap"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    Fechar
+                  </button>
+                </div>
+                {diceRollResults.length === 0 ? (
+                  <p className="text-xs py-1" style={{ color: 'var(--theme-text-muted)' }}>
+                    Nenhuma rolagem registrada ainda. Role um dado para aparecer aqui.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {diceRollResults.slice(0, 6).map((res) => {
+                      const isSelf = Boolean(currentUserId && res.playerUid === currentUserId);
+                      const isCrit = res.flag === 'crit';
+                      const isFail = res.flag === 'fail';
+                      return (
+                        <div
+                          key={res.id}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs ${
+                            isCrit
+                              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
+                              : isFail
+                                ? 'border-red-400/40 bg-red-500/15 text-red-100'
+                                : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Dices
+                              className={`h-4 w-4 shrink-0 ${
+                                isCrit ? 'text-emerald-400' : isFail ? 'text-red-400' : 'text-amber-300'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-bold truncate">
+                                {res.playerName}
+                                {res.isGm ? ' (Mestre)' : isSelf ? ' (Você)' : ''}
+                              </p>
+                              <p className="font-mono text-[10px] opacity-85 truncate tabular-nums">
+                                {res.expression}
+                                {res.breakdown ? ` · ${res.breakdown}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {(isCrit || isFail) && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
+                                  isCrit ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
+                                }`}
+                              >
+                                {isCrit ? 'Crit' : 'Falha'}
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-md px-2 py-0.5 font-mono text-sm font-extrabold tabular-nums ${
+                                isCrit
+                                  ? 'bg-emerald-500 text-zinc-950'
+                                  : isFail
+                                    ? 'bg-red-500 text-white'
+                                    : 'bg-amber-400 text-zinc-950'
+                              }`}
+                            >
+                              {res.total}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
+                  <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                  Histórico de Dados ({diceRollResults.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowDiceHistory(true)}
+                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
+                >
+                  Abrir
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Admin-Only Skill Check Control Panel */}
@@ -1712,115 +1886,6 @@ export function LobbyView({
           );
         })()}
 
-        {/* Shared Collapsible Dice Roll History Feed (directly below Skill Check) */}
-        {(diceRollResults.length > 0 || !isPreview || isGlobalAdmin) && (
-          showDiceHistory ? (
-            <section
-              className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
-              aria-label="Histórico de Dados da Mesa"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2
-                  className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider"
-                  style={{ color: 'var(--theme-text)' }}
-                >
-                  <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                  Histórico de Dados ({diceRollResults.length})
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowDiceHistory(false)}
-                  aria-label="Fechar histórico de dados"
-                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  Fechar
-                </button>
-              </div>
-              {diceRollResults.length === 0 ? (
-                <p className="text-xs py-1" style={{ color: 'var(--theme-text-muted)' }}>
-                  Nenhuma rolagem registrada ainda. Role um dado para aparecer aqui.
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {diceRollResults.slice(0, 12).map((res) => {
-                    const isSelf = Boolean(currentUserId && res.playerUid === currentUserId);
-                    const isCrit = res.flag === 'crit';
-                    const isFail = res.flag === 'fail';
-                    return (
-                      <div
-                        key={res.id}
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                          isCrit
-                            ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-                            : isFail
-                              ? 'border-red-400/40 bg-red-500/15 text-red-100'
-                              : 'border-amber-400/30 bg-amber-500/10 text-zinc-100'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Dices
-                            className={`h-4 w-4 shrink-0 ${
-                              isCrit ? 'text-emerald-400' : isFail ? 'text-red-400' : 'text-amber-300'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <div className="min-w-0">
-                            <p className="font-bold truncate">
-                              {res.playerName}
-                              {res.isGm ? ' (Mestre)' : isSelf ? ' (Você)' : ''}
-                            </p>
-                            <p className="font-mono text-[10px] opacity-85 truncate tabular-nums">
-                              {res.expression}
-                              {res.breakdown ? ` · ${res.breakdown}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {(isCrit || isFail) && (
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                                isCrit ? 'bg-emerald-500 text-zinc-950' : 'bg-red-500 text-white'
-                              }`}
-                            >
-                              {isCrit ? 'Crit' : 'Falha'}
-                            </span>
-                          )}
-                          <span
-                            className={`rounded-md px-2 py-0.5 font-mono text-sm font-extrabold tabular-nums ${
-                              isCrit
-                                ? 'bg-emerald-500 text-zinc-950'
-                                : isFail
-                                  ? 'bg-red-500 text-white'
-                                  : 'bg-amber-400 text-zinc-950'
-                            }`}
-                          >
-                            {res.total}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          ) : (
-            <div className="theme-card flex items-center justify-between gap-2 px-3.5 py-2.5">
-              <span className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
-                <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                Histórico de Dados ({diceRollResults.length})
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowDiceHistory(true)}
-                className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-[11px] font-bold"
-              >
-                Abrir
-              </button>
-            </div>
-          )
-        )}
-
         {/* Characters Lobby Grid (up to 12) */}
         <section aria-label="Lista de personagens no lobby" className="space-y-3">
           <div className="flex items-center justify-between">
@@ -1838,27 +1903,63 @@ export function LobbyView({
             </div>
           ) : (
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
-              {characters.map((char) => (
-                <LobbyCharacterCard
-                  key={char.id}
-                  char={char}
-                  isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
-                  isGlobalAdmin={isGlobalAdmin}
-                  onAdjustEconomy={
-                    isGlobalAdmin && onAdjustCharacterEconomy
-                      ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
-                      : undefined
-                  }
-                  onClick={
-                    onInspectCharacter && !sessionClosedForPlayer
-                      ? () => onInspectCharacter(char)
-                      : undefined
-                  }
-                />
-              ))}
+              {characters.map((char) => {
+                const assignedProf = char.assignedPlayerId
+                  ? assignedPlayerProfiles[char.assignedPlayerId]
+                  : undefined;
+                const charSkillCount = purchasedSkills.filter(
+                  (ps) => ps.charId === char.id,
+                ).length;
+                return (
+                  <LobbyCharacterCard
+                    key={char.id}
+                    char={char}
+                    isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
+                    isGlobalAdmin={isGlobalAdmin}
+                    assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
+                    purchasedSkillCount={charSkillCount}
+                    onAdjustEconomy={
+                      isGlobalAdmin && onAdjustCharacterEconomy
+                        ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
+                        : undefined
+                    }
+                    onClick={
+                      onInspectCharacter && !sessionClosedForPlayer
+                        ? () => onInspectCharacter(char)
+                        : undefined
+                    }
+                  />
+                );
+              })}
             </div>
           )}
         </section>
+
+        {/* Fixed In-Lobby Skill Shop & Classes Section */}
+        {(() => {
+          const assignedCharacter = currentUserId
+            ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
+            : null;
+          const assignedProfile = assignedCharacter?.assignedPlayerId
+            ? (assignedPlayerProfiles[assignedCharacter.assignedPlayerId] ?? null)
+            : null;
+          return (
+            <section aria-label="Loja de Habilidades e Classes">
+              <EscolaBiblicaCatalogPanel
+                mode="lobby"
+                lobbyOpen={lobbyOpen}
+                isGlobalAdmin={isGlobalAdmin}
+                currentUserId={currentUserId}
+                assignedCharacter={assignedCharacter}
+                assignedPlayerProfile={assignedProfile}
+                allCharacters={characters}
+                purchasedSkills={purchasedSkills}
+                onPurchaseSkill={onPurchaseSkill}
+                onRefundSkill={onRefundSkill}
+              />
+            </section>
+          );
+        })()}
 
         {/* Players Roster (2 columns compact grid) */}
         {viewers.length > 0 && (

@@ -38,6 +38,10 @@ import {
   clampWeight,
   isValidHexColor,
 } from '../types/character';
+import {
+  ALL_PURCHASABLE_SKILLS_BY_ID,
+  PurchasedSkillSource,
+} from '../data/escolaBiblicaCatalog';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
 export type LobbyEventKind = '' | 'damage' | 'heal' | 'shield' | 'levelup';
@@ -1165,15 +1169,23 @@ export function subscribeToDiceRollResults(
 export function subscribeToPartyCharacterIds(
   partyId: string,
   onIds: (ids: string[]) => void,
+  onCharacters?: (chars: LiveLobbyCharacter[]) => void,
 ) {
   if (!isValidPartyCode(partyId)) {
     onIds([]);
+    onCharacters?.([]);
     return () => {};
   }
   return onSnapshot(
     query(collection(db, 'parties', partyId, 'characters'), limit(20)),
     (snap) => {
       onIds(snap.docs.map((d) => d.id));
+      if (onCharacters) {
+        const chars = snap.docs
+          .map((d) => d.data() as LiveLobbyCharacter)
+          .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+        onCharacters(chars);
+      }
     },
     () => {},
   );
@@ -1254,19 +1266,32 @@ export async function deleteLiveParty(partyId: string): Promise<void> {
   if (!user || !isValidPartyCode(partyId)) return;
   const partyPath = `parties/${partyId}`;
   try {
-    const [itemsSnap, spellsSnap, attrsSnap, viewersSnap, seatsSnap, charsSnap] =
-      await Promise.all([
-        getDocs(query(collection(db, 'parties', partyId, 'items'), limit(100))),
-        getDocs(query(collection(db, 'parties', partyId, 'spells'), limit(100))),
-        getDocs(
-          query(collection(db, 'parties', partyId, 'attributes'), limit(100)),
+    const [
+      itemsSnap,
+      spellsSnap,
+      attrsSnap,
+      viewersSnap,
+      seatsSnap,
+      charsSnap,
+      purchasedSkillsSnap,
+    ] = await Promise.all([
+      getDocs(query(collection(db, 'parties', partyId, 'items'), limit(100))),
+      getDocs(query(collection(db, 'parties', partyId, 'spells'), limit(100))),
+      getDocs(
+        query(collection(db, 'parties', partyId, 'attributes'), limit(100)),
+      ),
+      getDocs(query(collection(db, 'parties', partyId, 'viewers'), limit(20))),
+      getDocs(query(collection(db, 'parties', partyId, 'seats'), limit(20))),
+      getDocs(
+        query(collection(db, 'parties', partyId, 'characters'), limit(20)),
+      ),
+      getDocs(
+        query(
+          collection(db, 'parties', partyId, 'purchasedSkills'),
+          limit(300),
         ),
-        getDocs(query(collection(db, 'parties', partyId, 'viewers'), limit(20))),
-        getDocs(query(collection(db, 'parties', partyId, 'seats'), limit(20))),
-        getDocs(
-          query(collection(db, 'parties', partyId, 'characters'), limit(20)),
-        ),
-      ]);
+      ),
+    ]);
     const batch = writeBatch(db);
     itemsSnap.forEach((d) => batch.delete(d.ref));
     spellsSnap.forEach((d) => batch.delete(d.ref));
@@ -1274,6 +1299,7 @@ export async function deleteLiveParty(partyId: string): Promise<void> {
     viewersSnap.forEach((d) => batch.delete(d.ref));
     seatsSnap.forEach((d) => batch.delete(d.ref));
     charsSnap.forEach((d) => batch.delete(d.ref));
+    purchasedSkillsSnap.forEach((d) => batch.delete(d.ref));
     batch.delete(doc(db, 'parties', partyId));
     await batch.commit();
   } catch (error) {
@@ -3762,6 +3788,292 @@ export async function deleteGlobalChatMessage(messageId: string): Promise<void> 
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ============================================================================
+// Escola Bíblica de Férias RPG — Purchased Skills & Assigned Avatar Lookup
+// ============================================================================
+
+export type PurchasedSkillCurrency = 'money' | 'fame';
+
+export interface PartyPurchasedSkillDoc {
+  id: string;
+  partyId: string;
+  charId: string;
+  skillId: string;
+  skillName: string;
+  description: string;
+  source: PurchasedSkillSource;
+  categoryLabel: string;
+  currency: PurchasedSkillCurrency;
+  cost: number;
+  buyerUid: string;
+  createdAt?: Timestamp;
+}
+
+export function subscribeToPartyPurchasedSkills(
+  partyId: string,
+  onSkills: (skills: PartyPurchasedSkillDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!isValidPartyCode(partyId)) {
+    onSkills([]);
+    return () => {};
+  }
+  const path = `parties/${partyId}/purchasedSkills`;
+  return onSnapshot(
+    query(collection(db, 'parties', partyId, 'purchasedSkills'), limit(300)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PartyPurchasedSkillDoc)
+        .sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onSkills(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function purchaseLobbySkill(
+  partyId: string,
+  charId: string,
+  skillId: string,
+): Promise<PartyPurchasedSkillDoc> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Entre na sua conta para comprar habilidades.');
+  }
+  if (!isValidPartyCode(partyId)) {
+    throw new Error('Mesa ao vivo inválida.');
+  }
+  const skillDef = ALL_PURCHASABLE_SKILLS_BY_ID[skillId];
+  if (!skillDef) {
+    throw new Error('Habilidade não encontrada no catálogo.');
+  }
+
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeSkillId = sanitizeRemoteId(skillDef.id).slice(0, 80);
+  const purchaseId = `${safeCharId}__${safeSkillId}`;
+  if (purchaseId.length > 128) {
+    throw new Error('Identificador de compra inválido.');
+  }
+
+  const dbCurrency: PurchasedSkillCurrency =
+    skillDef.currency === '★' ? 'fame' : 'money';
+  const cost = clamp(Math.round(skillDef.cost), 1, 999);
+  const path = `parties/${partyId}/purchasedSkills/${purchaseId}`;
+
+  const partyRef = doc(db, 'parties', partyId);
+  const charRef = doc(db, 'parties', partyId, 'characters', safeCharId);
+  const purchaseRef = doc(
+    db,
+    'parties',
+    partyId,
+    'purchasedSkills',
+    purchaseId,
+  );
+
+  try {
+    let createdDoc: PartyPurchasedSkillDoc | null = null;
+    await runTransaction(db, async (tx) => {
+      const [partySnap, charSnap, purchaseSnap] = await Promise.all([
+        tx.get(partyRef),
+        tx.get(charRef),
+        tx.get(purchaseRef),
+      ]);
+
+      if (!partySnap.exists()) {
+        throw new Error('A mesa não foi encontrada.');
+      }
+      const partyData = partySnap.data() as LivePartyDoc;
+      if (partyData.lobbyOpen === false) {
+        throw new Error('Só é possível comprar habilidades com o lobby aberto.');
+      }
+
+      if (!charSnap.exists()) {
+        throw new Error('Personagem não encontrado no lobby.');
+      }
+      const charData = charSnap.data() as LiveLobbyCharacter;
+      if (!charData.assignedPlayerId || charData.assignedPlayerId !== user.uid) {
+        throw new Error(
+          'Apenas o jogador vinculado a este personagem pode comprar habilidades para ele.',
+        );
+      }
+
+      if (purchaseSnap.exists()) {
+        throw new Error('Este personagem já possui essa habilidade.');
+      }
+
+      const currentMoney =
+        typeof charData.money === 'number' && Number.isFinite(charData.money)
+          ? Math.round(charData.money)
+          : 0;
+      const currentFame =
+        typeof charData.fame === 'number' && Number.isFinite(charData.fame)
+          ? Math.round(charData.fame)
+          : 0;
+
+      if (dbCurrency === 'money') {
+        if (currentMoney < cost) {
+          throw new Error(
+            `Dinheiro insuficiente ($${currentMoney} disponível, precisa de $${cost}).`,
+          );
+        }
+        tx.update(charRef, {
+          money: clamp(currentMoney - cost, 0, 999999),
+          fame: clamp(currentFame, -999999, 999999),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        if (currentFame < cost) {
+          throw new Error(
+            `Fama insuficiente (★${currentFame} disponível, precisa de ★${cost}).`,
+          );
+        }
+        tx.update(charRef, {
+          money: clamp(currentMoney, -999999, 999999),
+          fame: clamp(currentFame - cost, 0, 999999),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const payload = {
+        id: purchaseId,
+        partyId,
+        charId: safeCharId,
+        skillId: safeSkillId,
+        skillName: skillDef.name.slice(0, 80),
+        description: skillDef.description.slice(0, 360),
+        source: skillDef.source,
+        categoryLabel: skillDef.categoryLabel.slice(0, 40),
+        currency: dbCurrency,
+        cost,
+        buyerUid: user.uid,
+        createdAt: serverTimestamp(),
+      };
+      tx.set(purchaseRef, payload);
+      createdDoc = {
+        ...payload,
+        createdAt: undefined,
+      };
+    });
+
+    if (!createdDoc) {
+      throw new Error('Não foi possível concluir a compra.');
+    }
+    return createdDoc;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível comprar esta habilidade agora.',
+      );
+    }
+  }
+}
+
+export async function refundLobbySkill(
+  partyId: string,
+  purchaseId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode remover e reembolsar habilidades.');
+  }
+  const safePurchaseId = sanitizeRemoteId(purchaseId);
+  const path = `parties/${partyId}/purchasedSkills/${safePurchaseId}`;
+  const purchaseRef = doc(
+    db,
+    'parties',
+    partyId,
+    'purchasedSkills',
+    safePurchaseId,
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const purchaseSnap = await tx.get(purchaseRef);
+      if (!purchaseSnap.exists()) return;
+      const pData = purchaseSnap.data() as PartyPurchasedSkillDoc;
+      const charRef = doc(db, 'parties', partyId, 'characters', pData.charId);
+      const charSnap = await tx.get(charRef);
+
+      tx.delete(purchaseRef);
+
+      if (charSnap.exists()) {
+        const charData = charSnap.data() as LiveLobbyCharacter;
+        const currentMoney =
+          typeof charData.money === 'number' && Number.isFinite(charData.money)
+            ? Math.round(charData.money)
+            : 0;
+        const currentFame =
+          typeof charData.fame === 'number' && Number.isFinite(charData.fame)
+            ? Math.round(charData.fame)
+            : 0;
+        const refundAmount = clamp(Math.round(pData.cost ?? 0), 0, 999);
+
+        if (pData.currency === 'money') {
+          tx.update(charRef, {
+            money: clamp(currentMoney + refundAmount, -999999, 999999),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.update(charRef, {
+            fame: clamp(currentFame + refundAmount, -999999, 999999),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível remover esta habilidade agora.',
+      );
+    }
+  }
+}
+
+export async function fetchUserProfilesByIds(
+  uids: string[],
+): Promise<Record<string, UserPresenceProfile>> {
+  const user = auth.currentUser;
+  if (!user || uids.length === 0) return {};
+  const unique = Array.from(
+    new Set(uids.map((u) => u.trim()).filter((u) => u.length > 0)),
+  ).slice(0, 16);
+  const results: Record<string, UserPresenceProfile> = {};
+  await Promise.all(
+    unique.map(async (uid) => {
+      const safeUid = sanitizeRemoteId(uid);
+      try {
+        const snap = await getDoc(doc(db, 'users', safeUid));
+        if (snap.exists()) {
+          results[safeUid] = snap.data() as UserPresenceProfile;
+        }
+      } catch {
+        // Ignore single missing profile
+      }
+    }),
+  );
+  return results;
+}
+
 
 
 

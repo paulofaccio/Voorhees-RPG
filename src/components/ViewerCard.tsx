@@ -22,11 +22,14 @@ import {
   Shield,
   Skull,
   Sparkles,
+  Store,
   Table2,
+  Trash2,
   Utensils,
   Wand2,
   Zap,
 } from 'lucide-react';
+import { PartyPurchasedSkillDoc } from '../services/partyService';
 import {
   CONDITION_OPTIONS,
   CharacterCondition,
@@ -71,6 +74,8 @@ interface ViewerCardProps {
   onOpenBackground?: () => void;
   onConfirmPresence?: () => void;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void> | void;
+  purchasedSkills?: PartyPurchasedSkillDoc[];
+  onRefundSkill?: (purchaseId: string) => Promise<void>;
   onExit: () => void;
 }
 
@@ -173,10 +178,13 @@ export function ViewerCard({
   onOpenBackground,
   onConfirmPresence,
   onAdjustEconomy,
+  purchasedSkills = [],
+  onRefundSkill,
   onExit,
 }: ViewerCardProps) {
   const [economyStep, setEconomyStep] = useState('10');
   const [savingEconomy, setSavingEconomy] = useState(false);
+  const [refundingPurchaseId, setRefundingPurchaseId] = useState<string | null>(null);
   const conditionMeta =
     CONDITION_OPTIONS.find((opt) => opt.id === character.condition) ??
     CONDITION_OPTIONS[0];
@@ -902,6 +910,94 @@ export function ViewerCard({
                       </div>
                     </li>
                   ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Purchased Skills (Escola Bíblica Catalog) */}
+            <div
+              className="border-t pt-4"
+              style={{ borderColor: 'var(--theme-divider)' }}
+            >
+              <h2
+                className="flex items-center gap-1.5 text-xs font-bold"
+                style={{ color: 'var(--theme-text-secondary)' }}
+              >
+                <Store className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <span>Habilidades Adquiridas ({purchasedSkills.length})</span>
+              </h2>
+
+              {purchasedSkills.length === 0 ? (
+                <p
+                  className="mt-2 text-xs"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  Nenhuma habilidade adquirida na loja ainda.
+                </p>
+              ) : (
+                <ul className="mt-2.5 grid grid-cols-1 gap-2">
+                  {purchasedSkills.map((ps) => {
+                    const isFame = ps.currency === 'fame';
+                    const isBusy = refundingPurchaseId === ps.id;
+                    return (
+                      <li
+                        key={ps.id}
+                        className="theme-card-inset flex flex-col gap-1.5 p-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="text-xs font-bold leading-snug"
+                              style={{ color: 'var(--theme-text)' }}
+                            >
+                              {ps.skillName}
+                            </p>
+                            <p
+                              className="text-[10px] font-medium"
+                              style={{ color: 'var(--theme-text-muted)' }}
+                            >
+                              {ps.categoryLabel} · Pago{' '}
+                              <span
+                                className={`font-mono font-bold ${
+                                  isFame ? 'text-purple-300' : 'text-amber-300'
+                                }`}
+                              >
+                                {isFame ? `★${ps.cost}` : `$${ps.cost}`}
+                              </span>
+                            </p>
+                          </div>
+
+                          {isGlobalAdmin && onRefundSkill && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setRefundingPurchaseId(ps.id);
+                                try {
+                                  await onRefundSkill(ps.id);
+                                } finally {
+                                  setRefundingPurchaseId((cur) =>
+                                    cur === ps.id ? null : cur,
+                                  );
+                                }
+                              }}
+                              title="Remover habilidade e reembolsar jogador"
+                              className="touch-btn shrink-0 flex h-7 items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/15 px-2 text-[10px] font-bold text-red-200 hover:bg-red-500/25 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              {isBusy ? 'Removendo...' : 'Remover'}
+                            </button>
+                          )}
+                        </div>
+                        <p
+                          className="text-[11px] leading-relaxed"
+                          style={{ color: 'var(--theme-text-muted)' }}
+                        >
+                          {ps.description}
+                        </p>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

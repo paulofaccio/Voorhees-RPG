@@ -79,6 +79,7 @@ import {
   NotificationKind,
   PartyChatDoc,
   PartyNotificationDoc,
+  PartyPurchasedSkillDoc,
   SKILL_CHECK_SPEED_META,
   SkillCheckConfigDoc,
   SkillCheckFormat,
@@ -105,6 +106,7 @@ import {
   deleteRemoteLobbyCharacter,
   deleteRemoteSpell,
   endDiceTurn,
+  fetchUserProfilesByIds,
   findMyOwnedParties,
   getFriendCodeForUid,
   getOrCreateDirectChat,
@@ -113,6 +115,8 @@ import {
   livePartyToCharacterState,
   parseLivePartyIdFromHash,
   publishHomeActiveParty,
+  purchaseLobbySkill,
+  refundLobbySkill,
   registerAsViewer,
   removePartyViewer,
   reopenLobbySession,
@@ -135,6 +139,7 @@ import {
   subscribeToPartyCharacterIds,
   subscribeToPartyChats,
   subscribeToPartyNotifications,
+  subscribeToPartyPurchasedSkills,
   subscribeToPartyViewers,
   subscribeToSkillCheckConfig,
   subscribeToSkillCheckResults,
@@ -154,6 +159,7 @@ import {
   upsertRemoteLobbyCharacter,
   upsertRemoteSpell,
 } from './services/partyService';
+import { ALL_PURCHASABLE_SKILLS_BY_ID } from './data/escolaBiblicaCatalog';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import { DiceRollResult } from './utils/dice';
@@ -194,6 +200,10 @@ import { AccountProfileModal } from './components/AccountProfileModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
 import { HomeBackgroundModal } from './components/HomeBackgroundModal';
 import { VoorheesModal } from './components/VoorheesModal';
+import {
+  CatalogMainTab,
+  EscolaBiblicaHomeModal,
+} from './components/EscolaBiblicaCatalog';
 import {
   ActiveSkillCheckInstance,
   SkillCheckOverlay,
@@ -585,6 +595,14 @@ export default function App() {
     soundEngine.isMutedOrDisabled(),
   );
   const [remotePartyCharIds, setRemotePartyCharIds] = useState<string[]>([]);
+  const [ownerRemoteChars, setOwnerRemoteChars] = useState<LiveLobbyCharacter[]>([]);
+  const [purchasedSkills, setPurchasedSkills] = useState<PartyPurchasedSkillDoc[]>([]);
+  const [assignedPlayerProfiles, setAssignedPlayerProfiles] = useState<
+    Record<string, UserPresenceProfile>
+  >({});
+  const [skillShopModalOpen, setSkillShopModalOpen] = useState(false);
+  const [skillShopInitialTab, setSkillShopInitialTab] =
+    useState<CatalogMainTab>('shop');
 
   const [ownerChats, setOwnerChats] = useState<PartyChatDoc[]>([]);
   const [watchedChats, setWatchedChats] = useState<PartyChatDoc[]>([]);
@@ -1040,6 +1058,7 @@ export default function App() {
       setBroadcastSkillResults([]);
       setDiceRollResults([]);
       setBroadcastDiceResults([]);
+      setPurchasedSkills([]);
       setLiveTugDuel(null);
       setActiveTugDuel((prev) => (prev?.isLocalTest ? prev : null));
       lastSeenSkillCheckSeqRef.current = null;
@@ -1191,11 +1210,18 @@ export default function App() {
       () => setLiveTugDuel(null),
     );
 
+    const unsubPurchasedSkills = subscribeToPartyPurchasedSkills(
+      effectivePartyId,
+      setPurchasedSkills,
+      () => setPurchasedSkills([]),
+    );
+
     return () => {
       unsubCfg();
       unsubResults();
       unsubDice();
       unsubDuel();
+      unsubPurchasedSkills();
       if (broadcastSkillTimerRef.current !== null) {
         window.clearTimeout(broadcastSkillTimerRef.current);
         broadcastSkillTimerRef.current = null;
@@ -1262,6 +1288,57 @@ export default function App() {
       unsubs.forEach((u) => u());
     };
   }, [user, acceptedFriendUidsKey]);
+
+  // Fetch profile photos for players assigned to lobby character cards
+  const assignedLobbyPlayerUidsKey = Array.from(
+    new Set(
+      [
+        ...(isLiveViewerMode ? watchedCharacters : []),
+        ...(!isLiveViewerMode && isGlobalAdmin
+          ? roster.map((r) => ({ assignedPlayerId: r.assignedPlayerId }))
+          : []),
+      ]
+        .map((c) => c.assignedPlayerId?.trim() || '')
+        .filter((uid) => uid.length > 0),
+    ),
+  )
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!authReady || !user || !assignedLobbyPlayerUidsKey) return;
+    const needed = assignedLobbyPlayerUidsKey
+      .split(',')
+      .filter(
+        (uid) =>
+          uid.length > 0 &&
+          uid !== user.uid &&
+          !friendProfiles[uid] &&
+          !assignedPlayerProfiles[uid],
+      );
+    if (needed.length === 0) return;
+
+    let cancelled = false;
+    void fetchUserProfilesByIds(needed).then((fetched) => {
+      if (cancelled || Object.keys(fetched).length === 0) return;
+      setAssignedPlayerProfiles((prev) => ({ ...prev, ...fetched }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    user,
+    assignedLobbyPlayerUidsKey,
+    friendProfiles,
+    assignedPlayerProfiles,
+  ]);
+
+  const resolvedLobbyPlayerProfiles: Record<string, UserPresenceProfile> = {
+    ...assignedPlayerProfiles,
+    ...friendProfiles,
+    ...(user && userProfile ? { [user.uid]: userProfile } : {}),
+  };
 
   // Keep user's online presence up-to-date
   useEffect(() => {
@@ -1586,6 +1663,7 @@ export default function App() {
     if (!authReady || !user || !confirmedOwnedPartyId) {
       setViewers([]);
       setRemotePartyCharIds([]);
+      setOwnerRemoteChars([]);
       return;
     }
     const unsubViewers = subscribeToPartyViewers(
@@ -1596,13 +1674,45 @@ export default function App() {
       },
     );
     const unsubCharIds = isGlobalAdmin
-      ? subscribeToPartyCharacterIds(confirmedOwnedPartyId, setRemotePartyCharIds)
+      ? subscribeToPartyCharacterIds(
+          confirmedOwnedPartyId,
+          setRemotePartyCharIds,
+          setOwnerRemoteChars,
+        )
       : () => {};
     return () => {
       unsubViewers();
       unsubCharIds();
     };
   }, [authReady, user, isGlobalAdmin, confirmedOwnedPartyId]);
+
+  // Keep owner's local roster economy (money/fame) synced with player skill purchases & refunds
+  useEffect(() => {
+    if (!confirmedOwnedPartyId || ownerRemoteChars.length === 0) return;
+    const remoteById = new Map(ownerRemoteChars.map((c) => [c.id, c]));
+    setRoster((prev) => {
+      let changed = false;
+      const next = prev.map((entry) => {
+        const remote = remoteById.get(entry.id);
+        if (!remote) return entry;
+        const rMoney = remote.money ?? 0;
+        const rFame = remote.fame ?? 0;
+        const lMoney = entry.character.money ?? 0;
+        const lFame = entry.character.fame ?? 0;
+        if (rMoney === lMoney && rFame === lFame) return entry;
+        changed = true;
+        return {
+          ...entry,
+          character: {
+            ...entry.character,
+            money: rMoney,
+            fame: rFame,
+          },
+        };
+      });
+      return changed ? next : prev;
+    });
+  }, [confirmedOwnedPartyId, ownerRemoteChars]);
 
   useEffect(() => {
     if (!confirmedOwnedPartyId || !isGlobalAdmin || !user || remotePartyCharIds.length === 0) {
@@ -2465,6 +2575,58 @@ export default function App() {
         safeFame,
       );
       showToast('Dinheiro e Fama atualizados!');
+    }
+  };
+
+  const handleOpenSkillShopModal = (initialTab: CatalogMainTab = 'shop') => {
+    setSkillShopInitialTab(initialTab);
+    setSkillShopModalOpen(true);
+  };
+
+  const handlePurchaseLobbySkill = async (charId: string, skillId: string) => {
+    const targetPartyId = isLiveViewerMode
+      ? effectiveWatchPartyId
+      : confirmedOwnedPartyId;
+    if (!targetPartyId) {
+      showToast('Entre em uma mesa ao vivo para comprar habilidades.');
+      return;
+    }
+    try {
+      await purchaseLobbySkill(targetPartyId, charId, skillId);
+      soundEngine.playCue('heal');
+      const def = ALL_PURCHASABLE_SKILLS_BY_ID[skillId];
+      showToast(
+        def
+          ? `Habilidade "${def.name}" adquirida!`
+          : 'Habilidade adquirida com sucesso!',
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível comprar esta habilidade.',
+      );
+    }
+  };
+
+  const handleRefundLobbySkill = async (purchaseId: string) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode remover habilidades.');
+      return;
+    }
+    const targetPartyId = isLiveViewerMode
+      ? effectiveWatchPartyId
+      : confirmedOwnedPartyId;
+    if (!targetPartyId) return;
+    try {
+      await refundLobbySkill(targetPartyId, purchaseId);
+      showToast('Habilidade removida e saldo reembolsado.');
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível remover a habilidade.',
+      );
     }
   };
 
@@ -3719,6 +3881,10 @@ export default function App() {
                 nextFame,
               )
             }
+            purchasedSkills={purchasedSkills.filter(
+              (ps) => ps.charId === liveInspectedChar.id,
+            )}
+            onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
             onExit={() => setViewerInspectChar(null)}
           />
           <PersonalBackgroundModal
@@ -3855,6 +4021,12 @@ export default function App() {
             activeCidadeOpen={homeConfig.activeCidadeOpen}
             onOpenCidadeDorme={handleOpenCidadeDorme}
             onOpenVoorhees={() => setVoorheesModalOpen(true)}
+            onOpenSkillShop={handleOpenSkillShopModal}
+          />
+          <EscolaBiblicaHomeModal
+            open={skillShopModalOpen}
+            initialTab={skillShopInitialTab}
+            onClose={() => setSkillShopModalOpen(false)}
           />
           <NotificationsModal
             open={notificationsModalOpen}
@@ -4258,6 +4430,10 @@ export default function App() {
               : undefined
           }
           onOpenPlayerProfile={openPlayerProfile}
+          assignedPlayerProfiles={resolvedLobbyPlayerProfiles}
+          purchasedSkills={purchasedSkills}
+          onPurchaseSkill={handlePurchaseLobbySkill}
+          onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -4421,39 +4597,42 @@ export default function App() {
       bgOverlay: character.theme.backgroundOverlay ?? 72,
       lobbyOpen: true,
     };
-    const previewChars: LiveLobbyCharacter[] = roster.map((entry, idx) => ({
-      id: entry.id,
-      ownerId: user?.uid ?? 'owner',
-      name: entry.character.name,
-      level: entry.character.level ?? 1,
-      condition: entry.character.condition,
-      possessionLevel: entry.character.possessionLevel,
-      hpCurrent: entry.character.hp.current,
-      hpMax: entry.character.hp.max,
-      shield: entry.character.shield ?? 0,
-      manaCurrent: entry.character.mana.current,
-      manaMax: entry.character.mana.max,
-      showMana: entry.character.enabledStats?.mana !== false,
-      staminaCurrent: entry.character.stamina.current,
-      staminaMax: entry.character.stamina.max,
-      hungerCurrent: entry.character.hunger.current,
-      hungerMax: entry.character.hunger.max,
-      showHunger: entry.character.enabledStats?.hunger !== false,
-      thirstCurrent: entry.character.thirst.current,
-      thirstMax: entry.character.thirst.max,
-      showThirst: entry.character.enabledStats?.thirst !== false,
-      avatarType: entry.character.avatar?.visualType ?? 'icon',
-      avatarIcon: entry.character.avatar?.icon ?? 'crown',
-      avatarPhotoUrl: entry.character.avatar?.photoDataUrl ?? '',
-      assignedPlayerId: entry.assignedPlayerId,
-      assignedPlayerName: entry.assignedPlayerName,
-      money: entry.character.money ?? 0,
-      fame: entry.character.fame ?? 0,
-      lastEventKind: entry.lastEventKind,
-      lastEventDelta: entry.lastEventDelta,
-      lastEventSeq: entry.lastEventSeq,
-      sortOrder: idx,
-    }));
+    const previewChars: LiveLobbyCharacter[] = roster.map((entry, idx) => {
+      const remoteMatch = ownerRemoteChars.find((rc) => rc.id === entry.id);
+      return {
+        id: entry.id,
+        ownerId: user?.uid ?? 'owner',
+        name: entry.character.name,
+        level: entry.character.level ?? 1,
+        condition: entry.character.condition,
+        possessionLevel: entry.character.possessionLevel,
+        hpCurrent: entry.character.hp.current,
+        hpMax: entry.character.hp.max,
+        shield: entry.character.shield ?? 0,
+        manaCurrent: entry.character.mana.current,
+        manaMax: entry.character.mana.max,
+        showMana: entry.character.enabledStats?.mana !== false,
+        staminaCurrent: entry.character.stamina.current,
+        staminaMax: entry.character.stamina.max,
+        hungerCurrent: entry.character.hunger.current,
+        hungerMax: entry.character.hunger.max,
+        showHunger: entry.character.enabledStats?.hunger !== false,
+        thirstCurrent: entry.character.thirst.current,
+        thirstMax: entry.character.thirst.max,
+        showThirst: entry.character.enabledStats?.thirst !== false,
+        avatarType: entry.character.avatar?.visualType ?? 'icon',
+        avatarIcon: entry.character.avatar?.icon ?? 'crown',
+        avatarPhotoUrl: entry.character.avatar?.photoDataUrl ?? '',
+        assignedPlayerId: entry.assignedPlayerId,
+        assignedPlayerName: entry.assignedPlayerName,
+        money: remoteMatch?.money ?? entry.character.money ?? 0,
+        fame: remoteMatch?.fame ?? entry.character.fame ?? 0,
+        lastEventKind: entry.lastEventKind,
+        lastEventDelta: entry.lastEventDelta,
+        lastEventSeq: entry.lastEventSeq,
+        sortOrder: idx,
+      };
+    });
     return (
       <div className={screenShaking ? 'animate-screen-shake' : ''}>
         <AmbientRainOverlay
@@ -4535,6 +4714,10 @@ export default function App() {
               : undefined
           }
           onOpenPlayerProfile={openPlayerProfile}
+          assignedPlayerProfiles={resolvedLobbyPlayerProfiles}
+          purchasedSkills={purchasedSkills}
+          onPurchaseSkill={handlePurchaseLobbySkill}
+          onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -4951,6 +5134,12 @@ export default function App() {
           activeCidadeOpen={homeConfig.activeCidadeOpen}
           onOpenCidadeDorme={handleOpenCidadeDorme}
           onOpenVoorhees={() => setVoorheesModalOpen(true)}
+          onOpenSkillShop={handleOpenSkillShopModal}
+        />
+        <EscolaBiblicaHomeModal
+          open={skillShopModalOpen}
+          initialTab={skillShopInitialTab}
+          onClose={() => setSkillShopModalOpen(false)}
         />
         <NotificationsModal
           open={notificationsModalOpen}

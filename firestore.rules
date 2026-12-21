@@ -377,6 +377,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation blueprint: PartyPurchasedSkill
+    function isValidPartyPurchasedSkill(data, partyId, purchaseId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'charId', 'skillId', 'skillName', 'description',
+          'source', 'categoryLabel', 'currency', 'cost', 'buyerUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'charId', 'skillId', 'skillName', 'description',
+          'source', 'categoryLabel', 'currency', 'cost', 'buyerUid', 'createdAt'
+        ])
+        && data.id is string && data.id == purchaseId && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.charId is string && isValidId(data.charId)
+        && data.skillId is string && data.skillId.size() >= 1 && data.skillId.size() <= 80 && data.skillId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 80
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 360
+        && data.source is string && data.source in ['shop', 'class']
+        && data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 40
+        && data.currency is string && data.currency in ['money', 'fame']
+        && data.cost is int && data.cost >= 1 && data.cost <= 999
+        && data.buyerUid is string && isValidId(data.buyerUid)
+        && data.createdAt is timestamp
+        && data.id == data.charId + '__' + data.skillId;
+    }
+
     // Validation blueprint: PartyAttribute
     function isValidPartyAttribute(data, attrId) {
       return data.keys().hasAll(['id', 'ownerId', 'name', 'value', 'updatedAt'])
@@ -1062,12 +1087,71 @@ service cloud.firestore {
         allow update: if isSignedIn()
           && isValidId(partyId)
           && isValidId(charId)
-          && isPartyOwner(partyId)
-          && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp);
+          && (
+            (isPartyOwner(partyId)
+              && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
+            || (isValidPartyCharacter(incoming(), charId)
+              && existing().assignedPlayerId == request.auth.uid
+              && existing().assignedPlayerId != ''
+              && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && incoming().id == existing().id
+              && incoming().ownerId == existing().ownerId
+              && incoming().assignedPlayerId == existing().assignedPlayerId
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'fame', 'updatedAt'])
+              && incoming().get('money', 0) >= 0
+              && incoming().get('fame', 0) >= 0
+              && (
+                (incoming().get('money', 0) < existing().get('money', 0)
+                  && incoming().get('fame', 0) == existing().get('fame', 0))
+                || (incoming().get('fame', 0) < existing().get('fame', 0)
+                  && incoming().get('money', 0) == existing().get('money', 0))
+              ))
+          );
 
         allow delete: if isSignedIn()
           && isValidId(partyId)
           && isValidId(charId)
+          && isPartyOwner(partyId);
+      }
+
+      match /purchasedSkills/{purchaseId} {
+        allow get: if isValidId(partyId) && isValidId(purchaseId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(purchaseId)
+          && isValidPartyPurchasedSkill(incoming(), partyId, purchaseId)
+          && incoming().buyerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          && (
+            isPartyOwner(partyId)
+            || (
+              exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId))
+              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.assignedPlayerId == request.auth.uid
+              && (
+                (incoming().currency == 'money'
+                  && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) >= incoming().cost
+                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0)
+                    == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) - incoming().cost)
+                || (incoming().currency == 'fame'
+                  && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('fame', 0) >= incoming().cost
+                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('fame', 0)
+                    == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('fame', 0) - incoming().cost)
+              )
+            )
+          );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(purchaseId)
           && isPartyOwner(partyId);
       }
 

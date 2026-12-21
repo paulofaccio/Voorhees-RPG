@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  BookOpen,
   ChevronRight,
   Image as ImageIcon,
   ImagePlus,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   StopCircle,
+  Store,
   Type,
   User as UserIcon,
   Users,
@@ -72,6 +74,7 @@ interface HomeHubViewProps {
   activeCidadeOpen?: boolean;
   onOpenCidadeDorme?: (roomId?: string | null) => void;
   onOpenVoorhees?: () => void;
+  onOpenSkillShop?: (initialTab?: 'shop' | 'classes') => void;
 }
 
 export function HomeHubView({
@@ -114,6 +117,7 @@ export function HomeHubView({
   activeCidadeOpen = false,
   onOpenCidadeDorme,
   onOpenVoorhees,
+  onOpenSkillShop,
 }: HomeHubViewProps) {
   const [codeDraft, setCodeDraft] = useState('');
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
@@ -711,6 +715,56 @@ export function HomeHubView({
               </div>
             )}
           </section>
+
+          {/* 2.5 ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES & CLASSES */}
+          {onOpenSkillShop && (
+            <section
+              aria-label="ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES"
+              className="theme-card p-5 space-y-3.5"
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <span
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/40 bg-amber-500/15 text-amber-300"
+                >
+                  <Store className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
+                    ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+                    Consulte todas as 48 habilidades da loja ($ e ★) e as 5 classes jogáveis antes ou durante a sessão. As compras são feitas no lobby aberto.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenSkillShop('shop');
+                  }}
+                  className="touch-btn theme-btn-primary flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                >
+                  <Store className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Consultar Loja de Habilidades (48)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenSkillShop('classes');
+                  }}
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                >
+                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  Consultar Classes (5)
+                </button>
+              </div>
+            </section>
+          )}
 
           {/* 3. Text Divider: Outros jogos */}
           <div className="flex items-center gap-3 py-1" role="separator" aria-label="Outros jogos">
