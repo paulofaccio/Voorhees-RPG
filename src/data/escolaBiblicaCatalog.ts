@@ -1698,3 +1698,83 @@ export const ENTORPECENTES_RULES = {
     'Overdose: Ao usar uma dose alta de entorpecentes, você entra em overdose. Caso tenha overdose com alguém por perto, essa pessoa irá te socorrer e o teste será mais fácil: aliado que socorre joga 3D6 e a pessoa em overdose joga 1D6 para ajudar no teste; somando os dois valores, vocês precisam superar 12. Caso tenha uma overdose sozinho, suas chances de sobrevivência são baixas: você joga 1D6 e precisa tirar 6.',
 };
 
+export interface EscolaNpcGroupMeta {
+  gangId: RpgGangId;
+  groupTitle: string;
+  accentColor: string;
+}
+
+export interface EscolaNpcDefinition {
+  id: string;
+  name: string;
+  gangId: RpgGangId;
+  groupTitle: string;
+  accentColor: string;
+}
+
+export const ESCOLA_NPC_GROUPS: EscolaNpcGroupMeta[] = [
+  { gangId: 'preppies', groupTitle: 'Preppies (Ricos)', accentColor: '#eab308' },
+  { gangId: 'nerds', groupTitle: 'Nerds', accentColor: '#22c55e' },
+  { gangId: 'bullies', groupTitle: 'Bulliers', accentColor: '#ef4444' },
+  { gangId: 'gossipers', groupTitle: 'Gossipers', accentColor: '#c084fc' },
+  { gangId: 'jocks', groupTitle: 'Jocks', accentColor: '#3b82f6' },
+  { gangId: 'bikers', groupTitle: 'Bikers', accentColor: '#f97316' },
+  { gangId: 'freaks', groupTitle: 'Freakys', accentColor: '#8b5cf6' },
+  { gangId: 'arties', groupTitle: 'Arties', accentColor: '#ec4899' },
+];
+
+export const ESCOLA_NPCS: EscolaNpcDefinition[] = [
+  // Preppies (Ricos)
+  { id: 'preppies_philip', name: 'Philip', gangId: 'preppies', groupTitle: 'Preppies (Ricos)', accentColor: '#eab308' },
+  { id: 'preppies_tristan', name: 'Tristan', gangId: 'preppies', groupTitle: 'Preppies (Ricos)', accentColor: '#eab308' },
+  { id: 'preppies_winnie', name: 'Winnie', gangId: 'preppies', groupTitle: 'Preppies (Ricos)', accentColor: '#eab308' },
+
+  // Nerds
+  { id: 'nerds_lavanya', name: 'Lavanya', gangId: 'nerds', groupTitle: 'Nerds', accentColor: '#22c55e' },
+  { id: 'nerds_gibson', name: 'Gibson', gangId: 'nerds', groupTitle: 'Nerds', accentColor: '#22c55e' },
+  { id: 'nerds_eugene', name: 'Eugene', gangId: 'nerds', groupTitle: 'Nerds', accentColor: '#22c55e' },
+
+  // Bulliers
+  { id: 'bullies_sylas', name: 'Sylas', gangId: 'bullies', groupTitle: 'Bulliers', accentColor: '#ef4444' },
+  { id: 'bullies_bronxs', name: 'Bronxs', gangId: 'bullies', groupTitle: 'Bulliers', accentColor: '#ef4444' },
+  { id: 'bullies_hudson', name: 'Hudson', gangId: 'bullies', groupTitle: 'Bulliers', accentColor: '#ef4444' },
+
+  // Gossipers
+  { id: 'gossipers_savannah', name: 'Savannah', gangId: 'gossipers', groupTitle: 'Gossipers', accentColor: '#c084fc' },
+  { id: 'gossipers_niran', name: 'Niran', gangId: 'gossipers', groupTitle: 'Gossipers', accentColor: '#c084fc' },
+  { id: 'gossipers_mona', name: 'Mona', gangId: 'gossipers', groupTitle: 'Gossipers', accentColor: '#c084fc' },
+
+  // Jocks
+  { id: 'jocks_trevor', name: 'Trevor', gangId: 'jocks', groupTitle: 'Jocks', accentColor: '#3b82f6' },
+  { id: 'jocks_jayden', name: 'Jayden', gangId: 'jocks', groupTitle: 'Jocks', accentColor: '#3b82f6' },
+  { id: 'jocks_brooklyn', name: 'Brooklyn', gangId: 'jocks', groupTitle: 'Jocks', accentColor: '#3b82f6' },
+
+  // Bikers
+  { id: 'bikers_tatum', name: 'Tatum', gangId: 'bikers', groupTitle: 'Bikers', accentColor: '#f97316' },
+  { id: 'bikers_shane', name: 'Shane', gangId: 'bikers', groupTitle: 'Bikers', accentColor: '#f97316' },
+  { id: 'bikers_colt', name: 'Colt', gangId: 'bikers', groupTitle: 'Bikers', accentColor: '#f97316' },
+
+  // Freakys
+  { id: 'freaks_onyx', name: 'Onyx', gangId: 'freaks', groupTitle: 'Freakys', accentColor: '#8b5cf6' },
+  { id: 'freaks_vesper', name: 'Vesper', gangId: 'freaks', groupTitle: 'Freakys', accentColor: '#8b5cf6' },
+  { id: 'freaks_astra', name: 'Astra', gangId: 'freaks', groupTitle: 'Freakys', accentColor: '#8b5cf6' },
+
+  // Arties
+  { id: 'arties_autumn', name: 'Autumn', gangId: 'arties', groupTitle: 'Arties', accentColor: '#ec4899' },
+  { id: 'arties_bryanna', name: 'Bryanna', gangId: 'arties', groupTitle: 'Arties', accentColor: '#ec4899' },
+  { id: 'arties_daisy', name: 'Daisy', gangId: 'arties', groupTitle: 'Arties', accentColor: '#ec4899' },
+];
+
+export const NPC_RELATIONSHIP_STATUS_PRESETS: string[] = [
+  'Desconhecido',
+  'Colega',
+  'Amigo',
+  'Aliado',
+  'Melhor Amigo',
+  'Crush',
+  'Rival',
+  'Hostil',
+  'Inimigo',
+];
+
+

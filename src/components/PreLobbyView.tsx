@@ -8,7 +8,9 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Moon,
   ShieldCheck,
+  Skull,
   Trees,
   User as UserIcon,
   UserPlus,
@@ -33,7 +35,11 @@ interface PreLobbyViewProps {
   userPhotoUrl: string | null;
   userProfile: UserPresenceProfile | null;
   isGlobalAdmin: boolean;
+  activeCidadeRoomId?: string;
+  activeCidadeOpen?: boolean;
   onEnterWorld: () => void;
+  onEnterScream: () => void;
+  onOpenCidadeDorme?: (roomId?: string | null) => void;
   onOpenAccount: () => void;
   onSignOut: () => void;
   onEditPreLobbyBg?: () => void;
@@ -49,7 +55,11 @@ export function PreLobbyView({
   userPhotoUrl,
   userProfile,
   isGlobalAdmin,
+  activeCidadeRoomId = '',
+  activeCidadeOpen = false,
   onEnterWorld,
+  onEnterScream,
+  onOpenCidadeDorme,
   onOpenAccount,
   onSignOut,
   onEditPreLobbyBg,
@@ -61,6 +71,7 @@ export function PreLobbyView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lockedNotice, setLockedNotice] = useState(false);
+  const [screamLockedNotice, setScreamLockedNotice] = useState(false);
 
   const safePhoto = safeProfilePhotoUrl(userPhotoUrl ?? userProfile?.avatarPhotoUrl);
   const displayName = userDisplayName || user?.displayName || 'Jogador';
@@ -118,6 +129,11 @@ export function PreLobbyView({
   const handleLockedClick = () => {
     setLockedNotice(true);
     onNotify?.('Este RPG ainda está trancado. Aguarde o lançamento!');
+  };
+
+  const handleScreamLockedClick = () => {
+    setScreamLockedNotice(true);
+    onNotify?.('O RPG de Scream está temporariamente trancado pelo Mestre.');
   };
 
   return (
@@ -203,7 +219,7 @@ export function PreLobbyView({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6">
+      <main className={`mx-auto flex w-full ${user ? 'max-w-5xl' : 'max-w-4xl'} flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6`}>
         {!authReady ? (
           <div className="theme-card w-full max-w-md p-6 text-center space-y-2">
             <p className="theme-heading text-base font-bold">Preparando portal...</p>
@@ -393,8 +409,8 @@ export function PreLobbyView({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
-              {/* Unlocked World: ENTRAR NO MUNDO RPG */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+              {/* Unlocked World 1: RPG - Escola Bíblica de Férias */}
               <button
                 type="button"
                 onClick={() => {
@@ -418,20 +434,97 @@ export function PreLobbyView({
 
                 <div className="space-y-1.5">
                   <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white">
-                    ENTRAR NO MUNDO RPG
+                    RPG - ESCOLA BÍBLICA DE FÉRIAS
                   </h2>
                   <p className="text-xs leading-relaxed text-zinc-300">
-                    Acesse o Hub principal, sua ficha, o lobby da mesa ao vivo, Cidade Dorme e bate-papos.
+                    Entre no universo principal da Escola, acesse sua ficha, o lobby da mesa ao vivo, personagens e bate-papos.
                   </p>
                 </div>
 
                 <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl bg-amber-400 px-4 text-sm font-extrabold uppercase tracking-wider text-zinc-950 shadow-md transition-colors group-hover:bg-amber-300 whitespace-nowrap">
-                  <span>Entrar no Mundo</span>
+                  <span>Entrar na Escola</span>
                   <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
                 </div>
               </button>
 
-              {/* Locked World: PRÓXIMO RPG: PERDIDOS NA FLORESTA */}
+              {/* World 2: RPG DE SCREAM (Locked for players; Master-only access) */}
+              {isGlobalAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onEnterScream();
+                  }}
+                  className="group relative flex flex-col justify-between gap-6 rounded-2xl border border-red-500/55 p-6 text-left shadow-2xl transition-all hover:border-red-400 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer"
+                  style={{
+                    background:
+                      'linear-gradient(155deg, rgba(220, 38, 38, 0.24) 0%, rgba(12, 10, 14, 0.94) 65%)',
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-red-600 text-white shadow-lg shadow-red-950/60">
+                      <Skull className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300 text-right">
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Trancado · Só Mestre</span>
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white">
+                      RPG DE SCREAM
+                    </h2>
+                    <p className="text-xs leading-relaxed text-zinc-300">
+                      Trancado para todos os jogadores enquanto você prepara o PDF, classes, itens e habilidades no privado.
+                    </p>
+                  </div>
+
+                  <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl bg-red-600 px-4 text-sm font-extrabold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-red-500 whitespace-nowrap">
+                    <span>Entrar (Mestre)</span>
+                    <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  </div>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-disabled="true"
+                  onClick={handleScreamLockedClick}
+                  className="relative flex flex-col justify-between gap-6 rounded-2xl border border-red-500/20 p-6 text-left opacity-80 transition-colors hover:border-red-500/35 cursor-not-allowed"
+                  style={{
+                    background:
+                      'linear-gradient(155deg, rgba(127, 29, 29, 0.34) 0%, rgba(12, 10, 14, 0.94) 65%)',
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-red-400/25 bg-red-950/60 text-red-300/70">
+                      <Skull className="h-6 w-6" aria-hidden="true" />
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Trancado
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-200">
+                      RPG DE SCREAM
+                    </h2>
+                    <p className="text-xs leading-relaxed text-zinc-400">
+                      {screamLockedNotice
+                        ? 'O RPG de Scream está temporariamente trancado pelo Mestre. Aguarde a liberação!'
+                        : 'Campanha em preparo pelo Mestre. Esta opção permanecerá bloqueada até o lançamento.'}
+                    </p>
+                  </div>
+
+                  <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-white/15 bg-black/40 px-4 text-sm font-bold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+                    <span>Opção Bloqueada</span>
+                    <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </div>
+                </button>
+              )}
+
+              {/* Locked World 3: PRÓXIMO RPG: PERDIDOS NA FLORESTA */}
               <button
                 type="button"
                 aria-disabled="true"
@@ -469,6 +562,77 @@ export function PreLobbyView({
                 </div>
               </button>
             </div>
+
+            {/* Dedicated Cidade Dorme Card right below the RPG worlds */}
+            {onOpenCidadeDorme && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onOpenCidadeDorme();
+                }}
+                className="group w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border p-5 text-left shadow-xl transition-all hover:border-indigo-400/70 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer"
+                style={{
+                  background:
+                    'linear-gradient(155deg, rgba(67, 56, 202, 0.22) 0%, rgba(15, 18, 28, 0.92) 65%)',
+                  borderColor:
+                    activeCidadeRoomId && activeCidadeOpen
+                      ? 'rgba(129, 140, 248, 0.65)'
+                      : 'rgba(129, 140, 248, 0.35)',
+                }}
+              >
+                <div className="flex items-start sm:items-center gap-4 min-w-0">
+                  <span
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-indigo-400/40"
+                    style={{
+                      backgroundColor: 'rgba(79, 70, 229, 0.28)',
+                      color: '#c7d2fe',
+                    }}
+                  >
+                    <Moon className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="theme-heading text-lg font-extrabold uppercase tracking-wide text-white">
+                        Cidade Dorme
+                      </h2>
+                      <span
+                        className="text-xs font-semibold"
+                        style={{
+                          color:
+                            activeCidadeRoomId && activeCidadeOpen
+                              ? '#6ee7b7'
+                              : '#c7d2fe',
+                        }}
+                      >
+                        ·{' '}
+                        {activeCidadeRoomId && activeCidadeOpen
+                          ? `Sala Aberta · ${activeCidadeRoomId}`
+                          : 'Edição Guerra Civil'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+                      {activeCidadeRoomId && activeCidadeOpen
+                        ? 'A partida está aberta pelo Mestre! Entre para receber seu papel secreto, enfrentar climas e votar.'
+                        : isGlobalAdmin
+                          ? 'Crie uma sala de Cidade Dorme, edite papéis personalizados, escolha climas e controle as fases.'
+                          : 'Modo social Máfia vs Civis vs Bobo com 14 papéis, climas animados e chat secreto.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 text-xs font-extrabold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-indigo-400 whitespace-nowrap">
+                  <span>
+                    {activeCidadeRoomId && activeCidadeOpen
+                      ? 'Entrar na Partida'
+                      : isGlobalAdmin
+                        ? 'Abrir Cidade Dorme'
+                        : 'Acessar Sala'}
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </div>
+              </button>
+            )}
           </section>
         )}
       </main>

@@ -47,6 +47,7 @@ import {
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
 export type LobbyEventKind = '' | 'damage' | 'heal' | 'shield' | 'levelup';
+export type RpgUniverse = 'escola' | 'scream';
 
 export interface LivePartyDoc {
   partyId: string;
@@ -56,6 +57,7 @@ export interface LivePartyDoc {
   characterName: string;
   level?: number;
   themeId: ThemeId;
+  universe?: RpgUniverse;
   customAccent: string;
   condition: CharacterCondition;
   possessionLevel: number;
@@ -199,6 +201,13 @@ export interface HomeConfigDoc {
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
+  screamBgMode?: HomeBgMode;
+  screamPresetId?: string;
+  screamBgImage?: string;
+  screamBgOverlay?: number;
+  screamActivePartyId?: string;
+  screamActivePartyName?: string;
+  screamActiveLobbyOpen?: boolean;
   activeCidadeRoomId?: string;
   activeCidadeOpen?: boolean;
   voorheesBio?: string;
@@ -219,6 +228,13 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   activePartyId: '',
   activePartyName: '',
   activeLobbyOpen: true,
+  screamBgMode: 'default',
+  screamPresetId: '',
+  screamBgImage: '',
+  screamBgOverlay: 50,
+  screamActivePartyId: '',
+  screamActivePartyName: '',
+  screamActiveLobbyOpen: true,
   activeCidadeRoomId: '',
   activeCidadeOpen: false,
   voorheesBio: '',
@@ -586,6 +602,7 @@ function buildRemoteLobbyCharacterFields(
 export async function createLiveParty(
   partyName: string,
   character: CharacterState,
+  universe: RpgUniverse = 'escola',
 ): Promise<string> {
   const user = auth.currentUser;
   if (!user) throw new Error('Entre com sua conta para criar uma mesa ao vivo.');
@@ -600,12 +617,14 @@ export async function createLiveParty(
     partyName,
     user.displayName,
   );
+  const resolvedUniverse: RpgUniverse = universe === 'scream' ? 'scream' : 'escola';
 
   try {
     await setDoc(doc(db, 'parties', partyId), {
       partyId,
       ownerId: user.uid,
       ...scalar,
+      universe: resolvedUniverse,
       diceActivePlayerId: '',
       diceActivePlayerName: '',
       diceStatus: 'idle',
@@ -2124,20 +2143,30 @@ export async function updateLobbyScreenEffect(
 // Saved Parties Discovery & Close / Reopen Lobby Session
 // ============================================================================
 
-export async function findMyOwnedParties(ownerUid: string): Promise<LivePartyDoc[]> {
+export async function findMyOwnedParties(
+  ownerUid: string,
+  universe?: RpgUniverse,
+): Promise<LivePartyDoc[]> {
   if (!ownerUid) return [];
+  const matchesUniverse = (p: LivePartyDoc) => {
+    if (!universe) return true;
+    return universe === 'scream' ? p.universe === 'scream' : p.universe !== 'scream';
+  };
   try {
     const snap = await getDocs(
-      query(collection(db, 'parties'), where('ownerId', '==', ownerUid), limit(5)),
+      query(collection(db, 'parties'), where('ownerId', '==', ownerUid), limit(10)),
     );
-    const owned = snap.docs.map((d) => d.data() as LivePartyDoc);
+    const owned = snap.docs
+      .map((d) => d.data() as LivePartyDoc)
+      .filter(matchesUniverse);
     if (owned.length > 0) {
       return owned.sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
     }
     if (auth.currentUser && isGlobalAdminUser(auth.currentUser)) {
-      const adminSnap = await getDocs(query(collection(db, 'parties'), limit(10)));
+      const adminSnap = await getDocs(query(collection(db, 'parties'), limit(16)));
       return adminSnap.docs
         .map((d) => d.data() as LivePartyDoc)
+        .filter(matchesUniverse)
         .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
     }
     return [];
@@ -2514,6 +2543,10 @@ export function subscribeToHomeConfig(
         data.preLobbyBgMode && validModes.includes(data.preLobbyBgMode)
           ? data.preLobbyBgMode
           : 'default';
+      const screamBgMode: HomeBgMode =
+        data.screamBgMode && validModes.includes(data.screamBgMode)
+          ? data.screamBgMode
+          : 'default';
       onConfig({
         bgMode,
         presetId: typeof data.presetId === 'string' ? data.presetId.slice(0, 64) : '',
@@ -2534,6 +2567,21 @@ export function subscribeToHomeConfig(
           typeof data.activePartyName === 'string' ? data.activePartyName.slice(0, 60) : '',
         activeLobbyOpen:
           typeof data.activeLobbyOpen === 'boolean' ? data.activeLobbyOpen : true,
+        screamBgMode,
+        screamPresetId:
+          typeof data.screamPresetId === 'string' ? data.screamPresetId.slice(0, 64) : '',
+        screamBgImage: safeHomeBgImageUrl(data.screamBgImage),
+        screamBgOverlay: clamp(data.screamBgOverlay ?? 50, 20, 90),
+        screamActivePartyId:
+          typeof data.screamActivePartyId === 'string' && isValidPartyCode(data.screamActivePartyId)
+            ? data.screamActivePartyId
+            : '',
+        screamActivePartyName:
+          typeof data.screamActivePartyName === 'string'
+            ? data.screamActivePartyName.slice(0, 60)
+            : '',
+        screamActiveLobbyOpen:
+          typeof data.screamActiveLobbyOpen === 'boolean' ? data.screamActiveLobbyOpen : true,
         activeCidadeRoomId:
           typeof data.activeCidadeRoomId === 'string' && isValidPartyCode(data.activeCidadeRoomId)
             ? data.activeCidadeRoomId
@@ -2574,6 +2622,13 @@ export async function updateHomeConfig(payload: {
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
+  screamBgMode?: HomeBgMode;
+  screamPresetId?: string;
+  screamBgImage?: string;
+  screamBgOverlay?: number;
+  screamActivePartyId?: string;
+  screamActivePartyName?: string;
+  screamActiveLobbyOpen?: boolean;
   activeCidadeRoomId?: string;
   activeCidadeOpen?: boolean;
   voorheesBio?: string;
@@ -2592,6 +2647,8 @@ export async function updateHomeConfig(payload: {
       payload.bgMode === undefined ||
       payload.preLobbyBgMode === undefined ||
       payload.activePartyId === undefined ||
+      payload.screamBgMode === undefined ||
+      payload.screamActivePartyId === undefined ||
       payload.activeCidadeRoomId === undefined ||
       payload.voorheesBio === undefined ||
       payload.voorheesSocials === undefined;
@@ -2644,6 +2701,27 @@ export async function updateHomeConfig(payload: {
         ? clamp(payload.preLobbyBgOverlay, 20, 90)
         : clamp(prev?.preLobbyBgOverlay ?? 48, 20, 90);
 
+    const nextScreamBgMode: HomeBgMode =
+      payload.screamBgMode !== undefined
+        ? payload.screamBgMode
+        : prev?.screamBgMode && validModes.includes(prev.screamBgMode)
+          ? prev.screamBgMode
+          : 'default';
+    const nextScreamPresetId =
+      payload.screamPresetId !== undefined
+        ? payload.screamPresetId.trim().slice(0, 64)
+        : typeof prev?.screamPresetId === 'string'
+          ? prev.screamPresetId.slice(0, 64)
+          : '';
+    const nextScreamBgImage =
+      payload.screamBgImage !== undefined
+        ? safeHomeBgImageUrl(payload.screamBgImage)
+        : safeHomeBgImageUrl(prev?.screamBgImage);
+    const nextScreamBgOverlay =
+      payload.screamBgOverlay !== undefined
+        ? clamp(payload.screamBgOverlay, 20, 90)
+        : clamp(prev?.screamBgOverlay ?? 50, 20, 90);
+
     const existingPartyId =
       typeof prev?.activePartyId === 'string' && isValidPartyCode(prev.activePartyId)
         ? prev.activePartyId
@@ -2652,6 +2730,16 @@ export async function updateHomeConfig(payload: {
       typeof prev?.activePartyName === 'string' ? prev.activePartyName.slice(0, 60) : '';
     const existingLobbyOpen =
       typeof prev?.activeLobbyOpen === 'boolean' ? prev.activeLobbyOpen : true;
+    const existingScreamPartyId =
+      typeof prev?.screamActivePartyId === 'string' && isValidPartyCode(prev.screamActivePartyId)
+        ? prev.screamActivePartyId
+        : '';
+    const existingScreamPartyName =
+      typeof prev?.screamActivePartyName === 'string'
+        ? prev.screamActivePartyName.slice(0, 60)
+        : '';
+    const existingScreamLobbyOpen =
+      typeof prev?.screamActiveLobbyOpen === 'boolean' ? prev.screamActiveLobbyOpen : true;
     const existingCidadeRoomId =
       typeof prev?.activeCidadeRoomId === 'string' && isValidPartyCode(prev.activeCidadeRoomId)
         ? prev.activeCidadeRoomId
@@ -2674,6 +2762,20 @@ export async function updateHomeConfig(payload: {
         : existingPartyName;
     const nextLobbyOpen =
       payload.activeLobbyOpen !== undefined ? payload.activeLobbyOpen : existingLobbyOpen;
+    const nextScreamPartyId =
+      payload.screamActivePartyId !== undefined
+        ? isValidPartyCode(payload.screamActivePartyId)
+          ? payload.screamActivePartyId
+          : ''
+        : existingScreamPartyId;
+    const nextScreamPartyName =
+      payload.screamActivePartyName !== undefined
+        ? payload.screamActivePartyName.trim().slice(0, 60)
+        : existingScreamPartyName;
+    const nextScreamLobbyOpen =
+      payload.screamActiveLobbyOpen !== undefined
+        ? payload.screamActiveLobbyOpen
+        : existingScreamLobbyOpen;
     const nextCidadeRoomId =
       payload.activeCidadeRoomId !== undefined
         ? isValidPartyCode(payload.activeCidadeRoomId)
@@ -2703,6 +2805,13 @@ export async function updateHomeConfig(payload: {
       activePartyId: nextPartyId,
       activePartyName: nextPartyName,
       activeLobbyOpen: nextLobbyOpen,
+      screamBgMode: nextScreamBgMode,
+      screamPresetId: nextScreamPresetId,
+      screamBgImage: nextScreamBgImage,
+      screamBgOverlay: nextScreamBgOverlay,
+      screamActivePartyId: nextScreamPartyId,
+      screamActivePartyName: nextScreamPartyName,
+      screamActiveLobbyOpen: nextScreamLobbyOpen,
       activeCidadeRoomId: nextCidadeRoomId,
       activeCidadeOpen: nextCidadeOpen,
       voorheesBio: nextVoorheesBio,
@@ -2736,11 +2845,20 @@ export async function publishHomeActiveParty(payload: {
   partyId: string;
   partyName: string;
   lobbyOpen: boolean;
+  universe?: RpgUniverse;
   currentConfig?: HomeConfigDoc;
   updatedByName?: string;
 }): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) return;
+  if (payload.universe === 'scream') {
+    return updateHomeConfig({
+      screamActivePartyId: payload.partyId,
+      screamActivePartyName: payload.partyName,
+      screamActiveLobbyOpen: payload.lobbyOpen,
+      updatedByName: payload.updatedByName || user.displayName || 'Admin',
+    });
+  }
   return updateHomeConfig({
     activePartyId: payload.partyId,
     activePartyName: payload.partyName,
@@ -2780,6 +2898,16 @@ export async function resetPreLobbyConfig(updatedByName?: string): Promise<void>
     preLobbyPresetId: '',
     preLobbyBgImage: '',
     preLobbyBgOverlay: 48,
+    updatedByName,
+  });
+}
+
+export async function resetScreamHomeConfig(updatedByName?: string): Promise<void> {
+  return updateHomeConfig({
+    screamBgMode: 'default',
+    screamPresetId: '',
+    screamBgImage: '',
+    screamBgOverlay: 50,
     updatedByName,
   });
 }
@@ -4057,6 +4185,10 @@ export async function deleteGlobalChatMessage(messageId: string): Promise<void> 
 // ============================================================================
 
 export type PurchasedSkillCurrency = 'money' | 'fame';
+export type AnyPurchasedSkillSource =
+  | PurchasedSkillSource
+  | 'scream_skill'
+  | 'scream_class';
 
 export interface PartyPurchasedSkillDoc {
   id: string;
@@ -4065,13 +4197,155 @@ export interface PartyPurchasedSkillDoc {
   skillId: string;
   skillName: string;
   description: string;
-  source: PurchasedSkillSource;
+  source: AnyPurchasedSkillSource;
   categoryLabel: string;
   gangId?: RpgGangId | '';
   currency: PurchasedSkillCurrency;
   cost: number;
   buyerUid: string;
   createdAt?: Timestamp;
+}
+
+export type ScreamCatalogKind = 'skill' | 'class' | 'item';
+
+export interface ScreamCatalogEntry {
+  id: string;
+  kind: ScreamCatalogKind;
+  name: string;
+  subtitle: string;
+  description: string;
+  currency: PurchasedSkillCurrency;
+  cost: number;
+  attributes: string;
+  passive: string;
+  weakness: string;
+  exclusiveSkillName: string;
+  exclusiveSkillDesc: string;
+  exclusiveSkillCurrency: PurchasedSkillCurrency;
+  exclusiveSkillCost: number;
+  imageUrl: string;
+  sortOrder: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function subscribeToScreamCatalog(
+  enabled: boolean,
+  onEntries: (entries: ScreamCatalogEntry[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onEntries([]);
+    return () => {};
+  }
+  const path = 'screamCatalog';
+  return onSnapshot(
+    query(collection(db, 'screamCatalog'), limit(300)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as ScreamCatalogEntry)
+        .sort((a, b) => {
+          const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+          if (orderDiff !== 0) return orderDiff;
+          return (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0);
+        });
+      onEntries(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertScreamCatalogEntry(
+  payload: Omit<ScreamCatalogEntry, 'createdAt' | 'updatedAt' | 'id'> & { id?: string },
+): Promise<ScreamCatalogEntry> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode editar o catálogo de Scream.');
+  }
+  const isNew = !payload.id?.trim();
+  const safeId = isNew
+    ? sanitizeRemoteId(`sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 50)
+    : sanitizeRemoteId(payload.id!).slice(0, 50);
+  const path = `screamCatalog/${safeId}`;
+  const validKind: ScreamCatalogKind =
+    payload.kind === 'class' || payload.kind === 'item' ? payload.kind : 'skill';
+  const entryRef = doc(db, 'screamCatalog', safeId);
+
+  const cleanName = (payload.name || '').trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Informe um nome válido.');
+  }
+
+  let createdAtValue: Timestamp | ReturnType<typeof serverTimestamp> = serverTimestamp();
+  if (!isNew) {
+    try {
+      const existingSnap = await getDoc(entryRef);
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data() as Partial<ScreamCatalogEntry>;
+        if (existingData.createdAt) {
+          createdAtValue = existingData.createdAt;
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const baseDoc: Omit<ScreamCatalogEntry, 'createdAt' | 'updatedAt'> = {
+    id: safeId,
+    kind: validKind,
+    name: cleanName,
+    subtitle: (payload.subtitle || '').trim().slice(0, 80),
+    description: (payload.description || '').trim().slice(0, 600),
+    currency: payload.currency === 'fame' ? 'fame' : 'money',
+    cost: clamp(Math.round(payload.cost ?? 0), 0, 999),
+    attributes: (payload.attributes || '').trim().slice(0, 240),
+    passive: (payload.passive || '').trim().slice(0, 360),
+    weakness: (payload.weakness || '').trim().slice(0, 360),
+    exclusiveSkillName: (payload.exclusiveSkillName || '').trim().slice(0, 80),
+    exclusiveSkillDesc: (payload.exclusiveSkillDesc || '').trim().slice(0, 360),
+    exclusiveSkillCurrency: payload.exclusiveSkillCurrency === 'fame' ? 'fame' : 'money',
+    exclusiveSkillCost: clamp(Math.round(payload.exclusiveSkillCost ?? 0), 0, 999),
+    imageUrl: safeHomeBgImageUrl(payload.imageUrl),
+    sortOrder: clamp(Math.round(payload.sortOrder ?? 0), 0, 10000),
+  };
+
+  try {
+    await setDoc(entryRef, {
+      ...baseDoc,
+      createdAt: createdAtValue,
+      updatedAt: serverTimestamp(),
+    });
+    return baseDoc;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar no catálogo de Scream.');
+    }
+  }
+}
+
+export async function deleteScreamCatalogEntry(entryId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode excluir itens do catálogo de Scream.');
+  }
+  const safeId = sanitizeRemoteId(entryId).slice(0, 80);
+  const path = `screamCatalog/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'screamCatalog', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export function subscribeToPartyPurchasedSkills(
@@ -4120,21 +4394,28 @@ export async function purchaseLobbySkill(
   if (!isValidPartyCode(partyId)) {
     throw new Error('Mesa ao vivo inválida.');
   }
-  const skillDef = ALL_PURCHASABLE_SKILLS_BY_ID[skillId];
-  if (!skillDef) {
+
+  const staticDef = ALL_PURCHASABLE_SKILLS_BY_ID[skillId];
+  const isScreamSkill = !staticDef && skillId.startsWith('scream_skill_');
+  const isScreamClassSkill = !staticDef && skillId.startsWith('scream_class_');
+
+  if (!staticDef && !isScreamSkill && !isScreamClassSkill) {
     throw new Error('Habilidade não encontrada no catálogo.');
   }
 
   const safeCharId = sanitizeRemoteId(charId);
-  const safeSkillId = sanitizeRemoteId(skillDef.id).slice(0, 80);
+  const safeSkillId = sanitizeRemoteId(staticDef ? staticDef.id : skillId).slice(0, 80);
   const purchaseId = `${safeCharId}__${safeSkillId}`;
   if (purchaseId.length > 128) {
     throw new Error('Identificador de compra inválido.');
   }
 
-  const dbCurrency: PurchasedSkillCurrency =
-    skillDef.currency === '★' ? 'fame' : 'money';
-  const cost = clamp(Math.round(skillDef.cost), 0, 999);
+  const screamEntryId = isScreamSkill
+    ? safeSkillId.slice('scream_skill_'.length)
+    : isScreamClassSkill
+      ? safeSkillId.slice('scream_class_'.length)
+      : '';
+
   const path = `parties/${partyId}/purchasedSkills/${purchaseId}`;
 
   const partyRef = doc(db, 'parties', partyId);
@@ -4146,14 +4427,16 @@ export async function purchaseLobbySkill(
     'purchasedSkills',
     purchaseId,
   );
+  const screamRef = screamEntryId ? doc(db, 'screamCatalog', screamEntryId) : null;
 
   try {
     let createdDoc: PartyPurchasedSkillDoc | null = null;
     await runTransaction(db, async (tx) => {
-      const [partySnap, charSnap, purchaseSnap] = await Promise.all([
+      const [partySnap, charSnap, purchaseSnap, screamSnap] = await Promise.all([
         tx.get(partyRef),
         tx.get(charRef),
         tx.get(purchaseRef),
+        screamRef ? tx.get(screamRef) : Promise.resolve(null),
       ]);
 
       if (!partySnap.exists()) {
@@ -4174,15 +4457,58 @@ export async function purchaseLobbySkill(
         );
       }
 
-      if (skillDef.source === 'gang') {
-        if (!skillDef.gangId) {
-          throw new Error('Habilidade de gangue inválida.');
+      let resolvedSkillName = '';
+      let resolvedDesc = '';
+      let resolvedSource: AnyPurchasedSkillSource = 'shop';
+      let resolvedCategoryLabel = 'Scream';
+      let resolvedGangId: RpgGangId | undefined;
+      let resolvedCurrency: PurchasedSkillCurrency = 'money';
+      let resolvedCost = 0;
+
+      if (staticDef) {
+        if (staticDef.source === 'gang') {
+          if (!staticDef.gangId) {
+            throw new Error('Habilidade de gangue inválida.');
+          }
+          const charGangId = typeof charData.gangId === 'string' ? charData.gangId : '';
+          if (charGangId !== staticDef.gangId) {
+            throw new Error(
+              `Apenas membros autorizados pelo Mestre em "${staticDef.categoryLabel}" podem comprar esta habilidade.`,
+            );
+          }
+          resolvedGangId = staticDef.gangId;
         }
-        const charGangId = typeof charData.gangId === 'string' ? charData.gangId : '';
-        if (charGangId !== skillDef.gangId) {
-          throw new Error(
-            `Apenas membros autorizados pelo Mestre em "${skillDef.categoryLabel}" podem comprar esta habilidade.`,
-          );
+        resolvedSkillName = staticDef.name;
+        resolvedDesc = staticDef.description;
+        resolvedSource = staticDef.source;
+        resolvedCategoryLabel = staticDef.categoryLabel;
+        resolvedCurrency = staticDef.currency === '★' ? 'fame' : 'money';
+        resolvedCost = clamp(Math.round(staticDef.cost), 0, 999);
+      } else {
+        if (!screamSnap || !screamSnap.exists()) {
+          throw new Error('Habilidade de Scream não encontrada no catálogo.');
+        }
+        const entry = screamSnap.data() as ScreamCatalogEntry;
+        if (isScreamSkill) {
+          if (entry.kind !== 'skill') {
+            throw new Error('Item do catálogo inválido para compra.');
+          }
+          resolvedSkillName = entry.name;
+          resolvedDesc = entry.description || entry.subtitle || 'Habilidade de Scream';
+          resolvedSource = 'scream_skill';
+          resolvedCategoryLabel = (entry.subtitle || 'Scream').slice(0, 40);
+          resolvedCurrency = entry.currency === 'fame' ? 'fame' : 'money';
+          resolvedCost = clamp(Math.round(entry.cost ?? 0), 0, 999);
+        } else {
+          if (entry.kind !== 'class' || !entry.exclusiveSkillName.trim()) {
+            throw new Error('Habilidade exclusiva da classe não encontrada.');
+          }
+          resolvedSkillName = entry.exclusiveSkillName;
+          resolvedDesc = entry.exclusiveSkillDesc || `Exclusiva de ${entry.name}`;
+          resolvedSource = 'scream_class';
+          resolvedCategoryLabel = (entry.name || 'Classe').slice(0, 40);
+          resolvedCurrency = entry.exclusiveSkillCurrency === 'fame' ? 'fame' : 'money';
+          resolvedCost = clamp(Math.round(entry.exclusiveSkillCost ?? 0), 0, 999);
         }
       }
 
@@ -4199,27 +4525,27 @@ export async function purchaseLobbySkill(
           ? Math.round(charData.fame)
           : 0;
 
-      if (cost > 0) {
-        if (dbCurrency === 'money') {
-          if (currentMoney < cost) {
+      if (resolvedCost > 0) {
+        if (resolvedCurrency === 'money') {
+          if (currentMoney < resolvedCost) {
             throw new Error(
-              `Dinheiro insuficiente ($${currentMoney} disponível, precisa de $${cost}).`,
+              `Dinheiro insuficiente ($${currentMoney} disponível, precisa de $${resolvedCost}).`,
             );
           }
           tx.update(charRef, {
-            money: clamp(currentMoney - cost, 0, 999999),
+            money: clamp(currentMoney - resolvedCost, 0, 999999),
             fame: clamp(currentFame, -999999, 999999),
             updatedAt: serverTimestamp(),
           });
         } else {
-          if (currentFame < cost) {
+          if (currentFame < resolvedCost) {
             throw new Error(
-              `Fama insuficiente (★${currentFame} disponível, precisa de ★${cost}).`,
+              `Fama insuficiente (★${currentFame} disponível, precisa de ★${resolvedCost}).`,
             );
           }
           tx.update(charRef, {
             money: clamp(currentMoney, -999999, 999999),
-            fame: clamp(currentFame - cost, 0, 999999),
+            fame: clamp(currentFame - resolvedCost, 0, 999999),
             updatedAt: serverTimestamp(),
           });
         }
@@ -4230,13 +4556,13 @@ export async function purchaseLobbySkill(
         partyId,
         charId: safeCharId,
         skillId: safeSkillId,
-        skillName: skillDef.name.slice(0, 80),
-        description: skillDef.description.slice(0, 360),
-        source: skillDef.source,
-        categoryLabel: skillDef.categoryLabel.slice(0, 40),
-        ...(skillDef.gangId ? { gangId: skillDef.gangId } : {}),
-        currency: dbCurrency,
-        cost,
+        skillName: resolvedSkillName.slice(0, 80),
+        description: (resolvedDesc.trim() || resolvedSkillName).slice(0, 360),
+        source: resolvedSource,
+        categoryLabel: (resolvedCategoryLabel.trim() || 'Scream').slice(0, 40),
+        ...(resolvedGangId ? { gangId: resolvedGangId } : {}),
+        currency: resolvedCurrency,
+        cost: resolvedCost,
         buyerUid: user.uid,
       };
       tx.set(purchaseRef, {
@@ -4353,6 +4679,182 @@ export async function fetchUserProfilesByIds(
   );
   return results;
 }
+
+export interface NpcProfileDoc {
+  npcId: string;
+  photoUrl: string;
+  updatedByUid: string;
+  updatedAt?: Timestamp;
+}
+
+export interface NpcRelationshipDoc {
+  npcId: string;
+  targetUid: string;
+  level: number;
+  status: string;
+  updatedByUid: string;
+  updatedAt?: Timestamp;
+}
+
+export function subscribeToNpcProfiles(
+  enabled: boolean,
+  onProfiles: (profiles: Record<string, NpcProfileDoc>) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onProfiles({});
+    return () => {};
+  }
+  const path = 'npcProfiles';
+  return onSnapshot(
+    query(collection(db, 'npcProfiles'), limit(60)),
+    (snap) => {
+      const map: Record<string, NpcProfileDoc> = {};
+      snap.docs.forEach((d) => {
+        const data = d.data() as NpcProfileDoc;
+        if (data?.npcId) {
+          map[data.npcId] = data;
+        }
+      });
+      onProfiles(map);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertNpcProfilePhoto(
+  npcId: string,
+  photoUrl: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode alterar fotos dos personagens.');
+  }
+  const safeNpcId = sanitizeRemoteId(npcId).slice(0, 64);
+  if (!safeNpcId) {
+    throw new Error('Identificador do personagem inválido.');
+  }
+  const safePhoto = safeProfilePhotoUrl(photoUrl);
+  const path = `npcProfiles/${safeNpcId}`;
+  try {
+    await setDoc(doc(db, 'npcProfiles', safeNpcId), {
+      npcId: safeNpcId,
+      photoUrl: safePhoto,
+      updatedByUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar a foto do personagem.');
+    }
+  }
+}
+
+export function subscribeToUserNpcRelationships(
+  targetUid: string | null | undefined,
+  enabled: boolean,
+  onRelationships: (relations: Record<string, NpcRelationshipDoc>) => void,
+  onError?: (err: unknown) => void,
+) {
+  const cleanUid = (targetUid || '').trim();
+  if (!enabled || !cleanUid) {
+    onRelationships({});
+    return () => {};
+  }
+  const safeUid = sanitizeRemoteId(cleanUid);
+  const path = `users/${safeUid}/npcRelationships`;
+  return onSnapshot(
+    query(collection(db, 'users', safeUid, 'npcRelationships'), limit(60)),
+    (snap) => {
+      const map: Record<string, NpcRelationshipDoc> = {};
+      snap.docs.forEach((d) => {
+        const data = d.data() as NpcRelationshipDoc;
+        if (data?.npcId) {
+          map[data.npcId] = data;
+        }
+      });
+      onRelationships(map);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertUserNpcRelationship(
+  targetUid: string,
+  npcId: string,
+  level: number,
+  status: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode editar níveis de relacionamento.');
+  }
+  const safeUid = sanitizeRemoteId(targetUid);
+  const safeNpcId = sanitizeRemoteId(npcId).slice(0, 64);
+  if (!safeUid || !safeNpcId) {
+    throw new Error('Jogador ou personagem inválido.');
+  }
+  const safeLevel = clamp(Math.round(level), 1, 10);
+  const cleanStatus = (status || '').trim().slice(0, 32);
+  const path = `users/${safeUid}/npcRelationships/${safeNpcId}`;
+  try {
+    await setDoc(doc(db, 'users', safeUid, 'npcRelationships', safeNpcId), {
+      npcId: safeNpcId,
+      targetUid: safeUid,
+      level: safeLevel,
+      status: cleanStatus,
+      updatedByUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar o relacionamento.');
+    }
+  }
+}
+
+export async function fetchAllRegisteredUsers(
+  maxUsers = 100,
+): Promise<UserPresenceProfile[]> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    return [];
+  }
+  const path = 'users';
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users'), orderBy('updatedAt', 'desc'), limit(maxUsers)),
+    );
+    return snap.docs.map((d) => d.data() as UserPresenceProfile);
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.LIST, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível carregar as contas cadastradas.');
+    }
+  }
+}
+
 
 
 

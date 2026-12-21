@@ -46,6 +46,11 @@
           "enum": ["dark", "medieval", "gothic", "school", "slasher"],
           "description": "Active visual theme preset ID."
         },
+        "universe": {
+          "type": "string",
+          "enum": ["escola", "scream"],
+          "description": "Optional RPG universe identifier ('escola' or 'scream')."
+        },
         "customAccent": {
           "type": "string",
           "maxLength": 7,
@@ -998,6 +1003,33 @@
           "type": "boolean",
           "description": "Optional live session open/closed flag shown on Home."
         },
+        "screamBgMode": {
+          "type": "string",
+          "enum": ["default", "preset", "upload", "url"]
+        },
+        "screamPresetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "screamBgImage": {
+          "type": "string",
+          "maxLength": 380000
+        },
+        "screamBgOverlay": { "type": "integer" },
+        "screamActivePartyId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional live Scream RPG party code published globally."
+        },
+        "screamActivePartyName": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional live Scream RPG table display name."
+        },
+        "screamActiveLobbyOpen": {
+          "type": "boolean",
+          "description": "Optional live Scream session open/closed flag."
+        },
         "activeCidadeRoomId": {
           "type": "string",
           "maxLength": 64,
@@ -1643,7 +1675,7 @@
         "skillId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "skillName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "description": { "type": "string", "minLength": 1, "maxLength": 360 },
-        "source": { "type": "string", "enum": ["shop", "class", "gang"] },
+        "source": { "type": "string", "enum": ["shop", "class", "gang", "scream_skill", "scream_class"] },
         "gangId": {
           "type": "string",
           "maxLength": 32,
@@ -1659,6 +1691,37 @@
       "required": [
         "id", "partyId", "charId", "skillId", "skillName", "description",
         "source", "categoryLabel", "currency", "cost", "buyerUid", "createdAt"
+      ]
+    },
+    "ScreamCatalogEntry": {
+      "title": "ScreamCatalogEntry",
+      "description": "Dynamic GM-managed skill, class, or item card for the RPG de SCREAM universe (no gangs).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["skill", "class", "item"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "currency": { "type": "string", "enum": ["money", "fame"] },
+        "cost": { "type": "integer", "description": "Skill purchase cost (0..999)." },
+        "attributes": { "type": "string", "maxLength": 240 },
+        "passive": { "type": "string", "maxLength": 360 },
+        "weakness": { "type": "string", "maxLength": 360 },
+        "exclusiveSkillName": { "type": "string", "maxLength": 80 },
+        "exclusiveSkillDesc": { "type": "string", "maxLength": 360 },
+        "exclusiveSkillCurrency": { "type": "string", "enum": ["money", "fame"] },
+        "exclusiveSkillCost": { "type": "integer", "description": "Exclusive class skill cost (0..999)." },
+        "imageUrl": { "type": "string", "maxLength": 380000 },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "kind", "name", "subtitle", "description", "currency", "cost",
+        "attributes", "passive", "weakness",
+        "exclusiveSkillName", "exclusiveSkillDesc", "exclusiveSkillCurrency", "exclusiveSkillCost",
+        "imageUrl", "sortOrder", "createdAt", "updatedAt"
       ]
     },
     "CidadeChatMessage": {
@@ -1679,6 +1742,32 @@
         "id", "senderUid", "senderName", "senderPhotoUrl", "senderAccentColor",
         "isAdmin", "text", "createdAt"
       ]
+    },
+    "NpcProfile": {
+      "title": "NpcProfile",
+      "description": "Shared global NPC portrait configuration editable by the Admin and visible to all signed-in players.",
+      "type": "object",
+      "properties": {
+        "npcId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "photoUrl": { "type": "string", "maxLength": 220000 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["npcId", "photoUrl", "updatedByUid", "updatedAt"]
+    },
+    "NpcRelationship": {
+      "title": "NpcRelationship",
+      "description": "Per-user NPC relationship meter (1-10) and brief status label controlled exclusively by the Admin.",
+      "type": "object",
+      "properties": {
+        "npcId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "integer", "description": "Relationship level from 1 to 10." },
+        "status": { "type": "string", "maxLength": 32, "description": "Brief status label such as Aliado, Colega, Crush, Inimigo, or Hostil." },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["npcId", "targetUid", "level", "status", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -1766,6 +1855,10 @@
       "schema": { "$ref": "#/entities/HomeConfig" },
       "description": "Global Home wallpaper configuration editable only by the verified admin."
     },
+    "/screamCatalog/{entryId}": {
+      "schema": { "$ref": "#/entities/ScreamCatalogEntry" },
+      "description": "GM-managed catalog entries (skills, classes, items) for the RPG de SCREAM universe."
+    },
     "/globalChat/{messageId}": {
       "schema": { "$ref": "#/entities/GlobalChatMessage" },
       "description": "Global server chat room accessible to all signed-in players on Home."
@@ -1789,6 +1882,14 @@
     "/cidadeRooms/{roomId}/nightChat/{messageId}": {
       "schema": { "$ref": "#/entities/CidadeChatMessage" },
       "description": "Secret Mafia-only night chat inside a Cidade Dorme room."
+    },
+    "/npcProfiles/{npcId}": {
+      "schema": { "$ref": "#/entities/NpcProfile" },
+      "description": "Shared global NPC photos editable exclusively by the Admin."
+    },
+    "/users/{uid}/npcRelationships/{npcId}": {
+      "schema": { "$ref": "#/entities/NpcRelationship" },
+      "description": "Private per-user NPC relationship meters (1-10) and status labels edited by Admin and readable by that user or Admin."
     }
   }
 }

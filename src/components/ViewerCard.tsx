@@ -80,6 +80,7 @@ interface ViewerCardProps {
   onConfirmPresence?: () => void;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void> | void;
   gangId?: RpgGangId | '';
+  hideGang?: boolean;
   purchasedSkills?: PartyPurchasedSkillDoc[];
   onRefundSkill?: (purchaseId: string) => Promise<void>;
   onExit: () => void;
@@ -185,6 +186,7 @@ export function ViewerCard({
   onConfirmPresence,
   onAdjustEconomy,
   gangId = '',
+  hideGang = false,
   purchasedSkills = [],
   onRefundSkill,
   onExit,
@@ -448,7 +450,7 @@ export function ViewerCard({
                   >
                     Nível {character.level ?? 1} · {partyName}
                     {ownerName ? ` · Mestre: ${ownerName}` : ''}
-                    {gangId && VALID_GANG_IDS.includes(gangId as RpgGangId)
+                    {!hideGang && gangId && VALID_GANG_IDS.includes(gangId as RpgGangId)
                       ? ` · Gangue: ${RPG_GANGS_BY_ID[gangId as RpgGangId].name}`
                       : ''}
                   </p>

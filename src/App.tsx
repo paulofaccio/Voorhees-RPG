@@ -82,7 +82,9 @@ import {
   PartyChatDoc,
   PartyNotificationDoc,
   PartyPurchasedSkillDoc,
+  RpgUniverse,
   SKILL_CHECK_SPEED_META,
+  ScreamCatalogEntry,
   SkillCheckConfigDoc,
   SkillCheckFormat,
   SkillCheckModeSetting,
@@ -148,6 +150,7 @@ import {
   subscribeToPartyNotifications,
   subscribeToPartyPurchasedSkills,
   subscribeToPartyViewers,
+  subscribeToScreamCatalog,
   subscribeToSkillCheckConfig,
   subscribeToSkillCheckResults,
   subscribeToTugDuel,
@@ -228,6 +231,8 @@ import {
   CatalogMainTab,
   EscolaBiblicaHomeModal,
 } from './components/EscolaBiblicaCatalog';
+import { ScreamHomeModal } from './components/ScreamCatalog';
+import { NpcCharactersModal } from './components/NpcCharactersModal';
 import {
   ActiveSkillCheckInstance,
   SkillCheckOverlay,
@@ -289,11 +294,33 @@ const ACTIVE_PARTY_KEY = 'rpg_active_party_id_v1';
 const PARTY_NAME_KEY = 'rpg_party_name_v1';
 const ROSTER_STORAGE_KEY = 'rpg_lobby_roster_v1';
 const ACTIVE_CHAR_ID_KEY = 'rpg_active_char_id_v1';
+const SCREAM_ACTIVE_PARTY_KEY = 'rpg_scream_active_party_id_v1';
+const SCREAM_PARTY_NAME_KEY = 'rpg_scream_party_name_v1';
+const SCREAM_ROSTER_STORAGE_KEY = 'rpg_scream_lobby_roster_v1';
+const SCREAM_ACTIVE_CHAR_ID_KEY = 'rpg_scream_active_char_id_v1';
 const LAST_SEEN_NOTIF_KEY = 'rpg_last_seen_notif_v1';
 
-function loadInitialRoster(): LobbyRosterEntry[] {
+function getUniverseStorageKeys(universe: RpgUniverse) {
+  if (universe === 'scream') {
+    return {
+      partyKey: SCREAM_ACTIVE_PARTY_KEY,
+      nameKey: SCREAM_PARTY_NAME_KEY,
+      rosterKey: SCREAM_ROSTER_STORAGE_KEY,
+      charIdKey: SCREAM_ACTIVE_CHAR_ID_KEY,
+    };
+  }
+  return {
+    partyKey: ACTIVE_PARTY_KEY,
+    nameKey: PARTY_NAME_KEY,
+    rosterKey: ROSTER_STORAGE_KEY,
+    charIdKey: ACTIVE_CHAR_ID_KEY,
+  };
+}
+
+function loadInitialRoster(universe: RpgUniverse = 'escola'): LobbyRosterEntry[] {
+  const { rosterKey } = getUniverseStorageKeys(universe);
   try {
-    const raw = window.localStorage.getItem(ROSTER_STORAGE_KEY);
+    const raw = window.localStorage.getItem(rosterKey);
     if (raw) {
       const parsed = JSON.parse(raw) as unknown;
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -328,10 +355,18 @@ function loadInitialRoster(): LobbyRosterEntry[] {
   } catch {
     // fallback to single character
   }
+  const baseChar =
+    universe === 'scream'
+      ? {
+          ...DEFAULT_CHARACTER,
+          name: 'Sobrevivente 1',
+          theme: { ...DEFAULT_CHARACTER.theme, id: 'slasher' as ThemeId },
+        }
+      : loadCharacterState();
   return [
     {
-      id: 'char-main',
-      character: loadCharacterState(),
+      id: universe === 'scream' ? 'scream-char-main' : 'char-main',
+      character: baseChar,
       assignedPlayerId: '',
       assignedPlayerName: '',
       lastEventKind: '',
@@ -341,9 +376,10 @@ function loadInitialRoster(): LobbyRosterEntry[] {
   ];
 }
 
-function saveRoster(entries: LobbyRosterEntry[]) {
+function saveRoster(entries: LobbyRosterEntry[], universe: RpgUniverse = 'escola') {
+  const { rosterKey } = getUniverseStorageKeys(universe);
   try {
-    window.localStorage.setItem(ROSTER_STORAGE_KEY, JSON.stringify(entries));
+    window.localStorage.setItem(rosterKey, JSON.stringify(entries));
   } catch {
     // ignore storage quota errors
   }
@@ -447,9 +483,52 @@ function resolvePreLobbyBackground(
   };
 }
 
+function resolveScreamHubBackground(
+  homeConfig: HomeConfigDoc,
+  personalBg: PersonalBackgroundSettings,
+  fallbackTableImage: string | null,
+  fallbackOverlay: number,
+): EffectiveBackground {
+  if (homeConfig.screamBgMode === 'preset' && homeConfig.screamPresetId) {
+    const preset = getBackgroundPresetById(homeConfig.screamPresetId);
+    if (preset) {
+      return {
+        imageUrl: preset.imageUrl,
+        imageFilter: preset.imageFilter,
+        sceneBackdrop: preset.sceneBackdrop ?? null,
+        overlay: homeConfig.screamBgOverlay ?? 50,
+        effect:
+          personalBg.effect !== 'none'
+            ? personalBg.effect
+            : preset.defaultEffect,
+        label: preset.title,
+      };
+    }
+  }
+  if (
+    (homeConfig.screamBgMode === 'upload' || homeConfig.screamBgMode === 'url') &&
+    homeConfig.screamBgImage
+  ) {
+    return {
+      imageUrl: homeConfig.screamBgImage,
+      sceneBackdrop: null,
+      overlay: homeConfig.screamBgOverlay ?? 50,
+      effect: personalBg.effect,
+      label: 'Fundo global do RPG de Scream',
+    };
+  }
+  return resolveEffectiveBackground(
+    personalBg,
+    fallbackTableImage,
+    fallbackOverlay,
+    'hcozy-neon-motel',
+  );
+}
+
 export default function App() {
+  const [activeUniverse, setActiveUniverse] = useState<RpgUniverse>('escola');
   const [roster, setRoster] = useState<LobbyRosterEntry[]>(() =>
-    loadInitialRoster(),
+    loadInitialRoster('escola'),
   );
   const [activeCharId, setActiveCharId] = useState<string>(() => {
     try {
@@ -673,12 +752,14 @@ export default function App() {
   const [remotePartyCharIds, setRemotePartyCharIds] = useState<string[]>([]);
   const [ownerRemoteChars, setOwnerRemoteChars] = useState<LiveLobbyCharacter[]>([]);
   const [purchasedSkills, setPurchasedSkills] = useState<PartyPurchasedSkillDoc[]>([]);
+  const [screamCatalogEntries, setScreamCatalogEntries] = useState<ScreamCatalogEntry[]>([]);
   const [assignedPlayerProfiles, setAssignedPlayerProfiles] = useState<
     Record<string, UserPresenceProfile>
   >({});
   const [skillShopModalOpen, setSkillShopModalOpen] = useState(false);
   const [skillShopInitialTab, setSkillShopInitialTab] =
     useState<CatalogMainTab>('shop');
+  const [npcModalOpen, setNpcModalOpen] = useState(false);
 
   const [ownerChats, setOwnerChats] = useState<PartyChatDoc[]>([]);
   const [watchedChats, setWatchedChats] = useState<PartyChatDoc[]>([]);
@@ -734,9 +815,15 @@ export default function App() {
   latestUserRef.current = user;
   latestWatchedLobbyOpenRef.current = watchedParty?.lobbyOpen !== false;
 
+  const publishedUniversePartyId =
+    activeUniverse === 'scream'
+      ? isGlobalAdmin
+        ? homeConfig.screamActivePartyId || ''
+        : ''
+      : homeConfig.activePartyId || '';
   const effectiveWatchPartyId =
     watchPartyId ??
-    (!isGlobalAdmin && homeConfig.activePartyId ? homeConfig.activePartyId : null);
+    (!isGlobalAdmin && publishedUniversePartyId ? publishedUniversePartyId : null);
 
   const isWatchingOwnParty =
     effectiveWatchPartyId !== null &&
@@ -810,12 +897,13 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Persist local character & full lobby roster state
+  // Persist local character & full lobby roster state scoped to activeUniverse
   useEffect(() => {
-    const ok = saveCharacterState(character);
-    saveRoster(roster);
+    const ok = activeUniverse === 'escola' ? saveCharacterState(character) : true;
+    saveRoster(roster, activeUniverse);
+    const { charIdKey } = getUniverseStorageKeys(activeUniverse);
     try {
-      window.localStorage.setItem(ACTIVE_CHAR_ID_KEY, activeCharId);
+      window.localStorage.setItem(charIdKey, activeCharId);
     } catch {
       // ignore storage errors
     }
@@ -827,16 +915,17 @@ export default function App() {
       return;
     }
     setSaveMessage(ok ? 'Salvo' : 'Espaço cheio — remova uma foto');
-  }, [character, roster, activeCharId]);
+  }, [character, roster, activeCharId, activeUniverse]);
 
-  // Persist local party metadata
+  // Persist local party metadata scoped to activeUniverse
   useEffect(() => {
+    const { nameKey } = getUniverseStorageKeys(activeUniverse);
     try {
-      window.localStorage.setItem(PARTY_NAME_KEY, groupName);
+      window.localStorage.setItem(nameKey, groupName);
     } catch {
       // ignore storage errors
     }
-  }, [groupName]);
+  }, [groupName, activeUniverse]);
 
   // Persist local personal background choice (never affects other players)
   useEffect(() => {
@@ -873,7 +962,20 @@ export default function App() {
     if (previewLobby) setPreviewLobby(false);
     if (previewViewer) setPreviewViewer(false);
     if (appScreen === 'sheet') setAppScreen('home');
-  }, [authReady, isGlobalAdmin, activePartyId, previewLobby, previewViewer, appScreen]);
+    if (activeUniverse === 'scream' || watchedParty?.universe === 'scream') {
+      if (watchPartyId) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        setWatchPartyId(null);
+      }
+      setWatchedParty(null);
+      setViewerJoined(false);
+      setViewerInspectChar(null);
+      setActiveUniverse('escola');
+      setNpcModalOpen(false);
+      setAppScreen('prelobby');
+      setViewerScreen('prelobby');
+    }
+  }, [authReady, isGlobalAdmin, activePartyId, previewLobby, previewViewer, appScreen, activeUniverse, watchedParty, watchPartyId]);
 
   // Bind activePartyId when global admin opens a party via #party= link
   useEffect(() => {
@@ -1084,7 +1186,7 @@ export default function App() {
     );
   }, [authReady]);
 
-  // Subscribe to Global Home Start-Screen Config & Own User Profile
+  // Subscribe to Global Home Start-Screen Config, Scream Catalog & Own User Profile
   useEffect(() => {
     if (!authReady) return;
     return subscribeToHomeConfig(
@@ -1092,6 +1194,18 @@ export default function App() {
       () => setHomeConfig(DEFAULT_HOME_CONFIG),
     );
   }, [authReady]);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setScreamCatalogEntries([]);
+      return;
+    }
+    return subscribeToScreamCatalog(
+      true,
+      (entries) => setScreamCatalogEntries(entries),
+      () => setScreamCatalogEntries([]),
+    );
+  }, [authReady, user]);
 
   useEffect(() => {
     if (!authReady || !user?.uid) {
@@ -1534,22 +1648,23 @@ export default function App() {
   const myFriendCode = user ? getFriendCodeForUid(user.uid) : '';
 
   useEffect(() => {
+    const { partyKey } = getUniverseStorageKeys(activeUniverse);
     try {
       if (activePartyId) {
-        window.localStorage.setItem(ACTIVE_PARTY_KEY, activePartyId);
+        window.localStorage.setItem(partyKey, activePartyId);
       } else {
-        window.localStorage.removeItem(ACTIVE_PARTY_KEY);
+        window.localStorage.removeItem(partyKey);
       }
     } catch {
       // ignore storage errors
     }
-  }, [activePartyId]);
+  }, [activePartyId, activeUniverse]);
 
-  // Auto-discover owner's saved or active party after Google Sign-In
+  // Auto-discover owner's saved or active party for the activeUniverse after Google Sign-In
   useEffect(() => {
     if (!authReady || !user || !isGlobalAdmin || activePartyId || watchPartyId) return;
     let cancelled = false;
-    void findMyOwnedParties(user.uid)
+    void findMyOwnedParties(user.uid, activeUniverse)
       .then((parties) => {
         if (cancelled || parties.length === 0) return;
         const first = parties[0];
@@ -1565,7 +1680,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, user, isGlobalAdmin, activePartyId, watchPartyId, groupName]);
+  }, [authReady, user, isGlobalAdmin, activePartyId, watchPartyId, groupName, activeUniverse]);
 
   // Publish GM's active table to homeConfig so players find & join it automatically
   const lastPublishedHomeRef = useRef<string>('');
@@ -1579,18 +1694,34 @@ export default function App() {
     ) {
       return;
     }
+    const partyUniverse: RpgUniverse =
+      ownerLiveParty.universe === 'scream' ? 'scream' : 'escola';
+    if (partyUniverse !== activeUniverse) return;
     const targetId = confirmedOwnedPartyId;
     const targetName = (
       ownerLiveParty.partyName ||
       groupName.trim() ||
-      'Mesa de RPG'
+      (partyUniverse === 'scream' ? 'Mesa Scream' : 'Mesa de RPG')
     ).slice(0, 60);
     const targetOpen = ownerLiveParty.lobbyOpen !== false;
-    const sig = `${targetId}|${targetName}|${targetOpen}`;
+    const sig = `${partyUniverse}|${targetId}|${targetName}|${targetOpen}`;
+    const existingId =
+      partyUniverse === 'scream'
+        ? homeConfig.screamActivePartyId
+        : homeConfig.activePartyId;
+    const existingName =
+      partyUniverse === 'scream'
+        ? homeConfig.screamActivePartyName
+        : homeConfig.activePartyName;
+    const existingOpen =
+      partyUniverse === 'scream'
+        ? homeConfig.screamActiveLobbyOpen !== false
+        : homeConfig.activeLobbyOpen !== false;
+
     if (
-      homeConfig.activePartyId === targetId &&
-      homeConfig.activePartyName === targetName &&
-      (homeConfig.activeLobbyOpen !== false) === targetOpen
+      existingId === targetId &&
+      existingName === targetName &&
+      existingOpen === targetOpen
     ) {
       lastPublishedHomeRef.current = sig;
       return;
@@ -1601,6 +1732,7 @@ export default function App() {
       partyId: targetId,
       partyName: targetName,
       lobbyOpen: targetOpen,
+      universe: partyUniverse,
       currentConfig: homeConfig,
       updatedByName: user.displayName || 'Mestre',
     }).catch(() => {
@@ -1614,6 +1746,7 @@ export default function App() {
     ownerLiveParty,
     groupName,
     homeConfig,
+    activeUniverse,
   ]);
 
   // Subscribe to live party when watching via #party=CODE or GM's published home table
@@ -1642,7 +1775,26 @@ export default function App() {
           return;
         }
         setWatchMissing(false);
+        if (partyDoc.universe === 'scream' && (!authReady || !isGlobalAdmin)) {
+          if (authReady && !isGlobalAdmin) {
+            setWatchedParty(null);
+            setWatchPartyId(null);
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            setViewerJoined(false);
+            setViewerInspectChar(null);
+            setAppScreen('prelobby');
+            setViewerScreen('prelobby');
+            showToast('O RPG de Scream está temporariamente trancado pelo Mestre.');
+            return;
+          }
+          setWatchedParty(partyDoc);
+          return;
+        }
         setWatchedParty(partyDoc);
+        if (partyDoc.universe === 'scream' || partyDoc.universe === 'escola') {
+          const docUniverse: RpgUniverse = partyDoc.universe === 'scream' ? 'scream' : 'escola';
+          setActiveUniverse((prev) => (prev === docUniverse ? prev : docUniverse));
+        }
       },
       onItems: (items) => {
         setWatchedItems(items);
@@ -1971,12 +2123,19 @@ export default function App() {
 
   // Apply active theme tokens and optional custom accent override
   useEffect(() => {
+    const onScreamHub =
+      activeUniverse === 'scream' &&
+      !previewLobby &&
+      !previewViewer &&
+      !viewerInspectChar &&
+      (appScreen === 'home' || (isLiveViewerMode && viewerScreen === 'home'));
     const themeSettings = activeCharacter.theme ?? {
       id: 'dark',
       customAccent: null,
     };
+    const effectiveThemeId = onScreamHub ? 'slasher' : themeSettings.id;
     const preset =
-      THEME_PRESETS.find((p) => p.id === themeSettings.id) ?? THEME_PRESETS[0];
+      THEME_PRESETS.find((p) => p.id === effectiveThemeId) ?? THEME_PRESETS[0];
 
     const root = document.documentElement;
     root.setAttribute('data-theme', preset.id);
@@ -2031,6 +2190,12 @@ export default function App() {
     isLiveViewerMode,
     watchedParty?.bgImage,
     watchedParty?.bgOverlay,
+    activeUniverse,
+    appScreen,
+    viewerScreen,
+    previewLobby,
+    previewViewer,
+    viewerInspectChar,
   ]);
 
   // Auto-save locally and flush pending cloud syncs when leaving/closing/hiding the app
@@ -2305,7 +2470,7 @@ export default function App() {
       activePartyId ||
       effectiveWatchPartyId;
     if (direct) return direct;
-    const owned = await findMyOwnedParties(user.uid).catch(() => []);
+    const owned = await findMyOwnedParties(user.uid, activeUniverse).catch(() => []);
     if (owned.length > 0) {
       const foundId = owned[0].partyId;
       setActivePartyId(foundId);
@@ -2313,8 +2478,11 @@ export default function App() {
       return foundId;
     }
     if (!createIfMissing) return null;
-    const cleanName = groupName.trim() || character.name.trim() || 'Mesa de RPG';
-    const newId = await createLiveParty(cleanName, character);
+    const cleanName =
+      groupName.trim() ||
+      character.name.trim() ||
+      (activeUniverse === 'scream' ? 'Mesa Scream' : 'Mesa de RPG');
+    const newId = await createLiveParty(cleanName, character, activeUniverse);
     setGroupName(cleanName);
     setActivePartyId(newId);
     setSyncStatus('synced');
@@ -2322,11 +2490,12 @@ export default function App() {
     roster.forEach((entry, idx) => {
       void upsertRemoteLobbyCharacter(newId, entry, idx).catch(() => {});
     });
-    lastPublishedHomeRef.current = `${newId}|${cleanName}|true`;
+    lastPublishedHomeRef.current = `${activeUniverse}|${newId}|${cleanName}|true`;
     void publishHomeActiveParty({
       partyId: newId,
       partyName: cleanName,
       lobbyOpen: true,
+      universe: activeUniverse,
       currentConfig: homeConfig,
       updatedByName: user.displayName || 'Mestre',
     }).catch(() => {});
@@ -2352,16 +2521,21 @@ export default function App() {
         ownerLiveParty?.partyName ||
         watchedParty?.partyName ||
         'Lobby de RPG';
+      const targetUniverse: RpgUniverse =
+        ownerLiveParty?.universe === 'scream' || activeUniverse === 'scream'
+          ? 'scream'
+          : 'escola';
       await closeLobbySession(
         targetPartyId,
         ownerLiveParty?.lobbyClosedSeq ?? watchedParty?.lobbyClosedSeq ?? 0,
         partyLabel,
       );
-      lastPublishedHomeRef.current = `${targetPartyId}|${partyLabel}|false`;
+      lastPublishedHomeRef.current = `${targetUniverse}|${targetPartyId}|${partyLabel}|false`;
       void publishHomeActiveParty({
         partyId: targetPartyId,
         partyName: partyLabel,
         lobbyOpen: false,
+        universe: targetUniverse,
         currentConfig: homeConfig,
         updatedByName: user.displayName || 'Mestre',
       }).catch(() => {});
@@ -2394,13 +2568,18 @@ export default function App() {
       ownerLiveParty?.partyName ||
       watchedParty?.partyName ||
       'Lobby de RPG';
+    const targetUniverse: RpgUniverse =
+      ownerLiveParty?.universe === 'scream' || activeUniverse === 'scream'
+        ? 'scream'
+        : 'escola';
     try {
       await reopenLobbySession(targetPartyId, partyLabel);
-      lastPublishedHomeRef.current = `${targetPartyId}|${partyLabel}|true`;
+      lastPublishedHomeRef.current = `${targetUniverse}|${targetPartyId}|${partyLabel}|true`;
       void publishHomeActiveParty({
         partyId: targetPartyId,
         partyName: partyLabel,
         lobbyOpen: true,
+        universe: targetUniverse,
         currentConfig: homeConfig,
         updatedByName: user.displayName || 'Mestre',
       }).catch(() => {});
@@ -3102,12 +3281,78 @@ export default function App() {
     }
   };
 
+  const handleSwitchUniverse = (nextUniverse: RpgUniverse) => {
+    if (nextUniverse === 'scream' && !isGlobalAdmin) {
+      showToast('O RPG de Scream está temporariamente trancado pelo Mestre.');
+      return;
+    }
+    if (nextUniverse !== activeUniverse) {
+      // Flush current universe state to storage before switching
+      saveRoster(roster, activeUniverse);
+      const curKeys = getUniverseStorageKeys(activeUniverse);
+      try {
+        window.localStorage.setItem(curKeys.nameKey, groupName);
+        window.localStorage.setItem(curKeys.charIdKey, activeCharId);
+        if (activePartyId) {
+          window.localStorage.setItem(curKeys.partyKey, activePartyId);
+        } else {
+          window.localStorage.removeItem(curKeys.partyKey);
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      const nextKeys = getUniverseStorageKeys(nextUniverse);
+      const nextRoster = loadInitialRoster(nextUniverse);
+      let nextCharId = nextRoster[0].id;
+      let nextName = '';
+      let nextPartyId: string | null = null;
+      try {
+        const storedCharId = window.localStorage.getItem(nextKeys.charIdKey);
+        if (storedCharId && nextRoster.some((r) => r.id === storedCharId)) {
+          nextCharId = storedCharId;
+        }
+        nextName = window.localStorage.getItem(nextKeys.nameKey) ?? '';
+        nextPartyId = window.localStorage.getItem(nextKeys.partyKey);
+      } catch {
+        // ignore storage errors
+      }
+
+      liveOwnerReady.current = false;
+      lastPublishedHomeRef.current = '';
+      setOwnerLiveParty(null);
+      setViewers([]);
+      setRemotePartyCharIds([]);
+      setOwnerRemoteChars([]);
+      setSyncStatus('idle');
+      setRoster(nextRoster);
+      setActiveCharId(nextCharId);
+      setGroupName(nextName);
+      setActivePartyId(nextPartyId);
+      setActiveUniverse(nextUniverse);
+    }
+    if (watchPartyId) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      setWatchPartyId(null);
+    }
+    setViewerJoined(false);
+    setViewerInspectChar(null);
+    setPreviewLobby(false);
+    setPreviewViewer(false);
+    setSkillShopModalOpen(false);
+    setNpcModalOpen(false);
+    setAppScreen('home');
+    setViewerScreen('home');
+  };
+
   const handleCreateLiveParty = async (partyName: string) => {
     if (!isGlobalAdmin) {
       throw new Error('Apenas a conta do Mestre pode criar uma mesa ao vivo.');
     }
-    const cleanName = partyName.trim() || 'Mesa de RPG';
-    const newId = await createLiveParty(cleanName, character);
+    const cleanName =
+      partyName.trim() ||
+      (activeUniverse === 'scream' ? 'Mesa Scream' : 'Mesa de RPG');
+    const newId = await createLiveParty(cleanName, character, activeUniverse);
     setGroupName(cleanName);
     setActivePartyId(newId);
     setSyncStatus('synced');
@@ -3116,11 +3361,12 @@ export default function App() {
     roster.forEach((entry, idx) => {
       void upsertRemoteLobbyCharacter(newId, entry, idx).catch(() => {});
     });
-    lastPublishedHomeRef.current = `${newId}|${cleanName}|true`;
+    lastPublishedHomeRef.current = `${activeUniverse}|${newId}|${cleanName}|true`;
     void publishHomeActiveParty({
       partyId: newId,
       partyName: cleanName,
       lobbyOpen: true,
+      universe: activeUniverse,
       currentConfig: homeConfig,
       updatedByName: user?.displayName || 'Mestre',
     }).catch(() => {});
@@ -3135,7 +3381,9 @@ export default function App() {
     }
     try {
       await handleCreateLiveParty(
-        groupName.trim() || character.name.trim() || 'Mesa de RPG',
+        groupName.trim() ||
+          character.name.trim() ||
+          (activeUniverse === 'scream' ? 'Mesa Scream' : 'Mesa de RPG'),
       );
     } catch (err) {
       showToast(
@@ -3158,8 +3406,11 @@ export default function App() {
       (isWatchingOwnParty ? effectiveWatchPartyId : null);
     if (!targetPartyId) {
       try {
-        const cleanName = groupName.trim() || character.name.trim() || 'Mesa de RPG';
-        targetPartyId = await createLiveParty(cleanName, character);
+        const cleanName =
+          groupName.trim() ||
+          character.name.trim() ||
+          (activeUniverse === 'scream' ? 'Mesa Scream' : 'Mesa de RPG');
+        targetPartyId = await createLiveParty(cleanName, character, activeUniverse);
         setGroupName(cleanName);
         setActivePartyId(targetPartyId);
         setSyncStatus('synced');
@@ -3167,11 +3418,12 @@ export default function App() {
         roster.forEach((entry, idx) => {
           void upsertRemoteLobbyCharacter(targetPartyId!, entry, idx).catch(() => {});
         });
-        lastPublishedHomeRef.current = `${targetPartyId}|${cleanName}|true`;
+        lastPublishedHomeRef.current = `${activeUniverse}|${targetPartyId}|${cleanName}|true`;
         void publishHomeActiveParty({
           partyId: targetPartyId,
           partyName: cleanName,
           lobbyOpen: true,
+          universe: activeUniverse,
           currentConfig: homeConfig,
           updatedByName: user.displayName || 'Mestre',
         }).catch(() => {});
@@ -3226,11 +3478,12 @@ export default function App() {
   const handleDeleteLiveParty = async () => {
     if (!activePartyId) return;
     await deleteLiveParty(activePartyId);
-    lastPublishedHomeRef.current = '||true';
+    lastPublishedHomeRef.current = `${activeUniverse}|||true`;
     void publishHomeActiveParty({
       partyId: '',
       partyName: '',
       lobbyOpen: true,
+      universe: activeUniverse,
       currentConfig: homeConfig,
       updatedByName: user?.displayName || 'Mestre',
     }).catch(() => {});
@@ -4005,8 +4258,8 @@ export default function App() {
                   window.location.pathname + window.location.search,
                 );
               }
-              setAppScreen('home');
-              setViewerScreen('home');
+              setAppScreen('prelobby');
+              setViewerScreen('prelobby');
             }}
             onToast={showToast}
           />
@@ -4069,10 +4322,11 @@ export default function App() {
           userPhotoUrl={resolvedPhotoUrl}
           userProfile={userProfile}
           isGlobalAdmin={isGlobalAdmin}
-          onEnterWorld={() => {
-            setAppScreen('home');
-            setViewerScreen('home');
-          }}
+          activeCidadeRoomId={homeConfig.activeCidadeRoomId}
+          activeCidadeOpen={homeConfig.activeCidadeOpen}
+          onEnterWorld={() => handleSwitchUniverse('escola')}
+          onEnterScream={() => handleSwitchUniverse('scream')}
+          onOpenCidadeDorme={handleOpenCidadeDorme}
           onOpenAccount={() => setAccountModalOpen(true)}
           onSignOut={() => void handleSignOut()}
           onEditPreLobbyBg={
@@ -4223,6 +4477,7 @@ export default function App() {
               (ps) => ps.charId === liveInspectedChar.id,
             )}
             gangId={liveInspectedChar.gangId ?? ''}
+            hideGang={watchedParty.universe === 'scream'}
             onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
             onExit={() => setViewerInspectChar(null)}
           />
@@ -4275,14 +4530,27 @@ export default function App() {
       personalBg,
       watchedParty.bgImage || null,
       watchedParty.bgOverlay ?? 58,
-      'cozy-campfire',
+      watchedParty.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
     );
-    const viewerHomeBg = resolveHomeHubBackground(
-      homeConfig,
-      personalBg,
-      watchedParty.bgImage || null,
-      watchedParty.bgOverlay ?? 58,
-    );
+    const viewerHomeBg =
+      activeUniverse === 'scream'
+        ? resolveScreamHubBackground(
+            homeConfig,
+            personalBg,
+            watchedParty.bgImage || null,
+            watchedParty.bgOverlay ?? 58,
+          )
+        : resolveHomeHubBackground(
+            homeConfig,
+            personalBg,
+            watchedParty.bgImage || null,
+            watchedParty.bgOverlay ?? 58,
+          );
+    const screamCounts = {
+      skills: screamCatalogEntries.filter((e) => e.kind === 'skill').length,
+      classes: screamCatalogEntries.filter((e) => e.kind === 'class').length,
+      items: screamCatalogEntries.filter((e) => e.kind === 'item').length,
+    };
 
     if (viewerScreen === 'home') {
       return (
@@ -4338,7 +4606,7 @@ export default function App() {
             onOpenEditHomeBackground={
               isGlobalAdmin
                 ? () => {
-                    setHomeBgModalTarget('home');
+                    setHomeBgModalTarget(activeUniverse === 'scream' ? 'scream' : 'home');
                     setHomeBgModalOpen(true);
                   }
                 : undefined
@@ -4365,16 +4633,36 @@ export default function App() {
             onOpenAccount={() => setAccountModalOpen(true)}
             onSignIn={() => setAccountModalOpen(true)}
             onSignOut={() => void handleSignOut()}
-            activeCidadeRoomId={homeConfig.activeCidadeRoomId}
-            activeCidadeOpen={homeConfig.activeCidadeOpen}
-            onOpenCidadeDorme={handleOpenCidadeDorme}
             onOpenVoorhees={() => setVoorheesModalOpen(true)}
             onOpenSkillShop={handleOpenSkillShopModal}
+            onOpenCharacters={
+              activeUniverse === 'escola' ? () => setNpcModalOpen(true) : undefined
+            }
+            universe={activeUniverse}
+            screamCounts={screamCounts}
           />
-          <EscolaBiblicaHomeModal
-            open={skillShopModalOpen}
-            initialTab={skillShopInitialTab}
-            onClose={() => setSkillShopModalOpen(false)}
+          {activeUniverse === 'scream' ? (
+            <ScreamHomeModal
+              open={skillShopModalOpen}
+              initialTab={skillShopInitialTab === 'items' || skillShopInitialTab === 'classes' ? skillShopInitialTab : 'shop'}
+              isGlobalAdmin={isGlobalAdmin}
+              entries={screamCatalogEntries}
+              onClose={() => setSkillShopModalOpen(false)}
+            />
+          ) : (
+            <EscolaBiblicaHomeModal
+              open={skillShopModalOpen}
+              initialTab={skillShopInitialTab}
+              onClose={() => setSkillShopModalOpen(false)}
+            />
+          )}
+          <NpcCharactersModal
+            open={npcModalOpen && activeUniverse === 'escola'}
+            currentUserId={user?.uid ?? null}
+            currentUserDisplayName={resolvedDisplayName || 'Jogador'}
+            isGlobalAdmin={isGlobalAdmin}
+            onClose={() => setNpcModalOpen(false)}
+            onNotify={showToast}
           />
           <NotificationsModal
             open={notificationsModalOpen}
@@ -4803,6 +5091,7 @@ export default function App() {
           onOpenPlayerProfile={openPlayerProfile}
           assignedPlayerProfiles={resolvedLobbyPlayerProfiles}
           purchasedSkills={purchasedSkills}
+          screamCatalogEntries={screamCatalogEntries}
           onPurchaseSkill={handlePurchaseLobbySkill}
           onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
           onAssignCharacterGang={
@@ -4945,7 +5234,10 @@ export default function App() {
       partyId: activePartyId ?? 'previa',
       ownerId: user?.uid ?? 'owner',
       ownerName: user?.displayName ?? 'Você',
-      partyName: groupName.trim() || 'Grupo de RPG',
+      partyName:
+        groupName.trim() ||
+        (activeUniverse === 'scream' ? 'Mesa Scream' : 'Grupo de RPG'),
+      universe: activeUniverse,
       characterName: character.name,
       level: character.level ?? 1,
       themeId: character.theme.id,
@@ -5104,6 +5396,7 @@ export default function App() {
           onOpenPlayerProfile={openPlayerProfile}
           assignedPlayerProfiles={resolvedLobbyPlayerProfiles}
           purchasedSkills={purchasedSkills}
+          screamCatalogEntries={screamCatalogEntries}
           onPurchaseSkill={handlePurchaseLobbySkill}
           onRefundSkill={isGlobalAdmin ? handleRefundLobbySkill : undefined}
           onAssignCharacterGang={
@@ -5234,11 +5527,12 @@ export default function App() {
         />
         <ViewerCard
           character={character}
-          partyName={groupName.trim() || 'Grupo de RPG'}
+          partyName={groupName.trim() || (activeUniverse === 'scream' ? 'Mesa Scream' : 'Grupo de RPG')}
           ownerName={resolvedDisplayName || 'Você'}
           isLive={Boolean(user && activePartyId)}
           isPreview
           isGlobalAdmin={isGlobalAdmin}
+          hideGang={activeUniverse === 'scream'}
           personalBg={personalBg}
           onOpenBackground={() => openPersonalModal('bg')}
           onAdjustEconomy={
@@ -5428,12 +5722,38 @@ export default function App() {
   }
 
   if (appScreen === 'home' || !isGlobalAdmin) {
-    const ownerHubBg = resolveHomeHubBackground(
-      homeConfig,
-      personalBg,
-      activeCharacter.theme?.backgroundImage ?? null,
-      activeCharacter.theme?.backgroundOverlay ?? 58,
-    );
+    const ownerHubBg =
+      activeUniverse === 'scream'
+        ? resolveScreamHubBackground(
+            homeConfig,
+            personalBg,
+            activeCharacter.theme?.backgroundImage ?? null,
+            activeCharacter.theme?.backgroundOverlay ?? 58,
+          )
+        : resolveHomeHubBackground(
+            homeConfig,
+            personalBg,
+            activeCharacter.theme?.backgroundImage ?? null,
+            activeCharacter.theme?.backgroundOverlay ?? 58,
+          );
+    const nonAdminPublishedPartyId =
+      activeUniverse === 'scream'
+        ? homeConfig.screamActivePartyId || ''
+        : homeConfig.activePartyId || '';
+    const nonAdminPublishedPartyName =
+      activeUniverse === 'scream'
+        ? homeConfig.screamActivePartyName || 'Mesa Scream'
+        : homeConfig.activePartyName || 'Ficha de Status RPG';
+    const nonAdminPublishedLobbyOpen =
+      activeUniverse === 'scream'
+        ? homeConfig.screamActiveLobbyOpen !== false
+        : homeConfig.activeLobbyOpen !== false;
+    const ownerScreamCounts = {
+      skills: screamCatalogEntries.filter((e) => e.kind === 'skill').length,
+      classes: screamCatalogEntries.filter((e) => e.kind === 'class').length,
+      items: screamCatalogEntries.filter((e) => e.kind === 'item').length,
+    };
+
     return (
       <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
         <AnimatedBackground
@@ -5459,20 +5779,20 @@ export default function App() {
           currentUserId={user?.uid ?? null}
           userProfile={userProfile}
           isGlobalAdmin={isGlobalAdmin}
-          hasActiveParty={isGlobalAdmin ? Boolean(activePartyId) : Boolean(homeConfig.activePartyId)}
+          hasActiveParty={isGlobalAdmin ? Boolean(activePartyId) : Boolean(nonAdminPublishedPartyId)}
           lobbyOpen={
             isGlobalAdmin
               ? ownerLiveParty
                 ? ownerLiveParty.lobbyOpen !== false
                 : true
-              : homeConfig.activeLobbyOpen !== false
+              : nonAdminPublishedLobbyOpen
           }
           partyName={
             isGlobalAdmin
-              ? groupName.trim() || 'Ficha de Status RPG'
-              : homeConfig.activePartyName || 'Ficha de Status RPG'
+              ? groupName.trim() || (activeUniverse === 'scream' ? 'Mesa Scream' : 'Ficha de Status RPG')
+              : nonAdminPublishedPartyName
           }
-          partyCode={isGlobalAdmin ? activePartyId : homeConfig.activePartyId || null}
+          partyCode={isGlobalAdmin ? activePartyId : nonAdminPublishedPartyId || null}
           chatCount={unreadChatCount}
           unreadNotifications={unreadNotifications}
           onlineFriendsCount={onlineFriendsCount}
@@ -5487,7 +5807,7 @@ export default function App() {
           onOpenEditHomeBackground={
             isGlobalAdmin
               ? () => {
-                  setHomeBgModalTarget('home');
+                  setHomeBgModalTarget(activeUniverse === 'scream' ? 'scream' : 'home');
                   setHomeBgModalOpen(true);
                 }
               : undefined
@@ -5503,11 +5823,11 @@ export default function App() {
               setPreviewLobby(true);
               return;
             }
-            if (!homeConfig.activePartyId) {
+            if (!nonAdminPublishedPartyId) {
               showToast('Aguarde o Mestre abrir a mesa ou cole um código abaixo.');
               return;
             }
-            handleJoinByCode(homeConfig.activePartyId);
+            handleJoinByCode(nonAdminPublishedPartyId);
             setViewerScreen('lobby');
           }}
           onOpenChats={() => {
@@ -5533,16 +5853,36 @@ export default function App() {
           onOpenAccount={() => setAccountModalOpen(true)}
           onSignIn={() => setAccountModalOpen(true)}
           onSignOut={() => void handleSignOut()}
-          activeCidadeRoomId={homeConfig.activeCidadeRoomId}
-          activeCidadeOpen={homeConfig.activeCidadeOpen}
-          onOpenCidadeDorme={handleOpenCidadeDorme}
           onOpenVoorhees={() => setVoorheesModalOpen(true)}
           onOpenSkillShop={handleOpenSkillShopModal}
+          onOpenCharacters={
+            activeUniverse === 'escola' ? () => setNpcModalOpen(true) : undefined
+          }
+          universe={activeUniverse}
+          screamCounts={ownerScreamCounts}
         />
-        <EscolaBiblicaHomeModal
-          open={skillShopModalOpen}
-          initialTab={skillShopInitialTab}
-          onClose={() => setSkillShopModalOpen(false)}
+        {activeUniverse === 'scream' ? (
+          <ScreamHomeModal
+            open={skillShopModalOpen}
+            initialTab={skillShopInitialTab === 'items' || skillShopInitialTab === 'classes' ? skillShopInitialTab : 'shop'}
+            isGlobalAdmin={isGlobalAdmin}
+            entries={screamCatalogEntries}
+            onClose={() => setSkillShopModalOpen(false)}
+          />
+        ) : (
+          <EscolaBiblicaHomeModal
+            open={skillShopModalOpen}
+            initialTab={skillShopInitialTab}
+            onClose={() => setSkillShopModalOpen(false)}
+          />
+        )}
+        <NpcCharactersModal
+          open={npcModalOpen && activeUniverse === 'escola'}
+          currentUserId={user?.uid ?? null}
+          currentUserDisplayName={resolvedDisplayName || (isGlobalAdmin ? 'Mestre' : 'Jogador')}
+          isGlobalAdmin={isGlobalAdmin}
+          onClose={() => setNpcModalOpen(false)}
+          onNotify={showToast}
         />
         <NotificationsModal
           open={notificationsModalOpen}

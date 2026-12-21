@@ -16,6 +16,7 @@ import {
   HomeConfigDoc,
   resetHomeConfig,
   resetPreLobbyConfig,
+  resetScreamHomeConfig,
   safeHomeBgImageUrl,
   updateHomeConfig,
 } from '../services/partyService';
@@ -28,7 +29,7 @@ import {
 import { compressImageFile } from './IconLibrary';
 import { WallpaperSceneArt } from './WallpaperSceneArt';
 
-export type HomeBgTarget = 'home' | 'prelobby';
+export type HomeBgTarget = 'home' | 'prelobby' | 'scream';
 
 interface HomeBackgroundModalProps {
   open: boolean;
@@ -87,15 +88,29 @@ export function HomeBackgroundModal({
 
   const syncFormForTarget = (nextTarget: HomeBgTarget) => {
     const mode =
-      nextTarget === 'prelobby' ? (config.preLobbyBgMode ?? 'default') : config.bgMode;
+      nextTarget === 'prelobby'
+        ? (config.preLobbyBgMode ?? 'default')
+        : nextTarget === 'scream'
+          ? (config.screamBgMode ?? 'default')
+          : config.bgMode;
     const preset =
-      nextTarget === 'prelobby' ? (config.preLobbyPresetId ?? '') : config.presetId;
+      nextTarget === 'prelobby'
+        ? (config.preLobbyPresetId ?? '')
+        : nextTarget === 'scream'
+          ? (config.screamPresetId ?? '')
+          : config.presetId;
     const image =
-      nextTarget === 'prelobby' ? (config.preLobbyBgImage ?? '') : config.bgImage;
+      nextTarget === 'prelobby'
+        ? (config.preLobbyBgImage ?? '')
+        : nextTarget === 'scream'
+          ? (config.screamBgImage ?? '')
+          : config.bgImage;
     const overlay =
       nextTarget === 'prelobby'
         ? (config.preLobbyBgOverlay ?? 48)
-        : config.bgOverlay;
+        : nextTarget === 'scream'
+          ? (config.screamBgOverlay ?? 50)
+          : config.bgOverlay;
     setError(null);
     setBgMode(mode);
     setPresetId(preset);
@@ -212,6 +227,15 @@ export function HomeBackgroundModal({
           updatedByName: adminDisplayName,
         });
         onNotify?.('Fundo do Pré-Início atualizado para todos!');
+      } else if (target === 'scream') {
+        await updateHomeConfig({
+          screamBgMode: bgMode,
+          screamPresetId: presetId,
+          screamBgImage: bgImage,
+          screamBgOverlay: bgOverlay,
+          updatedByName: adminDisplayName,
+        });
+        onNotify?.('Fundo do RPG de Scream atualizado para todos!');
       } else {
         await updateHomeConfig({
           bgMode,
@@ -241,6 +265,9 @@ export function HomeBackgroundModal({
       if (target === 'prelobby') {
         await resetPreLobbyConfig(adminDisplayName);
         onNotify?.('Fundo padrão do Pré-Início restaurado para todos!');
+      } else if (target === 'scream') {
+        await resetScreamHomeConfig(adminDisplayName);
+        onNotify?.('Fundo padrão do RPG de Scream restaurado para todos!');
       } else {
         await resetHomeConfig(adminDisplayName);
         onNotify?.('Fundo padrão restaurado para todos!');
@@ -287,12 +314,16 @@ export function HomeBackgroundModal({
               <h2 id="home-bg-modal-title" className="text-base font-bold leading-tight">
                 {target === 'prelobby'
                   ? 'Editar Pré-Início — Atualização Global'
-                  : 'Editar Início — Atualização Global'}
+                  : target === 'scream'
+                    ? 'Editar RPG de Scream — Atualização Global'
+                    : 'Editar Início — Atualização Global'}
               </h2>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                 {target === 'prelobby'
                   ? 'Todos verão este fundo ao abrir o app no Pré-Início.'
-                  : 'Todos os jogadores verão este fundo ao vivo na tela inicial.'}
+                  : target === 'scream'
+                    ? 'Todos verão este fundo ao entrar no universo de Scream.'
+                    : 'Todos os jogadores verão este fundo ao vivo na tela inicial.'}
               </p>
             </div>
           </div>
@@ -315,7 +346,7 @@ export function HomeBackgroundModal({
         <div className="p-5 space-y-4">
           {/* Target screen selector */}
           <div
-            className="grid grid-cols-2 gap-1.5 rounded-2xl p-1 border"
+            className="grid grid-cols-3 gap-1.5 rounded-2xl p-1 border"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-color)',
@@ -328,14 +359,14 @@ export function HomeBackgroundModal({
                 setTarget('prelobby');
                 syncFormForTarget('prelobby');
               }}
-              className="flex min-h-[40px] items-center justify-center rounded-xl px-3 text-xs font-bold cursor-pointer"
+              className="flex min-h-[40px] items-center justify-center rounded-xl px-2 text-xs font-bold cursor-pointer"
               style={
                 target === 'prelobby'
                   ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
                   : { color: 'var(--text-secondary)' }
               }
             >
-              Fundo do Pré-Início
+              Pré-Início
             </button>
             <button
               type="button"
@@ -344,14 +375,30 @@ export function HomeBackgroundModal({
                 setTarget('home');
                 syncFormForTarget('home');
               }}
-              className="flex min-h-[40px] items-center justify-center rounded-xl px-3 text-xs font-bold cursor-pointer"
+              className="flex min-h-[40px] items-center justify-center rounded-xl px-2 text-xs font-bold cursor-pointer"
               style={
                 target === 'home'
                   ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
                   : { color: 'var(--text-secondary)' }
               }
             >
-              Fundo da Tela Inicial
+              Início RPG
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTarget('scream');
+                syncFormForTarget('scream');
+              }}
+              className="flex min-h-[40px] items-center justify-center rounded-xl px-2 text-xs font-bold cursor-pointer"
+              style={
+                target === 'scream'
+                  ? { backgroundColor: '#dc2626', color: '#ffffff' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              RPG de Scream
             </button>
           </div>
 

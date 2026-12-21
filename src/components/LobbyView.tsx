@@ -57,6 +57,7 @@ import {
   LobbyEventKind,
   PartyPurchasedSkillDoc,
   SKILL_CHECK_SPEED_META,
+  ScreamCatalogEntry,
   SkillCheckConfigDoc,
   SkillCheckModeSetting,
   SkillCheckResultDoc,
@@ -66,6 +67,7 @@ import {
   safeProfilePhotoUrl,
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
+import { ScreamCatalogPanel } from './ScreamCatalog';
 import {
   RPG_GANGS,
   RPG_GANGS_BY_ID,
@@ -169,6 +171,7 @@ interface LobbyViewProps {
   onOpenPlayerProfile?: (uid: string, fallbackName: string) => void;
   assignedPlayerProfiles?: Record<string, UserPresenceProfile>;
   purchasedSkills?: PartyPurchasedSkillDoc[];
+  screamCatalogEntries?: ScreamCatalogEntry[];
   onPurchaseSkill?: (charId: string, skillId: string) => Promise<void>;
   onRefundSkill?: (purchaseId: string) => Promise<void>;
   onAssignCharacterGang?: (charId: string, gangId: RpgGangId | '') => Promise<void>;
@@ -193,6 +196,7 @@ function LobbyCharacterCard({
   char,
   isMine,
   isGlobalAdmin = false,
+  hideGang = false,
   assignedPlayerPhotoUrl = null,
   purchasedSkillCount = 0,
   onAdjustEconomy,
@@ -202,6 +206,7 @@ function LobbyCharacterCard({
   char: LiveLobbyCharacter;
   isMine: boolean;
   isGlobalAdmin?: boolean;
+  hideGang?: boolean;
   assignedPlayerPhotoUrl?: string | null;
   purchasedSkillCount?: number;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
@@ -615,7 +620,7 @@ function LobbyCharacterCard({
                       · {purchasedSkillCount} hab.
                     </span>
                   )}
-                  {charGang && (
+                  {!hideGang && charGang && (
                     <span
                       className="inline-flex items-center gap-1 font-sans text-[10px] font-bold truncate"
                       style={{ color: charGang.accentColor }}
@@ -640,7 +645,7 @@ function LobbyCharacterCard({
                 )}
               </div>
 
-              {isGlobalAdmin && onAssignGang && (
+              {!hideGang && isGlobalAdmin && onAssignGang && (
                 <div
                   onClick={(e) => e.stopPropagation()}
                   className="flex items-center justify-between gap-1.5 pt-0.5"
@@ -850,6 +855,7 @@ export function LobbyView({
   onOpenPlayerProfile,
   assignedPlayerProfiles = {},
   purchasedSkills = [],
+  screamCatalogEntries = [],
   onPurchaseSkill,
   onRefundSkill,
   onAssignCharacterGang,
@@ -890,7 +896,7 @@ export function LobbyView({
     personalBg,
     party.bgImage || null,
     party.bgOverlay ?? 58,
-    'cozy-campfire',
+    party.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
   );
 
   return (
@@ -2142,6 +2148,7 @@ export function LobbyView({
                     char={char}
                     isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
                     isGlobalAdmin={isGlobalAdmin}
+                    hideGang={party.universe === 'scream'}
                     assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
                     purchasedSkillCount={charSkillCount}
                     onAdjustEconomy={
@@ -2150,7 +2157,7 @@ export function LobbyView({
                         : undefined
                     }
                     onAssignGang={
-                      isGlobalAdmin && onAssignCharacterGang
+                      party.universe !== 'scream' && isGlobalAdmin && onAssignCharacterGang
                         ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
                         : undefined
                     }
@@ -2166,7 +2173,7 @@ export function LobbyView({
           )}
         </section>
 
-        {/* Fixed In-Lobby Skill Shop, Classes, Items & Gangs Section */}
+        {/* Fixed In-Lobby Skill Shop, Classes & Items (or Gangs for Escola) */}
         {(() => {
           const assignedCharacter = currentUserId
             ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
@@ -2174,21 +2181,43 @@ export function LobbyView({
           const assignedProfile = assignedCharacter?.assignedPlayerId
             ? (assignedPlayerProfiles[assignedCharacter.assignedPlayerId] ?? null)
             : null;
+          const isScreamParty = party.universe === 'scream';
           return (
-            <section aria-label="Loja de Habilidades, Classes, Itens e Gangues">
-              <EscolaBiblicaCatalogPanel
-                mode="lobby"
-                lobbyOpen={lobbyOpen}
-                isGlobalAdmin={isGlobalAdmin}
-                currentUserId={currentUserId}
-                assignedCharacter={assignedCharacter}
-                assignedPlayerProfile={assignedProfile}
-                allCharacters={characters}
-                purchasedSkills={purchasedSkills}
-                onPurchaseSkill={onPurchaseSkill}
-                onRefundSkill={onRefundSkill}
-                onAssignCharacterGang={onAssignCharacterGang}
-              />
+            <section
+              aria-label={
+                isScreamParty
+                  ? 'Loja de Habilidades, Classes e Itens de Scream'
+                  : 'Loja de Habilidades, Classes, Itens e Gangues'
+              }
+            >
+              {isScreamParty ? (
+                <ScreamCatalogPanel
+                  mode="lobby"
+                  lobbyOpen={lobbyOpen}
+                  isGlobalAdmin={isGlobalAdmin}
+                  currentUserId={currentUserId}
+                  assignedCharacter={assignedCharacter}
+                  allCharacters={characters}
+                  purchasedSkills={purchasedSkills}
+                  entries={screamCatalogEntries}
+                  onPurchaseSkill={onPurchaseSkill}
+                  onRefundSkill={onRefundSkill}
+                />
+              ) : (
+                <EscolaBiblicaCatalogPanel
+                  mode="lobby"
+                  lobbyOpen={lobbyOpen}
+                  isGlobalAdmin={isGlobalAdmin}
+                  currentUserId={currentUserId}
+                  assignedCharacter={assignedCharacter}
+                  assignedPlayerProfile={assignedProfile}
+                  allCharacters={characters}
+                  purchasedSkills={purchasedSkills}
+                  onPurchaseSkill={onPurchaseSkill}
+                  onRefundSkill={onRefundSkill}
+                  onAssignCharacterGang={onAssignCharacterGang}
+                />
+              )}
             </section>
           );
         })()}

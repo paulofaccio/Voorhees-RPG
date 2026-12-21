@@ -89,6 +89,7 @@ service cloud.firestore {
           'ambientMusic', 'screenEffect', 'lobbyOpen', 'lobbyClosedSeq',
           'sfxId', 'sfxSeq',
           'timerDurationSec', 'timerEndsAtMs', 'timerRunning', 'timerSeq',
+          'universe',
           'createdAt', 'updatedAt'
         ])
         && data.partyId == partyId && data.partyId.size() >= 4 && data.partyId.size() <= 64
@@ -98,6 +99,7 @@ service cloud.firestore {
         && data.characterName is string && data.characterName.size() <= 60
         && (!('level' in data) || (data.level is int && data.level >= 1 && data.level <= 999))
         && data.themeId in ['dark', 'medieval', 'gothic', 'school', 'slasher']
+        && (!('universe' in data) || (data.universe is string && data.universe in ['escola', 'scream']))
         && data.customAccent is string && data.customAccent.size() <= 7 && data.customAccent.matches('^(#[0-9a-fA-F]{6})?$')
         && data.condition in ['alive', 'dead', 'stunned', 'possessed', 'celestial']
         && data.possessionLevel is int && data.possessionLevel >= 0 && data.possessionLevel <= 5
@@ -395,13 +397,13 @@ service cloud.firestore {
         && data.skillId is string && data.skillId.size() >= 1 && data.skillId.size() <= 80 && data.skillId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 80
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 360
-        && data.source is string && data.source in ['shop', 'class', 'gang']
+        && data.source is string && data.source in ['shop', 'class', 'gang', 'scream_skill', 'scream_class']
         && (!('gangId' in data) || (data.gangId is string && data.gangId.size() <= 32 && data.gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
         && (data.source != 'gang' || ('gangId' in data && data.gangId in ['bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
         && data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 40
         && data.currency is string && data.currency in ['money', 'fame']
         && data.cost is int && data.cost >= 0 && data.cost <= 999
-        && (data.cost >= 1 || data.skillId == 'gang_preppies_zona_segura')
+        && (data.cost >= 1 || data.source in ['scream_skill', 'scream_class'] || data.skillId == 'gang_preppies_zona_segura')
         && data.buyerUid is string && isValidId(data.buyerUid)
         && data.createdAt is timestamp
         && data.id == data.charId + '__' + data.skillId;
@@ -636,6 +638,8 @@ service cloud.firestore {
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
           'preLobbyBgMode', 'preLobbyPresetId', 'preLobbyBgImage', 'preLobbyBgOverlay',
           'activePartyId', 'activePartyName', 'activeLobbyOpen',
+          'screamBgMode', 'screamPresetId', 'screamBgImage', 'screamBgOverlay',
+          'screamActivePartyId', 'screamActivePartyName', 'screamActiveLobbyOpen',
           'activeCidadeRoomId', 'activeCidadeOpen',
           'voorheesBio', 'voorheesSocials',
           'updatedByName', 'updatedAt'
@@ -655,6 +659,17 @@ service cloud.firestore {
         ))
         && (!('activePartyName' in data) || (data.activePartyName is string && data.activePartyName.size() <= 60))
         && (!('activeLobbyOpen' in data) || data.activeLobbyOpen is bool)
+        && (!('screamBgMode' in data) || (data.screamBgMode is string && data.screamBgMode in ['default', 'preset', 'upload', 'url']))
+        && (!('screamPresetId' in data) || (data.screamPresetId is string && data.screamPresetId.size() <= 64))
+        && (!('screamBgImage' in data) || isValidHomeBgUrl(data.screamBgImage))
+        && (!('screamBgOverlay' in data) || (data.screamBgOverlay is int && data.screamBgOverlay >= 20 && data.screamBgOverlay <= 90))
+        && (!('screamActivePartyId' in data) || (
+          data.screamActivePartyId is string
+          && data.screamActivePartyId.size() <= 64
+          && (data.screamActivePartyId.size() == 0 || isValidId(data.screamActivePartyId))
+        ))
+        && (!('screamActivePartyName' in data) || (data.screamActivePartyName is string && data.screamActivePartyName.size() <= 60))
+        && (!('screamActiveLobbyOpen' in data) || data.screamActiveLobbyOpen is bool)
         && (!('activeCidadeRoomId' in data) || (
           data.activeCidadeRoomId is string
           && data.activeCidadeRoomId.size() <= 64
@@ -664,6 +679,62 @@ service cloud.firestore {
         && (!('voorheesBio' in data) || (data.voorheesBio is string && data.voorheesBio.size() <= 500))
         && (!('voorheesSocials' in data) || isValidVoorheesSocialList(data.voorheesSocials))
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: ScreamCatalogEntry
+    function isValidScreamCatalogEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'kind', 'name', 'subtitle', 'description', 'currency', 'cost',
+          'attributes', 'passive', 'weakness',
+          'exclusiveSkillName', 'exclusiveSkillDesc', 'exclusiveSkillCurrency', 'exclusiveSkillCost',
+          'imageUrl', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'kind', 'name', 'subtitle', 'description', 'currency', 'cost',
+          'attributes', 'passive', 'weakness',
+          'exclusiveSkillName', 'exclusiveSkillDesc', 'exclusiveSkillCurrency', 'exclusiveSkillCost',
+          'imageUrl', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.kind is string && data.kind in ['skill', 'class', 'item']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.subtitle is string && data.subtitle.size() <= 80
+        && data.description is string && data.description.size() <= 600
+        && data.currency is string && data.currency in ['money', 'fame']
+        && data.cost is int && data.cost >= 0 && data.cost <= 999
+        && data.attributes is string && data.attributes.size() <= 240
+        && data.passive is string && data.passive.size() <= 360
+        && data.weakness is string && data.weakness.size() <= 360
+        && data.exclusiveSkillName is string && data.exclusiveSkillName.size() <= 80
+        && data.exclusiveSkillDesc is string && data.exclusiveSkillDesc.size() <= 360
+        && data.exclusiveSkillCurrency is string && data.exclusiveSkillCurrency in ['money', 'fame']
+        && data.exclusiveSkillCost is int && data.exclusiveSkillCost >= 0 && data.exclusiveSkillCost <= 999
+        && isValidHomeBgUrl(data.imageUrl)
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: NpcProfile (shared portrait editable by Admin)
+    function isValidNpcProfile(data, npcId) {
+      return data.keys().hasAll(['npcId', 'photoUrl', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['npcId', 'photoUrl', 'updatedByUid', 'updatedAt'])
+        && data.npcId is string && data.npcId == npcId && isValidId(data.npcId)
+        && isValidNotificationImage(data.photoUrl)
+        && data.updatedByUid is string && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: NpcRelationship (per-user 1-10 meter + brief status)
+    function isValidNpcRelationship(data, uid, npcId) {
+      return data.keys().hasAll(['npcId', 'targetUid', 'level', 'status', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['npcId', 'targetUid', 'level', 'status', 'updatedByUid', 'updatedAt'])
+        && data.npcId is string && data.npcId == npcId && isValidId(data.npcId)
+        && data.targetUid is string && data.targetUid == uid && isValidId(data.targetUid)
+        && data.level is int && data.level >= 1 && data.level <= 10
+        && data.status is string && data.status.size() <= 32
+        && data.updatedByUid is string && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
 
@@ -1417,7 +1488,7 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if isSignedIn() && isValidId(uid);
-      allow list: if false;
+      allow list: if isAdmin();
 
       allow create: if isSignedIn()
         && isValidId(uid)
@@ -1443,6 +1514,36 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(uid)
         && uid == request.auth.uid;
+
+      match /npcRelationships/{npcId} {
+        allow get: if isSignedIn()
+          && isValidId(uid)
+          && isValidId(npcId)
+          && (request.auth.uid == uid || isAdmin());
+        allow list: if isSignedIn()
+          && isValidId(uid)
+          && (request.auth.uid == uid || isAdmin());
+
+        allow create: if isAdmin()
+          && isValidId(uid)
+          && isValidId(npcId)
+          && isValidNpcRelationship(incoming(), uid, npcId)
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+
+        allow update: if isAdmin()
+          && isValidId(uid)
+          && isValidId(npcId)
+          && isValidNpcRelationship(incoming(), uid, npcId)
+          && incoming().npcId == existing().npcId
+          && incoming().targetUid == existing().targetUid
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin()
+          && isValidId(uid)
+          && isValidId(npcId);
+      }
     }
 
     match /friendCodes/{code} {
@@ -1613,6 +1714,46 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && docId == 'home';
+    }
+
+    match /screamCatalog/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin()
+        && isValidId(entryId)
+        && isValidScreamCatalogEntry(incoming(), entryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(entryId)
+        && isValidScreamCatalogEntry(incoming(), entryId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    match /npcProfiles/{npcId} {
+      allow get: if isSignedIn() && isValidId(npcId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin()
+        && isValidId(npcId)
+        && isValidNpcProfile(incoming(), npcId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(npcId)
+        && isValidNpcProfile(incoming(), npcId)
+        && incoming().npcId == existing().npcId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(npcId);
     }
 
     match /globalChat/{messageId} {

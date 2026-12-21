@@ -4,17 +4,18 @@ import {
   Bell,
   BookOpen,
   ChevronRight,
+  Compass,
   Image as ImageIcon,
   ImagePlus,
   LogIn,
   MessageCircle,
-  Moon,
   Pencil,
   Radio,
   ScrollText,
   Settings,
   Share2,
   ShieldCheck,
+  Skull,
   SlidersHorizontal,
   Sparkles,
   StopCircle,
@@ -28,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  RpgUniverse,
   UserPresenceProfile,
   safeHexColorOptional,
   safeProfilePhotoUrl,
@@ -72,12 +74,17 @@ interface HomeHubViewProps {
   onOpenAccount?: () => void;
   onSignIn: () => void;
   onSignOut: () => void;
-  activeCidadeRoomId?: string;
-  activeCidadeOpen?: boolean;
   onOpenCidadeDorme?: (roomId?: string | null) => void;
   onOpenVoorhees?: () => void;
   onOpenSkillShop?: (initialTab?: 'shop' | 'classes' | 'items' | 'gangs') => void;
+  onOpenCharacters?: () => void;
   onBackToPreLobby?: () => void;
+  universe?: RpgUniverse;
+  screamCounts?: {
+    skills: number;
+    classes: number;
+    items: number;
+  };
 }
 
 export function HomeHubView({
@@ -116,13 +123,15 @@ export function HomeHubView({
   onOpenAccount,
   onSignIn,
   onSignOut,
-  activeCidadeRoomId = '',
-  activeCidadeOpen = false,
   onOpenCidadeDorme,
   onOpenVoorhees,
   onOpenSkillShop,
+  onOpenCharacters,
   onBackToPreLobby,
+  universe = 'escola',
+  screamCounts,
 }: HomeHubViewProps) {
+  const isScream = universe === 'scream';
   const [codeDraft, setCodeDraft] = useState('');
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const personalizeRef = useRef<HTMLDivElement | null>(null);
@@ -224,7 +233,7 @@ export function HomeHubView({
                 className="hidden sm:inline-block text-xs font-semibold tracking-wide truncate"
                 style={{ color: 'var(--theme-text-muted)' }}
               >
-                CENTRAL DE RPG&apos;S
+                {isScream ? 'RPG DE SCREAM' : 'ESCOLA BÍBLICA DE FÉRIAS'}
               </span>
             )}
           </div>
@@ -422,19 +431,56 @@ export function HomeHubView({
         </div>
       </nav>
 
+      {/* Floating "Personagens" Bubble (Top-Right inside Escola Bíblica Home) */}
+      {!isScream && onOpenCharacters && (
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.unlock();
+            onOpenCharacters();
+          }}
+          aria-label="Abrir lista de personagens e relacionamentos"
+          className="touch-btn fixed right-3 top-[72px] sm:right-6 z-20 flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/60 px-4 text-xs font-extrabold uppercase tracking-wider text-amber-100 shadow-2xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98]"
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(245, 158, 11, 0.34) 0%, rgba(18, 22, 32, 0.92) 70%)',
+          }}
+        >
+          <Users className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+          <span>Personagens</span>
+        </button>
+      )}
+
       {/* Main Content Stack */}
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8">
         <div className="space-y-5">
-          {/* Hero Title: CENTRAL DE RPG'S / por Voorhees_S2 */}
-          <header className="pt-2 pb-1 text-center space-y-1">
+          {/* Hero Title */}
+          <header
+            className={
+              !isScream && onOpenCharacters
+                ? 'pt-12 sm:pt-4 pb-1 text-center space-y-1'
+                : 'pt-2 pb-1 text-center space-y-1'
+            }
+          >
+            {isScream ? (
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-red-400">
+                <Skull className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Universo Slasher · Woodsboro
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-300">
+                <Compass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Universo Escolar · Campanha Principal
+              </div>
+            )}
             <h1 className="theme-heading text-3xl sm:text-5xl font-extrabold tracking-wide leading-none">
-              CENTRAL DE RPG&apos;S
+              {isScream ? 'RPG DE SCREAM' : 'RPG - ESCOLA BÍBLICA DE FÉRIAS'}
             </h1>
             <p
               className="text-xs sm:text-sm font-medium tracking-wider"
               style={{ color: 'var(--theme-text-muted)' }}
             >
-              por Voorhees_S2
+              {isScream ? 'Mesa separada · por Voorhees_S2' : 'por Voorhees_S2'}
             </p>
           </header>
 
@@ -553,7 +599,7 @@ export function HomeHubView({
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="theme-heading text-xl sm:text-2xl font-bold">
-                    Sessão de RPG
+                    {isScream ? 'Sessão de Scream' : 'Sessão de RPG'}
                   </h2>
                   <span
                     className="text-xs font-semibold"
@@ -732,159 +778,162 @@ export function HomeHubView({
             )}
           </section>
 
-          {/* 2.5 ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES & CLASSES */}
+          {/* 2.5 Universe Catalog & Shop */}
           {onOpenSkillShop && (
             <section
-              aria-label="ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES"
+              aria-label={
+                isScream
+                  ? 'RPG DE SCREAM - CATÁLOGO & LOJA'
+                  : 'ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES'
+              }
               className="theme-card p-5 space-y-3.5"
+              style={
+                isScream
+                  ? { borderColor: 'rgba(220, 38, 38, 0.45)' }
+                  : undefined
+              }
             >
               <div className="flex items-start gap-3.5 min-w-0">
                 <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/40 bg-amber-500/15 text-amber-300"
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border ${
+                    isScream
+                      ? 'border-red-500/45 bg-red-600/20 text-red-300'
+                      : 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                  }`}
                 >
-                  <Store className="h-5 w-5" aria-hidden="true" />
+                  {isScream ? (
+                    <Skull className="h-5 w-5" aria-hidden="true" />
+                  ) : (
+                    <Store className="h-5 w-5" aria-hidden="true" />
+                  )}
                 </span>
                 <div className="min-w-0 flex-1">
                   <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
-                    ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES
+                    {isScream
+                      ? 'RPG DE SCREAM - CATÁLOGO & LOJA'
+                      : 'ESCOLA BÍBLICA DE FÉRIAS RPG - LOJA DE HABILIDADES'}
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
-                    Consulte todas as 48 habilidades da loja ($ e ★), as 5 classes jogáveis, as 8 gangues e a lista completa de itens antes ou durante a sessão. As compras são feitas no lobby aberto.
+                    {isScream
+                      ? isGlobalAdmin
+                        ? 'Adicione e gerencie habilidades, classes e itens com foto para o universo Scream (sem gangues). As compras são feitas no lobby aberto.'
+                        : 'Consulte as habilidades, classes e itens visuais cadastrados pelo Mestre para o universo Scream. As compras são feitas no lobby aberto.'
+                      : 'Consulte todas as 48 habilidades da loja ($ e ★), as 5 classes jogáveis, as 8 gangues e a lista completa de itens antes ou durante a sessão. As compras são feitas no lobby aberto.'}
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    onOpenSkillShop('shop');
-                  }}
-                  className="touch-btn theme-btn-primary flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
-                >
-                  <Store className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Habilidades (48)</span>
-                </button>
+              {isScream ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('shop');
+                    }}
+                    className="touch-btn theme-btn-primary flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <Store className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Habilidades ({screamCounts?.skills ?? 0})
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    onOpenSkillShop('classes');
-                  }}
-                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
-                >
-                  <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Classes (5)</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('classes');
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Classes ({screamCounts?.classes ?? 0})
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    onOpenSkillShop('items');
-                  }}
-                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
-                >
-                  <ScrollText className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Itens (7)</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('items');
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <ScrollText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      Itens ({screamCounts?.items ?? 0})
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('shop');
+                    }}
+                    className="touch-btn theme-btn-primary flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <Store className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Habilidades (48)</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    onOpenSkillShop('gangs');
-                  }}
-                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
-                >
-                  <Swords className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="truncate">Gangues (8)</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('classes');
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Classes (5)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('items');
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <ScrollText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Itens (7)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenSkillShop('gangs');
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs sm:text-sm font-bold"
+                  >
+                    <Swords className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Gangues (8)</span>
+                  </button>
+                </div>
+              )}
             </section>
           )}
 
-          {/* 3. Text Divider: Outros jogos */}
-          <div className="flex items-center gap-3 py-1" role="separator" aria-label="Outros jogos">
+          {/* 3. Text Divider: Sobre o criador */}
+          <div className="flex items-center gap-3 py-1" role="separator" aria-label="Sobre o criador">
             <div className="h-px flex-1" style={{ backgroundColor: 'var(--theme-divider)' }} />
             <span
               className="text-xs font-bold uppercase tracking-widest"
               style={{ color: 'var(--theme-text-muted)' }}
             >
-              Outros jogos
+              Sobre o criador
             </span>
             <div className="h-px flex-1" style={{ backgroundColor: 'var(--theme-divider)' }} />
           </div>
 
-          {/* 4. Cidade Dorme */}
-          {onOpenCidadeDorme && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.unlock();
-                onOpenCidadeDorme();
-              }}
-              className="touch-btn theme-card group w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 text-left transition-all hover:border-indigo-400/70 active:scale-[0.99]"
-              style={{
-                borderColor:
-                  activeCidadeRoomId && activeCidadeOpen
-                    ? 'rgba(129, 140, 248, 0.55)'
-                    : undefined,
-              }}
-            >
-              <div className="flex items-start sm:items-center gap-4 min-w-0">
-                <span
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-indigo-400/35"
-                  style={{
-                    backgroundColor: 'rgba(79, 70, 229, 0.22)',
-                    color: '#c7d2fe',
-                  }}
-                >
-                  <Moon className="h-6 w-6" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="theme-heading text-lg font-bold">
-                      Cidade Dorme
-                    </h2>
-                    <span
-                      className="text-xs font-semibold"
-                      style={{
-                        color:
-                          activeCidadeRoomId && activeCidadeOpen
-                            ? '#6ee7b7'
-                            : '#c7d2fe',
-                      }}
-                    >
-                      ·{' '}
-                      {activeCidadeRoomId && activeCidadeOpen
-                        ? `Sala Aberta · ${activeCidadeRoomId}`
-                        : 'Edição Guerra Civil'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
-                    {activeCidadeRoomId && activeCidadeOpen
-                      ? 'A partida está aberta pelo Mestre! Entre para receber seu papel secreto, enfrentar climas e votar.'
-                      : isGlobalAdmin
-                        ? 'Crie uma sala de Cidade Dorme, edite papéis personalizados, escolha climas e controle as fases.'
-                        : 'Modo social Máfia vs Civis vs Bobo com 14 papéis, climas animados e chat secreto.'}
-                  </p>
-                </div>
-              </div>
-
-              <span className="theme-btn-primary inline-flex min-h-[44px] shrink-0 items-center justify-center px-4 text-xs font-bold whitespace-nowrap">
-                {activeCidadeRoomId && activeCidadeOpen
-                  ? 'Entrar na Partida'
-                  : isGlobalAdmin
-                    ? 'Abrir Cidade Dorme'
-                    : 'Acessar Sala'}
-              </span>
-            </button>
-          )}
-
-          {/* 5. Conheça Voorhees */}
+          {/* 4. Conheça Voorhees */}
           {onOpenVoorhees && (
             <button
               type="button"
