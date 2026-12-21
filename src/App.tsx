@@ -65,8 +65,10 @@ import {
 import {
   DEFAULT_HOME_CONFIG,
   DEFAULT_SKILL_CHECK_CONFIG,
+  DUEL_KIND_LABELS,
   DiceRollResultDoc,
   DirectChatDoc,
+  DuelKind,
   FriendRequestDoc,
   GlobalChatMessageDoc,
   GlobalNotificationDoc,
@@ -92,10 +94,13 @@ import {
   acceptFriendRequest,
   broadcastOwnerDiceRoll,
   buildLivePartyInviteLink,
+  clearDiceRollResults,
+  clearSkillCheckResults,
   closeLobbySession,
   createGlobalNotification,
   createLiveParty,
   createPartyNotification,
+  deleteDiceRollResult,
   deleteFriendRequest,
   deleteGlobalChatMessage,
   deleteGlobalNotification,
@@ -105,6 +110,7 @@ import {
   deleteRemoteItem,
   deleteRemoteLobbyCharacter,
   deleteRemoteSpell,
+  deleteSkillCheckResult,
   endDiceTurn,
   fetchUserProfilesByIds,
   findMyOwnedParties,
@@ -112,6 +118,7 @@ import {
   getOrCreateDirectChat,
   grantDiceTurn,
   incrementTugDuelTaps,
+  isCompetitionDuelMode,
   livePartyToCharacterState,
   parseLivePartyIdFromHash,
   publishHomeActiveParty,
@@ -211,7 +218,11 @@ import {
 import { FriendsModal } from './components/FriendsModal';
 import { AccountProfileModal } from './components/AccountProfileModal';
 import { PlayerProfileModal } from './components/PlayerProfileModal';
-import { HomeBackgroundModal } from './components/HomeBackgroundModal';
+import {
+  HomeBackgroundModal,
+  HomeBgTarget,
+} from './components/HomeBackgroundModal';
+import { PreLobbyView } from './components/PreLobbyView';
 import { VoorheesModal } from './components/VoorheesModal';
 import {
   CatalogMainTab,
@@ -390,6 +401,52 @@ function resolveHomeHubBackground(
   );
 }
 
+function resolvePreLobbyBackground(
+  homeConfig: HomeConfigDoc,
+  personalBg: PersonalBackgroundSettings,
+): EffectiveBackground {
+  if (homeConfig.preLobbyBgMode === 'preset' && homeConfig.preLobbyPresetId) {
+    const preset = getBackgroundPresetById(homeConfig.preLobbyPresetId);
+    if (preset) {
+      return {
+        imageUrl: preset.imageUrl,
+        imageFilter: preset.imageFilter,
+        sceneBackdrop: preset.sceneBackdrop ?? null,
+        overlay: homeConfig.preLobbyBgOverlay ?? 48,
+        effect:
+          personalBg.effect !== 'none'
+            ? personalBg.effect
+            : preset.defaultEffect,
+        label: preset.title,
+      };
+    }
+  }
+  if (
+    (homeConfig.preLobbyBgMode === 'upload' || homeConfig.preLobbyBgMode === 'url') &&
+    homeConfig.preLobbyBgImage
+  ) {
+    return {
+      imageUrl: homeConfig.preLobbyBgImage,
+      sceneBackdrop: null,
+      overlay: homeConfig.preLobbyBgOverlay ?? 48,
+      effect: personalBg.effect,
+      label: 'Fundo global do Pré-Início',
+    };
+  }
+  const defaultPreset = getBackgroundPresetById('cozy-campfire');
+  return {
+    imageUrl: defaultPreset?.imageUrl ?? null,
+    imageFilter: defaultPreset?.imageFilter,
+    sceneBackdrop: defaultPreset?.sceneBackdrop ?? null,
+    overlay: homeConfig.preLobbyBgOverlay ?? 48,
+    effect:
+      personalBg.effect !== 'none'
+        ? personalBg.effect
+        : (defaultPreset?.defaultEffect ?? 'embers'),
+    label: defaultPreset?.title ?? 'Fogueira do Acampamento',
+  };
+}
+
 export default function App() {
   const [roster, setRoster] = useState<LobbyRosterEntry[]>(() =>
     loadInitialRoster(),
@@ -532,10 +589,12 @@ export default function App() {
   const [cidadeRoomId, setCidadeRoomId] = useState<string | null>(() =>
     parseCidadeRoomIdFromHash(),
   );
-  const [appScreen, setAppScreen] = useState<'sheet' | 'home' | 'chats' | 'cidade'>(() =>
-    parseCidadeRoomIdFromHash() ? 'cidade' : 'home',
+  const [appScreen, setAppScreen] = useState<'prelobby' | 'sheet' | 'home' | 'chats' | 'cidade'>(() =>
+    parseCidadeRoomIdFromHash() ? 'cidade' : 'prelobby',
   );
-  const [viewerScreen, setViewerScreen] = useState<'home' | 'lobby' | 'chats' | 'cidade'>('home');
+  const [viewerScreen, setViewerScreen] = useState<'prelobby' | 'home' | 'lobby' | 'chats' | 'cidade'>(() =>
+    parseCidadeRoomIdFromHash() ? 'cidade' : 'prelobby',
+  );
   const [personalBg, setPersonalBg] = useState<PersonalBackgroundSettings>(() =>
     loadPersonalBackground(),
   );
@@ -587,6 +646,7 @@ export default function App() {
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [homeBgModalOpen, setHomeBgModalOpen] = useState(false);
+  const [homeBgModalTarget, setHomeBgModalTarget] = useState<HomeBgTarget>('home');
   const [homeChatsDrawerOpen, setHomeChatsDrawerOpen] = useState(false);
   const [homeChatsDrawerTab, setHomeChatsDrawerTab] =
     useState<HomeChatsDrawerTab>('global');
@@ -795,12 +855,12 @@ export default function App() {
     soundEngine.setPreferences(soundPrefs);
   }, [soundPrefs]);
 
-  // Reset viewer start screen to Home whenever switching invite links
+  // Keep initial Pré-Início entry unless user joins a party while already inside
   useEffect(() => {
-    if (watchPartyId) {
-      setViewerScreen('home');
+    if (watchPartyId && !user) {
+      setViewerScreen('prelobby');
     }
-  }, [watchPartyId]);
+  }, [watchPartyId, user]);
 
   // Ensure non-admins cannot retain owner state or remain on editable sheet/preview screens
   useEffect(() => {
@@ -2593,6 +2653,10 @@ export default function App() {
     }
     await signOutUser();
     setViewers([]);
+    setPreviewLobby(false);
+    setPreviewViewer(false);
+    setAppScreen('prelobby');
+    setViewerScreen('prelobby');
     showToast('Sessão encerrada.');
   };
 
@@ -2798,14 +2862,18 @@ export default function App() {
     speed?: SkillCheckSpeed,
   ) => {
     const usedSpeed = speed ?? skillCheckConfig.speed ?? 'normal';
-    if (mode === 'tug') {
+    if (isCompetitionDuelMode(mode)) {
       localSkillCheckKeyRef.current += 1;
-      const durationMs = SKILL_CHECK_SPEED_META[usedSpeed].tugDurationMs;
+      const durationMs =
+        mode === 'tug'
+          ? SKILL_CHECK_SPEED_META[usedSpeed].tugDurationMs
+          : SKILL_CHECK_SPEED_META[usedSpeed].competitionDurationMs;
       setActiveTugDuel({
         partyId: effectivePartyId || 'local',
         seq: localSkillCheckKeyRef.current,
+        duelKind: mode,
         speed: usedSpeed,
-        prompt: prompt.trim() || 'Cabo de Guerra!',
+        prompt: prompt.trim() || `${DUEL_KIND_LABELS[mode]}!`,
         playerAUid: user?.uid || 'gm_test',
         playerAName: resolvedDisplayName || 'Você',
         playerBUid: 'bot_rival',
@@ -2874,6 +2942,7 @@ export default function App() {
   };
 
   const handleTriggerTugDuel = async (duel: {
+    duelKind?: DuelKind;
     playerAUid: string;
     playerAName: string;
     playerBUid: string;
@@ -2881,26 +2950,29 @@ export default function App() {
     speed: SkillCheckSpeed;
     prompt: string;
   }) => {
+    const duelKind: DuelKind = duel.duelKind ?? 'tug';
+    const duelLabel = DUEL_KIND_LABELS[duelKind];
     if (!isGlobalAdmin) {
-      showToast('Apenas a conta administradora pode iniciar o Cabo de Guerra.');
+      showToast(`Apenas a conta administradora pode iniciar ${duelLabel}.`);
       return;
     }
     if (!effectivePartyId) {
-      handleTestSkillCheck('tug', duel.prompt, duel.speed);
-      showToast('Teste local de Cabo de Guerra iniciado!');
+      handleTestSkillCheck(duelKind, duel.prompt, duel.speed);
+      showToast(`Teste local de ${duelLabel} iniciado!`);
       return;
     }
     try {
       await triggerLiveTugDuel(effectivePartyId, {
         ...duel,
+        duelKind,
         prevSeq: Math.max(liveTugDuel?.seq ?? 0, skillCheckConfig.seq),
       });
-      showToast(`Cabo de Guerra (${SKILL_CHECK_SPEED_META[duel.speed].shortLabel}) iniciado!`);
+      showToast(`${duelLabel} (${SKILL_CHECK_SPEED_META[duel.speed].shortLabel}) iniciado!`);
     } catch (err) {
       showToast(
         err instanceof Error
           ? err.message
-          : 'Não foi possível iniciar o Cabo de Guerra agora.',
+          : `Não foi possível iniciar ${duelLabel} agora.`,
       );
     }
   };
@@ -2912,16 +2984,18 @@ export default function App() {
 
   const handleResolveTugDuelParticipant = (res: {
     seq: number;
+    duelKind: DuelKind;
     speed: SkillCheckSpeed;
     passed: boolean;
     isTie?: boolean;
     reactionMs: number;
     isLocalTest?: boolean;
   }) => {
+    const label = DUEL_KIND_LABELS[res.duelKind] || 'Duelo';
     if (!res.isLocalTest && !res.isTie && effectivePartyId && res.seq > 0 && user) {
       void submitSkillCheckResult(effectivePartyId, {
         seq: res.seq,
-        mode: 'tug',
+        mode: res.duelKind,
         speed: res.speed,
         passed: res.passed,
         reactionMs: res.reactionMs,
@@ -2936,10 +3010,10 @@ export default function App() {
     }
     showToast(
       res.isTie
-        ? 'Empate no Cabo de Guerra!'
+        ? `Empate em ${label}!`
         : res.passed
-          ? 'Você venceu o Cabo de Guerra!'
-          : 'Você perdeu no Cabo de Guerra!',
+          ? `Você venceu em ${label}!`
+          : `Você perdeu em ${label}!`,
     );
   };
 
@@ -2969,6 +3043,63 @@ export default function App() {
         ? 'Você acertou a Skill Check!'
         : 'Você errou a Skill Check!',
     );
+  };
+
+  // GM-only history deletion handlers
+  const handleDeleteSkillCheckResult = async (resultId: string) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode apagar resultados.');
+      return;
+    }
+    if (!effectivePartyId) return;
+    try {
+      await deleteSkillCheckResult(effectivePartyId, resultId);
+      showToast('Resultado de Skill Check apagado.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível apagar o resultado.');
+    }
+  };
+
+  const handleClearSkillCheckResults = async () => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode limpar o histórico.');
+      return;
+    }
+    if (!effectivePartyId) return;
+    try {
+      await clearSkillCheckResults(effectivePartyId);
+      showToast('Histórico de Skill Checks limpo!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível limpar os resultados.');
+    }
+  };
+
+  const handleDeleteDiceRollResult = async (resultId: string) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode apagar rolagens.');
+      return;
+    }
+    if (!effectivePartyId) return;
+    try {
+      await deleteDiceRollResult(effectivePartyId, resultId);
+      showToast('Rolagem de dado apagada.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível apagar a rolagem.');
+    }
+  };
+
+  const handleClearDiceRollResults = async () => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode limpar o histórico.');
+      return;
+    }
+    if (!effectivePartyId) return;
+    try {
+      await clearDiceRollResults(effectivePartyId);
+      showToast('Histórico de dados limpo!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Não foi possível limpar o histórico.');
+    }
   };
 
   const handleCreateLiveParty = async (partyName: string) => {
@@ -3149,6 +3280,8 @@ export default function App() {
     setSharedSnapshot(null);
     setViewerJoined(false);
     setViewerInspectChar(null);
+    setViewerScreen('home');
+    setAppScreen('home');
   };
 
   const handleViewerConfirmPresence = async () => {
@@ -3900,6 +4033,89 @@ export default function App() {
     );
   }
 
+  // Pré-Início (Pre-Lobby Gateway: Login -> Enter RPG World + Locked Next RPG)
+  const isOnPreLobby =
+    !previewLobby &&
+    !previewViewer &&
+    !viewerInspectChar &&
+    !isLegacyReadOnly &&
+    (!isLiveViewerMode ? appScreen === 'prelobby' : viewerScreen === 'prelobby');
+
+  if (isOnPreLobby) {
+    const preLobbyBg = resolvePreLobbyBackground(homeConfig, personalBg);
+    return (
+      <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
+        <AnimatedBackground
+          imageUrl={preLobbyBg.imageUrl}
+          imageFilter={preLobbyBg.imageFilter}
+          sceneBackdrop={preLobbyBg.sceneBackdrop}
+          overlay={preLobbyBg.overlay}
+          effect={preLobbyBg.effect}
+          bgBlur={personalBg.bgBlur}
+          bgBrightness={personalBg.bgBrightness}
+          intensity={personalBg.animationIntensity}
+        />
+        <AmbientRainOverlay
+          rainActive={effectiveRain}
+          lightningFlashKey={lightningFlashKey}
+          warmFlashKey={warmFlashKey}
+          jumpscareFlashKey={jumpscareFlashKey}
+          screenEffect={effectiveScreenEffect}
+        />
+        <PreLobbyView
+          user={user}
+          authReady={authReady}
+          userDisplayName={resolvedDisplayName}
+          userPhotoUrl={resolvedPhotoUrl}
+          userProfile={userProfile}
+          isGlobalAdmin={isGlobalAdmin}
+          onEnterWorld={() => {
+            setAppScreen('home');
+            setViewerScreen('home');
+          }}
+          onOpenAccount={() => setAccountModalOpen(true)}
+          onSignOut={() => void handleSignOut()}
+          onEditPreLobbyBg={
+            isGlobalAdmin
+              ? () => {
+                  setHomeBgModalTarget('prelobby');
+                  setHomeBgModalOpen(true);
+                }
+              : undefined
+          }
+          onNotify={showToast}
+        />
+        <AccountProfileModal
+          open={accountModalOpen}
+          user={user}
+          isGlobalAdmin={isGlobalAdmin}
+          userProfile={userProfile}
+          onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <HomeBackgroundModal
+          open={homeBgModalOpen}
+          config={homeConfig}
+          adminDisplayName={resolvedDisplayName || 'Admin'}
+          initialTab="upload"
+          initialTarget={homeBgModalTarget}
+          onClose={() => setHomeBgModalOpen(false)}
+          onNotify={showToast}
+        />
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="animate-sheet-up theme-card pointer-events-none fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 px-4 py-2.5 text-sm font-medium whitespace-nowrap"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   // Single-card unified read-only consultation view OR Lobby view (live viewers, legacy link, or owner preview)
   if (isLiveViewerMode && watchedParty) {
     const watchedLobbyOpen = watchedParty.lobbyOpen !== false;
@@ -4120,9 +4336,18 @@ export default function App() {
             onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
             onOpenBackground={() => openPersonalModal('bg')}
             onOpenEditHomeBackground={
-              isGlobalAdmin ? () => setHomeBgModalOpen(true) : undefined
+              isGlobalAdmin
+                ? () => {
+                    setHomeBgModalTarget('home');
+                    setHomeBgModalOpen(true);
+                  }
+                : undefined
             }
             onOpenFonts={() => openPersonalModal('font')}
+            onBackToPreLobby={() => {
+              setAppScreen('prelobby');
+              setViewerScreen('prelobby');
+            }}
             onOpenNotifications={handleOpenNotifications}
             onEnterLobby={() => {
               if (!watchedLobbyOpen) {
@@ -4243,6 +4468,7 @@ export default function App() {
             config={homeConfig}
             adminDisplayName={resolvedDisplayName || 'Admin'}
             initialTab="upload"
+            initialTarget={homeBgModalTarget}
             onClose={() => setHomeBgModalOpen(false)}
             onNotify={showToast}
           />
@@ -4551,6 +4777,18 @@ export default function App() {
             isGlobalAdmin ? handleTriggerTugDuel : undefined
           }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+          onDeleteSkillCheckResult={
+            isGlobalAdmin ? handleDeleteSkillCheckResult : undefined
+          }
+          onClearSkillCheckResults={
+            isGlobalAdmin ? handleClearSkillCheckResults : undefined
+          }
+          onDeleteDiceRollResult={
+            isGlobalAdmin ? handleDeleteDiceRollResult : undefined
+          }
+          onClearDiceRollResults={
+            isGlobalAdmin ? handleClearDiceRollResults : undefined
+          }
           onGrantDiceTurn={isGlobalAdmin ? (v) => void handleGrantDiceTurn(v) : undefined}
           onEndDiceTurn={
             isGlobalAdmin
@@ -4840,6 +5078,18 @@ export default function App() {
             isGlobalAdmin ? handleTriggerTugDuel : undefined
           }
           onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+          onDeleteSkillCheckResult={
+            isGlobalAdmin ? handleDeleteSkillCheckResult : undefined
+          }
+          onClearSkillCheckResults={
+            isGlobalAdmin ? handleClearSkillCheckResults : undefined
+          }
+          onDeleteDiceRollResult={
+            isGlobalAdmin ? handleDeleteDiceRollResult : undefined
+          }
+          onClearDiceRollResults={
+            isGlobalAdmin ? handleClearDiceRollResults : undefined
+          }
           onGrantDiceTurn={
             isGlobalAdmin ? (v) => void handleGrantDiceTurn(v) : undefined
           }
@@ -5235,9 +5485,18 @@ export default function App() {
           onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
           onOpenBackground={() => openPersonalModal('bg')}
           onOpenEditHomeBackground={
-            isGlobalAdmin ? () => setHomeBgModalOpen(true) : undefined
+            isGlobalAdmin
+              ? () => {
+                  setHomeBgModalTarget('home');
+                  setHomeBgModalOpen(true);
+                }
+              : undefined
           }
           onOpenFonts={() => openPersonalModal('font')}
+          onBackToPreLobby={() => {
+            setAppScreen('prelobby');
+            setViewerScreen('prelobby');
+          }}
           onOpenNotifications={handleOpenNotifications}
           onEnterLobby={() => {
             if (isGlobalAdmin) {
@@ -5376,6 +5635,7 @@ export default function App() {
           config={homeConfig}
           adminDisplayName={resolvedDisplayName || 'Admin'}
           initialTab="upload"
+          initialTarget={homeBgModalTarget}
           onClose={() => setHomeBgModalOpen(false)}
           onNotify={showToast}
         />
@@ -5919,6 +6179,18 @@ export default function App() {
                 isGlobalAdmin ? handleTriggerTugDuel : undefined
               }
               onTestSkillCheck={isGlobalAdmin ? handleTestSkillCheck : undefined}
+              onDeleteSkillCheckResult={
+                isGlobalAdmin ? handleDeleteSkillCheckResult : undefined
+              }
+              onClearSkillCheckResults={
+                isGlobalAdmin ? handleClearSkillCheckResults : undefined
+              }
+              onDeleteDiceRollResult={
+                isGlobalAdmin ? handleDeleteDiceRollResult : undefined
+              }
+              onClearDiceRollResults={
+                isGlobalAdmin ? handleClearDiceRollResults : undefined
+              }
               onOpenLobbyPreview={() => setPreviewLobby(true)}
               onInvitePlayers={() => void handleInvitePlayers()}
               onOpenPartyModal={() => setPartyModalOpen(true)}

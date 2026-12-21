@@ -971,6 +971,19 @@
           "maxLength": 380000
         },
         "bgOverlay": { "type": "integer" },
+        "preLobbyBgMode": {
+          "type": "string",
+          "enum": ["default", "preset", "upload", "url"]
+        },
+        "preLobbyPresetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "preLobbyBgImage": {
+          "type": "string",
+          "maxLength": 380000
+        },
+        "preLobbyBgOverlay": { "type": "integer" },
         "activePartyId": {
           "type": "string",
           "maxLength": 64,
@@ -1202,11 +1215,11 @@
         "enabled": { "type": "boolean" },
         "mode": {
           "type": "string",
-          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug", "random"]
+          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug", "targets", "precision", "sequence", "random"]
         },
         "activeMode": {
           "type": "string",
-          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug"]
+          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug", "targets", "precision", "sequence"]
         },
         "targetUid": {
           "type": "string",
@@ -1278,7 +1291,7 @@
         "seq": { "type": "integer" },
         "mode": {
           "type": "string",
-          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug"]
+          "enum": ["needle", "tap", "shrink", "mash", "pressure", "tug", "targets", "precision", "sequence"]
         },
         "speed": {
           "type": "string",
@@ -1315,6 +1328,10 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "seq": { "type": "integer" },
+        "duelKind": {
+          "type": "string",
+          "enum": ["tug", "targets", "precision", "sequence"]
+        },
         "speed": {
           "type": "string",
           "enum": ["normal", "fast", "extreme"]

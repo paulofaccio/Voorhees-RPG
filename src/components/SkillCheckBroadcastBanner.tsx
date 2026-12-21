@@ -18,6 +18,9 @@ const FORMAT_LABELS: Record<SkillCheckFormat, string> = {
   mash: 'Encher Barra',
   pressure: 'Manter na Linha',
   tug: 'Cabo de Guerra',
+  targets: 'Chuva de Alvos',
+  precision: 'Duelo de Precisão',
+  sequence: 'Sequência Relâmpago',
 };
 
 export function SkillCheckBroadcastBanner({

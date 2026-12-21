@@ -26,8 +26,10 @@ import {
 } from '../types/character';
 import {
   DEFAULT_SKILL_CHECK_CONFIG,
+  DUEL_KIND_LABELS,
   DiceRollResultDoc,
   DiceTurnStatus,
+  DuelKind,
   LiveViewer,
   LobbyRosterEntry,
   SKILL_CHECK_SPEED_META,
@@ -35,6 +37,7 @@ import {
   SkillCheckModeSetting,
   SkillCheckResultDoc,
   SkillCheckSpeed,
+  isCompetitionDuelMode,
 } from '../services/partyService';
 
 interface GmLobbyBarProps {
@@ -88,6 +91,7 @@ interface GmLobbyBarProps {
     }>,
   ) => Promise<void>;
   onTriggerTugDuel?: (duel: {
+    duelKind?: DuelKind;
     playerAUid: string;
     playerAName: string;
     playerBUid: string;
@@ -100,6 +104,10 @@ interface GmLobbyBarProps {
     prompt: string,
     speed?: SkillCheckSpeed,
   ) => void;
+  onDeleteSkillCheckResult?: (resultId: string) => Promise<void>;
+  onClearSkillCheckResults?: () => Promise<void>;
+  onDeleteDiceRollResult?: (resultId: string) => Promise<void>;
+  onClearDiceRollResults?: () => Promise<void>;
   onOpenLobbyPreview: () => void;
   onInvitePlayers?: () => void;
   onOpenPartyModal?: () => void;
@@ -141,6 +149,10 @@ export function GmLobbyBar({
   onTriggerSkillCheck,
   onTriggerTugDuel,
   onTestSkillCheck,
+  onDeleteSkillCheckResult,
+  onClearSkillCheckResults,
+  onDeleteDiceRollResult,
+  onClearDiceRollResults,
   onOpenLobbyPreview,
   onInvitePlayers,
   onOpenPartyModal,
@@ -156,6 +168,12 @@ export function GmLobbyBar({
   const [removingViewerId, setRemovingViewerId] = useState<string | null>(null);
   const [showSkillHistory, setShowSkillHistory] = useState(true);
   const [showDiceHistory, setShowDiceHistory] = useState(true);
+  const [deletingSkillId, setDeletingSkillId] = useState<string | null>(null);
+  const [confirmClearSkills, setConfirmClearSkills] = useState(false);
+  const [clearingSkills, setClearingSkills] = useState(false);
+  const [deletingDiceId, setDeletingDiceId] = useState<string | null>(null);
+  const [confirmClearDice, setConfirmClearDice] = useState(false);
+  const [clearingDice, setClearingDice] = useState(false);
 
   useEffect(() => {
     setScPrompt(skillCheckConfig.prompt);
@@ -674,7 +692,11 @@ export function GmLobbyBar({
               : [];
         const activeSpeed: SkillCheckSpeed = skillCheckConfig.speed || 'normal';
         const activeSpeedMeta = SKILL_CHECK_SPEED_META[activeSpeed];
-        const isTugMode = skillCheckConfig.mode === 'tug';
+        const isCompetitionMode = isCompetitionDuelMode(skillCheckConfig.mode);
+        const activeDuelKind: DuelKind = isCompetitionMode
+          ? (skillCheckConfig.mode as DuelKind)
+          : 'tug';
+        const activeDuelLabel = DUEL_KIND_LABELS[activeDuelKind];
         const resolvedTugAUid = eligibleTargets.some((t) => t.uid === tugPlayerAUid)
           ? tugPlayerAUid
           : (eligibleTargets[0]?.uid ?? '');
@@ -718,7 +740,7 @@ export function GmLobbyBar({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
-                {isTugMode ? (
+                {isCompetitionMode ? (
                   <Swords className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
                 ) : (
                   <ShieldCheck className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
@@ -752,7 +774,7 @@ export function GmLobbyBar({
             </div>
 
             {/* Format selector */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
               {(
                 [
                   { id: 'needle', label: 'Ponteiro' },
@@ -761,6 +783,9 @@ export function GmLobbyBar({
                   { id: 'mash', label: 'Encher Barra' },
                   { id: 'pressure', label: 'Manter na Linha' },
                   { id: 'tug', label: 'Cabo de Guerra' },
+                  { id: 'targets', label: 'Chuva de Alvos' },
+                  { id: 'precision', label: 'Duelo de Precisão' },
+                  { id: 'sequence', label: 'Sequência Relâmpago' },
                   { id: 'random', label: 'Aleatório' },
                 ] as { id: SkillCheckModeSetting; label: string }[]
               ).map((opt) => {
@@ -779,7 +804,7 @@ export function GmLobbyBar({
                         setScBusy(false);
                       }
                     }}
-                    className="touch-btn whitespace-nowrap rounded-lg border py-1.5 px-2 text-[11px] font-semibold disabled:opacity-60"
+                    className="touch-btn whitespace-nowrap rounded-lg border py-1.5 px-2 text-[11px] font-semibold truncate disabled:opacity-60"
                     style={
                       selected
                         ? {
@@ -850,13 +875,13 @@ export function GmLobbyBar({
               })}
             </div>
 
-            {/* Multi-player target selector OR 2-Duelist picker for Cabo de Guerra */}
-            {isTugMode ? (
+            {/* Multi-player target selector OR 2-Duelist picker for Competitive Duels */}
+            {isCompetitionMode ? (
               <div className="theme-card-inset p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <span className="flex items-center gap-1 font-bold text-amber-200">
                     <Swords className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                    Duelistas (todos veem ao vivo)
+                    Duelistas · {activeDuelLabel}
                   </span>
                   {tugPlayerA && tugPlayerB && (
                     <span className="font-semibold text-zinc-200 truncate max-w-[210px]">
@@ -1038,8 +1063,8 @@ export function GmLobbyBar({
                 value={scPrompt}
                 onChange={(e) => setScPrompt(e.target.value)}
                 placeholder={
-                  isTugMode
-                    ? 'Título do duelo...'
+                  isCompetitionMode
+                    ? `Título: ${activeDuelLabel}...`
                     : 'Mensagem curta da Skill Check...'
                 }
                 className="theme-input h-8 flex-1 min-w-[140px] px-2.5 text-[11px]"
@@ -1052,7 +1077,7 @@ export function GmLobbyBar({
                     onTestSkillCheck(
                       skillCheckConfig.mode,
                       scPrompt.trim() ||
-                        (isTugMode ? 'Cabo de Guerra!' : 'Teste de Reflexo!'),
+                        (isCompetitionMode ? `${activeDuelLabel}!` : 'Teste de Reflexo!'),
                       activeSpeed,
                     )
                   }
@@ -1063,7 +1088,7 @@ export function GmLobbyBar({
                 </button>
               )}
 
-              {isLive && (isTugMode
+              {isLive && (isCompetitionMode
                 ? onTriggerTugDuel && (
                     <button
                       type="button"
@@ -1078,12 +1103,13 @@ export function GmLobbyBar({
                         setScBusy(true);
                         try {
                           await onTriggerTugDuel({
+                            duelKind: activeDuelKind,
                             playerAUid: tugPlayerA.uid,
                             playerAName: tugPlayerA.name,
                             playerBUid: tugPlayerB.uid,
                             playerBName: tugPlayerB.name,
                             speed: activeSpeed,
-                            prompt: scPrompt.trim() || 'Cabo de Guerra!',
+                            prompt: scPrompt.trim() || `${activeDuelLabel}!`,
                           });
                         } finally {
                           setScBusy(false);
@@ -1120,24 +1146,65 @@ export function GmLobbyBar({
 
             {skillCheckResults.length > 0 && (
               <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
                     Últimos resultados na mesa ({skillCheckResults.length})
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowSkillHistory((v) => !v)}
-                    className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
-                  >
-                    {showSkillHistory ? (
-                      <>
-                        <X className="h-3 w-3" aria-hidden="true" />
-                        Fechar
-                      </>
-                    ) : (
-                      'Abrir'
+                  <div className="flex items-center gap-1.5">
+                    {isGlobalAdmin && onClearSkillCheckResults && (
+                      confirmClearSkills ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={clearingSkills}
+                            onClick={async () => {
+                              setClearingSkills(true);
+                              try {
+                                await onClearSkillCheckResults();
+                                setConfirmClearSkills(false);
+                              } finally {
+                                setClearingSkills(false);
+                              }
+                            }}
+                            className="touch-btn flex h-7 items-center gap-1 rounded-lg bg-red-600 px-2 text-[10px] font-bold text-white whitespace-nowrap disabled:opacity-50"
+                          >
+                            {clearingSkills ? 'Apagando...' : 'Confirmar limpar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={clearingSkills}
+                            onClick={() => setConfirmClearSkills(false)}
+                            className="touch-btn theme-btn-ghost flex h-7 items-center px-2 text-[10px] font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearSkills(true)}
+                          className="touch-btn flex h-7 items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/15 px-2 text-[10px] font-bold text-red-200 whitespace-nowrap hover:bg-red-500/25"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          Limpar tudo
+                        </button>
+                      )
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSkillHistory((v) => !v)}
+                      className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
+                    >
+                      {showSkillHistory ? (
+                        <>
+                          <X className="h-3 w-3" aria-hidden="true" />
+                          Fechar
+                        </>
+                      ) : (
+                        'Abrir'
+                      )}
+                    </button>
+                  </div>
                 </div>
                 {showSkillHistory && (
                   <div className="flex flex-wrap gap-1.5">
@@ -1166,6 +1233,25 @@ export function GmLobbyBar({
                         <span className="font-mono text-[10px] opacity-80 tabular-nums">
                           {(res.reactionMs / 1000).toFixed(2)}s
                         </span>
+                        {isGlobalAdmin && onDeleteSkillCheckResult && (
+                          <button
+                            type="button"
+                            disabled={deletingSkillId === res.id}
+                            onClick={async () => {
+                              setDeletingSkillId(res.id);
+                              try {
+                                await onDeleteSkillCheckResult(res.id);
+                              } finally {
+                                setDeletingSkillId((cur) => (cur === res.id ? null : cur));
+                              }
+                            }}
+                            title={`Apagar resultado de ${res.playerName}`}
+                            aria-label={`Apagar resultado de ${res.playerName}`}
+                            className="ml-0.5 flex h-5 w-5 items-center justify-center rounded text-red-300 hover:bg-red-500/30 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
                       </span>
                     ))}
                   </div>
@@ -1179,25 +1265,66 @@ export function GmLobbyBar({
       {/* Dice Roll History directly below Skill Check */}
       {(isLive || isGlobalAdmin || diceRollResults.length > 0) && (
         <div className="border-t pt-2.5 space-y-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
               <Dices className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
               Histórico de Dados ({diceRollResults.length})
             </p>
-            <button
-              type="button"
-              onClick={() => setShowDiceHistory((v) => !v)}
-              className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
-            >
-              {showDiceHistory ? (
-                <>
-                  <X className="h-3 w-3" aria-hidden="true" />
-                  Fechar
-                </>
-              ) : (
-                'Abrir'
+            <div className="flex items-center gap-1.5">
+              {isGlobalAdmin && diceRollResults.length > 0 && onClearDiceRollResults && (
+                confirmClearDice ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={clearingDice}
+                      onClick={async () => {
+                        setClearingDice(true);
+                        try {
+                          await onClearDiceRollResults();
+                          setConfirmClearDice(false);
+                        } finally {
+                          setClearingDice(false);
+                        }
+                      }}
+                      className="touch-btn flex h-7 items-center gap-1 rounded-lg bg-red-600 px-2 text-[10px] font-bold text-white whitespace-nowrap disabled:opacity-50"
+                    >
+                      {clearingDice ? 'Apagando...' : 'Confirmar limpar'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingDice}
+                      onClick={() => setConfirmClearDice(false)}
+                      className="touch-btn theme-btn-ghost flex h-7 items-center px-2 text-[10px] font-semibold"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearDice(true)}
+                    className="touch-btn flex h-7 items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/15 px-2 text-[10px] font-bold text-red-200 whitespace-nowrap hover:bg-red-500/25"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    Limpar tudo
+                  </button>
+                )
               )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setShowDiceHistory((v) => !v)}
+                className="touch-btn theme-btn-ghost flex h-7 items-center gap-1 px-2 text-[10px] font-bold"
+              >
+                {showDiceHistory ? (
+                  <>
+                    <X className="h-3 w-3" aria-hidden="true" />
+                    Fechar
+                  </>
+                ) : (
+                  'Abrir'
+                )}
+              </button>
+            </div>
           </div>
           {showDiceHistory && (
             diceRollResults.length === 0 ? (
@@ -1235,6 +1362,25 @@ export function GmLobbyBar({
                     >
                       {res.total}
                     </span>
+                    {isGlobalAdmin && onDeleteDiceRollResult && (
+                      <button
+                        type="button"
+                        disabled={deletingDiceId === res.id}
+                        onClick={async () => {
+                          setDeletingDiceId(res.id);
+                          try {
+                            await onDeleteDiceRollResult(res.id);
+                          } finally {
+                            setDeletingDiceId((cur) => (cur === res.id ? null : cur));
+                          }
+                        }}
+                        title={`Apagar rolagem de ${res.playerName}`}
+                        aria-label={`Apagar rolagem de ${res.playerName}`}
+                        className="ml-0.5 flex h-5 w-5 items-center justify-center rounded text-red-300 hover:bg-red-500/30 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    )}
                   </span>
                 ))}
               </div>

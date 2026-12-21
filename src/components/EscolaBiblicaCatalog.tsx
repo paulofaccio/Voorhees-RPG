@@ -82,7 +82,10 @@ export function EscolaBiblicaCatalogPanel({
   onRefundSkill,
   onAssignCharacterGang,
 }: EscolaBiblicaCatalogPanelProps) {
-  const [activeTab, setActiveTab] = useState<CatalogMainTab>(initialTab);
+  const isLobby = mode === 'lobby';
+  const [activeTab, setActiveTab] = useState<CatalogMainTab | null>(
+    mode === 'lobby' ? null : initialTab,
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<SkillCategoryId | 'all'>('all');
   const [currencyFilter, setCurrencyFilter] = useState<CurrencyFilter>('all');
@@ -99,10 +102,31 @@ export function EscolaBiblicaCatalogPanel({
   const [zoomedSheet, setZoomedSheet] = useState<RpgItemSheetImage | null>(null);
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    if (mode === 'home') {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, mode]);
 
-  const isLobby = mode === 'lobby';
+  const tabMeta: Record<CatalogMainTab, { title: string; subtitle: string }> = {
+    shop: {
+      title: 'Habilidades (48)',
+      subtitle: isLobby
+        ? 'Busque habilidades e compre usando $ Dinheiro ou ★ Fama'
+        : 'Consulta das 48 habilidades disponíveis',
+    },
+    classes: {
+      title: 'Classes (5)',
+      subtitle: 'Atributos base, passivas, desvantagens e habilidades exclusivas',
+    },
+    items: {
+      title: `Itens (${RPG_ITEM_SHEETS.length})`,
+      subtitle: 'Cartas visuais com zoom ao toque',
+    },
+    gangs: {
+      title: `Gangues (${RPG_GANGS.length})`,
+      subtitle: 'Facções da escola e habilidades exclusivas de cada gangue',
+    },
+  };
   const myCharId = assignedCharacter?.id ?? '';
   const myMoney = assignedCharacter?.money ?? 0;
   const myFame = assignedCharacter?.fame ?? 0;
@@ -297,103 +321,145 @@ export function EscolaBiblicaCatalogPanel({
 
   return (
     <div className="space-y-4">
-      {/* Top Tabs: 2x2 Grid so the 3rd button sits cleanly underneath without overflow */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div
-          className="grid w-full sm:max-w-md grid-cols-2 gap-2 rounded-[var(--theme-radius-sm)] border p-1.5"
-          style={{
-            backgroundColor: 'var(--theme-surface-inset)',
-            borderColor: 'var(--theme-border)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab('shop')}
-            className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
-            style={
-              activeTab === 'shop'
-                ? {
-                    backgroundColor: 'var(--theme-accent)',
-                    color: 'var(--theme-accent-contrast)',
-                  }
-                : { color: 'var(--theme-text-muted)' }
-            }
-          >
-            <Store className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Habilidades (48)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('classes')}
-            className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
-            style={
-              activeTab === 'classes'
-                ? {
-                    backgroundColor: 'var(--theme-accent)',
-                    color: 'var(--theme-accent-contrast)',
-                  }
-                : { color: 'var(--theme-text-muted)' }
-            }
-          >
-            <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Classes (5)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('items')}
-            className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
-            style={
-              activeTab === 'items'
-                ? {
-                    backgroundColor: 'var(--theme-accent)',
-                    color: 'var(--theme-accent-contrast)',
-                  }
-                : { color: 'var(--theme-text-muted)' }
-            }
-          >
-            <ScrollText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Itens ({RPG_ITEM_SHEETS.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('gangs')}
-            className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
-            style={
-              activeTab === 'gangs'
-                ? {
-                    backgroundColor: 'var(--theme-accent)',
-                    color: 'var(--theme-accent-contrast)',
-                  }
-                : { color: 'var(--theme-text-muted)' }
-            }
-          >
-            <Swords className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Gangues ({RPG_GANGS.length})</span>
-          </button>
-        </div>
-
-        {/* GM Manage Purchases Toggle inside Lobby */}
-        {isLobby && isGlobalAdmin && purchasedSkills.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setShowGmPurchases((prev) => !prev)}
-            className="touch-btn theme-btn-ghost flex min-h-[40px] items-center justify-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
-          >
-            <Users className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-            <span>
-              {showGmPurchases
-                ? 'Ocultar compradas da mesa'
-                : `Gerenciar compradas (${purchasedSkills.length})`}
-            </span>
-          </button>
+      {/* Compact Consulta Bar (closed by default in lobby) */}
+      <div
+        className={isLobby ? 'theme-card p-3.5 sm:p-4 space-y-3' : ''}
+      >
+        {isLobby && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="theme-heading text-xs sm:text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text)' }}>
+                Consulta do RPG
+              </h2>
+              <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                {activeTab ? `Aberta: ${tabMeta[activeTab].title} · toque novamente ou em Fechar para recolher` : 'Escolha uma página abaixo para abrir e consultar.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isGlobalAdmin && purchasedSkills.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowGmPurchases((prev) => !prev)}
+                  className="touch-btn theme-btn-ghost flex min-h-[38px] items-center justify-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap shrink-0"
+                >
+                  <Users className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>
+                    {showGmPurchases
+                      ? 'Ocultar compradas'
+                      : `Compradas (${purchasedSkills.length})`}
+                  </span>
+                </button>
+              )}
+              {activeTab && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(null)}
+                  className="touch-btn flex min-h-[38px] items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-3 text-xs font-bold text-red-100 whitespace-nowrap hover:bg-red-500/25"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Fechar
+                </button>
+              )}
+            </div>
+          </div>
         )}
+
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div
+            className="grid w-full sm:max-w-lg grid-cols-2 sm:grid-cols-4 gap-2 rounded-[var(--theme-radius-sm)] border p-1.5"
+            style={{
+              backgroundColor: 'var(--theme-surface-inset)',
+              borderColor: 'var(--theme-border)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab((cur) => (isLobby && cur === 'shop' ? null : 'shop'))}
+              className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
+              style={
+                activeTab === 'shop'
+                  ? {
+                      backgroundColor: 'var(--theme-accent)',
+                      color: 'var(--theme-accent-contrast)',
+                    }
+                  : { color: 'var(--theme-text-muted)' }
+              }
+            >
+              <Store className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Habilidades (48)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab((cur) => (isLobby && cur === 'classes' ? null : 'classes'))}
+              className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
+              style={
+                activeTab === 'classes'
+                  ? {
+                      backgroundColor: 'var(--theme-accent)',
+                      color: 'var(--theme-accent-contrast)',
+                    }
+                  : { color: 'var(--theme-text-muted)' }
+              }
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Classes (5)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab((cur) => (isLobby && cur === 'items' ? null : 'items'))}
+              className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
+              style={
+                activeTab === 'items'
+                  ? {
+                      backgroundColor: 'var(--theme-accent)',
+                      color: 'var(--theme-accent-contrast)',
+                    }
+                  : { color: 'var(--theme-text-muted)' }
+              }
+            >
+              <ScrollText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Itens ({RPG_ITEM_SHEETS.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab((cur) => (isLobby && cur === 'gangs' ? null : 'gangs'))}
+              className="touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-4px)] px-3 text-xs font-bold transition-colors"
+              style={
+                activeTab === 'gangs'
+                  ? {
+                      backgroundColor: 'var(--theme-accent)',
+                      color: 'var(--theme-accent-contrast)',
+                    }
+                  : { color: 'var(--theme-text-muted)' }
+              }
+            >
+              <Swords className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Gangues ({RPG_GANGS.length})</span>
+            </button>
+          </div>
+
+          {!isLobby && isGlobalAdmin && purchasedSkills.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowGmPurchases((prev) => !prev)}
+              className="touch-btn theme-btn-ghost flex min-h-[40px] items-center justify-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
+            >
+              <Users className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              <span>
+                {showGmPurchases
+                  ? 'Ocultar compradas da mesa'
+                  : `Gerenciar compradas (${purchasedSkills.length})`}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Lobby Buyer Status Strip */}
-      {isLobby && activeTab !== 'items' && (
+      {/* Lobby Buyer Status Strip (only when a Consulta page is open) */}
+      {isLobby && activeTab !== null && activeTab !== 'items' && (
         <div
           className="theme-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5"
           style={
@@ -518,8 +584,36 @@ export function EscolaBiblicaCatalogPanel({
         </div>
       )}
 
-      {/* TAB 1: LOJA DE HABILIDADES (48 SKILLS) */}
-      {activeTab === 'shop' ? (
+      {/* Opened Tab Content (null when collapsed in Lobby) */}
+      {activeTab !== null && (
+        <div className={isLobby ? 'theme-card p-3.5 sm:p-5 space-y-4 border border-white/15' : 'space-y-4'}>
+          {isLobby && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
+              style={{ borderColor: 'var(--theme-divider)' }}
+            >
+              <div className="min-w-0">
+                <h3 className="theme-heading text-base font-extrabold truncate">
+                  {tabMeta[activeTab].title}
+                </h3>
+                <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                  {tabMeta[activeTab].subtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab(null)}
+                aria-label={`Fechar aba ${tabMeta[activeTab].title}`}
+                className="touch-btn flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-3.5 text-xs font-bold text-red-100 whitespace-nowrap hover:bg-red-500/25"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                Fechar página
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: LOJA DE HABILIDADES (48 SKILLS) */}
+          {activeTab === 'shop' ? (
         <div className="space-y-3.5">
           {/* Search + Currency Filter */}
           <div className="flex flex-col sm:flex-row gap-2">
@@ -1230,6 +1324,24 @@ export function EscolaBiblicaCatalogPanel({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+          {isLobby && (
+            <div
+              className="flex justify-end border-t pt-3"
+              style={{ borderColor: 'var(--theme-divider)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setActiveTab(null)}
+                className="touch-btn flex min-h-[40px] items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-4 text-xs font-bold text-red-100 whitespace-nowrap hover:bg-red-500/25"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                Fechar {tabMeta[activeTab].title}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

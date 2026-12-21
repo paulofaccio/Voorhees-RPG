@@ -1,0 +1,477 @@
+import { FormEvent, useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  ChevronRight,
+  Compass,
+  ImagePlus,
+  KeyRound,
+  Lock,
+  LogIn,
+  LogOut,
+  ShieldCheck,
+  Trees,
+  User as UserIcon,
+  UserPlus,
+} from 'lucide-react';
+import {
+  formatAuthErrorMessage,
+  signInWithGoogle,
+  signInWithNickname,
+  signUpWithNickname,
+} from '../firebase';
+import {
+  UserPresenceProfile,
+  safeProfilePhotoUrl,
+  upsertMyPresence,
+} from '../services/partyService';
+import { soundEngine } from '../utils/soundEngine';
+
+interface PreLobbyViewProps {
+  user: User | null;
+  authReady: boolean;
+  userDisplayName: string | null;
+  userPhotoUrl: string | null;
+  userProfile: UserPresenceProfile | null;
+  isGlobalAdmin: boolean;
+  onEnterWorld: () => void;
+  onOpenAccount: () => void;
+  onSignOut: () => void;
+  onEditPreLobbyBg?: () => void;
+  onNotify?: (msg: string) => void;
+}
+
+type AuthTab = 'login' | 'signup';
+
+export function PreLobbyView({
+  user,
+  authReady,
+  userDisplayName,
+  userPhotoUrl,
+  userProfile,
+  isGlobalAdmin,
+  onEnterWorld,
+  onOpenAccount,
+  onSignOut,
+  onEditPreLobbyBg,
+  onNotify,
+}: PreLobbyViewProps) {
+  const [authTab, setAuthTab] = useState<AuthTab>('login');
+  const [nickname, setNickname] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lockedNotice, setLockedNotice] = useState(false);
+
+  const safePhoto = safeProfilePhotoUrl(userPhotoUrl ?? userProfile?.avatarPhotoUrl);
+  const displayName = userDisplayName || user?.displayName || 'Jogador';
+
+  const handleAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      soundEngine.unlock();
+      if (authTab === 'signup') {
+        const cred = await signUpWithNickname(nickname, password);
+        const cleanName = (
+          cred.user.displayName ||
+          nickname.trim() ||
+          'Jogador'
+        ).slice(0, 60);
+        await upsertMyPresence(cleanName, true, 'Online');
+        setPassword('');
+        onNotify?.(`Conta criada! Bem-vindo, ${cleanName}.`);
+      } else {
+        const cred = await signInWithNickname(nickname, password);
+        const cleanName = (
+          cred.user.displayName ||
+          nickname.trim() ||
+          'Jogador'
+        ).slice(0, 60);
+        await upsertMyPresence(cleanName, true, 'Online');
+        setPassword('');
+        onNotify?.(`Bem-vindo de volta, ${cleanName}!`);
+      }
+    } catch (err) {
+      setError(formatAuthErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      soundEngine.unlock();
+      const cred = await signInWithGoogle();
+      const name = (cred.user.displayName || 'Jogador').slice(0, 60);
+      await upsertMyPresence(name, true, 'Online');
+      onNotify?.(`Conectado como ${name}!`);
+    } catch (err) {
+      setError(formatAuthErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLockedClick = () => {
+    setLockedNotice(true);
+    onNotify?.('Este RPG ainda está trancado. Aguarde o lançamento!');
+  };
+
+  return (
+    <div className="relative z-10 min-h-dvh w-full flex flex-col">
+      {/* Top Bar */}
+      <header
+        className="w-full border-b backdrop-blur-md"
+        style={{
+          backgroundColor: 'color-mix(in srgb, var(--theme-surface) 72%, transparent)',
+          borderColor: 'var(--theme-divider)',
+        }}
+      >
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor: 'var(--theme-accent-soft)',
+                borderColor: 'var(--theme-accent)',
+                color: 'var(--theme-accent-text)',
+              }}
+            >
+              <Compass className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold uppercase tracking-wider truncate" style={{ color: 'var(--theme-text)' }}>
+                Portal RPG
+              </p>
+              <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                Pré-Início
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isGlobalAdmin && onEditPreLobbyBg && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onEditPreLobbyBg();
+                }}
+                aria-label="Editar fundo do Pré-Início para todos"
+                className="touch-btn flex min-h-[44px] items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
+              >
+                <ImagePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Fundo do Pré-Início</span>
+                <span className="sm:hidden">Fundo</span>
+              </button>
+            )}
+
+            {user && (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenAccount}
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] items-center gap-2 px-3 text-xs font-semibold whitespace-nowrap"
+                >
+                  {safePhoto ? (
+                    <img
+                      src={safePhoto}
+                      alt={displayName}
+                      className="h-6 w-6 rounded-lg object-cover shrink-0"
+                    />
+                  ) : (
+                    <UserIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="max-w-[110px] truncate">{displayName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  aria-label="Sair da conta"
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+                >
+                  <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">Sair</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6">
+        {!authReady ? (
+          <div className="theme-card w-full max-w-md p-6 text-center space-y-2">
+            <p className="theme-heading text-base font-bold">Preparando portal...</p>
+            <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+              Verificando sua conta.
+            </p>
+          </div>
+        ) : !user ? (
+          /* Signed-out Gate: ONLY Login / Sign Up */
+          <section
+            aria-label="Login do Pré-Início"
+            className="theme-card w-full max-w-md p-5 sm:p-6 space-y-5 shadow-2xl"
+            style={{ backgroundColor: 'color-mix(in srgb, var(--theme-surface-elevated) 92%, transparent)' }}
+          >
+            <div className="text-center space-y-1.5">
+              <div
+                className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border"
+                style={{
+                  backgroundColor: 'var(--theme-accent-soft)',
+                  borderColor: 'var(--theme-accent)',
+                  color: 'var(--theme-accent-text)',
+                }}
+              >
+                <KeyRound className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <h1 className="theme-heading text-xl font-extrabold tracking-tight">
+                Entrar no Portal RPG
+              </h1>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+                Faça login para liberar o acesso ao mundo RPG.
+              </p>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-400/40 bg-red-500/15 px-3.5 py-2.5 text-xs font-medium text-red-100"
+              >
+                {error}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleGoogleLogin()}
+              disabled={busy}
+              className="touch-btn theme-btn-primary flex min-h-[48px] w-full items-center justify-center gap-2 px-4 text-sm font-bold whitespace-nowrap"
+            >
+              <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {busy ? 'Conectando...' : 'Entrar com Google'}
+            </button>
+
+            <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--theme-text-subtle)' }}>
+              <span className="h-px flex-1" style={{ backgroundColor: 'var(--theme-divider)' }} />
+              <span>ou com apelido e senha</span>
+              <span className="h-px flex-1" style={{ backgroundColor: 'var(--theme-divider)' }} />
+            </div>
+
+            <div
+              className="grid grid-cols-2 gap-1.5 rounded-xl border p-1"
+              style={{
+                backgroundColor: 'var(--theme-surface-inset)',
+                borderColor: 'var(--theme-border)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('login');
+                  setError(null);
+                }}
+                className="touch-btn flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors"
+                style={
+                  authTab === 'login'
+                    ? {
+                        backgroundColor: 'var(--theme-accent)',
+                        color: 'var(--theme-accent-contrast)',
+                      }
+                    : { color: 'var(--theme-text-muted)' }
+                }
+              >
+                <LogIn className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Entrar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('signup');
+                  setError(null);
+                }}
+                className="touch-btn flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors"
+                style={
+                  authTab === 'signup'
+                    ? {
+                        backgroundColor: 'var(--theme-accent)',
+                        color: 'var(--theme-accent-contrast)',
+                      }
+                    : { color: 'var(--theme-text-muted)' }
+                }
+              >
+                <UserPlus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Criar conta
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="prelobby-nickname"
+                  className="block text-xs font-semibold"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  Apelido
+                </label>
+                <input
+                  id="prelobby-nickname"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={32}
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value)}
+                  placeholder="Seu apelido na mesa"
+                  className="theme-input h-11 w-full px-3.5 text-sm"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="prelobby-password"
+                  className="block text-xs font-semibold"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  Senha
+                </label>
+                <input
+                  id="prelobby-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={64}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Mínimo 6 caracteres"
+                  className="theme-input h-11 w-full px-3.5 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="touch-btn theme-btn-ghost flex min-h-[48px] w-full items-center justify-center gap-2 border px-4 text-sm font-bold whitespace-nowrap"
+              >
+                {authTab === 'signup' ? (
+                  <>
+                    <UserPlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {busy ? 'Criando...' : 'Criar conta e entrar'}
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    {busy ? 'Entrando...' : 'Entrar com apelido'}
+                  </>
+                )}
+              </button>
+            </form>
+          </section>
+        ) : (
+          /* Signed-in Gateway: World Selection */
+          <section aria-label="Escolha o Mundo RPG" className="w-full space-y-6">
+            <div className="text-center space-y-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-amber-300">
+                {isGlobalAdmin ? (
+                  <>
+                    <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Mestre conectado
+                  </>
+                ) : (
+                  <>Sessão liberada</>
+                )}
+              </div>
+              <h1 className="theme-heading text-2xl sm:text-3xl font-extrabold tracking-tight">
+                Olá, {displayName}
+              </h1>
+              <p className="text-sm" style={{ color: 'var(--theme-text-muted)' }}>
+                Selecione o universo abaixo para começar.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+              {/* Unlocked World: ENTRAR NO MUNDO RPG */}
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onEnterWorld();
+                }}
+                className="group relative flex flex-col justify-between gap-6 rounded-2xl border border-amber-400/55 p-6 text-left shadow-2xl transition-all hover:border-amber-300 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer"
+                style={{
+                  background:
+                    'linear-gradient(155deg, rgba(245, 158, 11, 0.22) 0%, rgba(18, 22, 32, 0.92) 60%)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-400 text-zinc-950 shadow-lg">
+                    <Compass className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
+                    Disponível agora
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white">
+                    ENTRAR NO MUNDO RPG
+                  </h2>
+                  <p className="text-xs leading-relaxed text-zinc-300">
+                    Acesse o Hub principal, sua ficha, o lobby da mesa ao vivo, Cidade Dorme e bate-papos.
+                  </p>
+                </div>
+
+                <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl bg-amber-400 px-4 text-sm font-extrabold uppercase tracking-wider text-zinc-950 shadow-md transition-colors group-hover:bg-amber-300 whitespace-nowrap">
+                  <span>Entrar no Mundo</span>
+                  <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
+                </div>
+              </button>
+
+              {/* Locked World: PRÓXIMO RPG: PERDIDOS NA FLORESTA */}
+              <button
+                type="button"
+                aria-disabled="true"
+                onClick={handleLockedClick}
+                className="relative flex flex-col justify-between gap-6 rounded-2xl border border-white/15 p-6 text-left opacity-80 transition-colors hover:border-white/25 cursor-not-allowed"
+                style={{
+                  background:
+                    'linear-gradient(155deg, rgba(16, 48, 36, 0.45) 0%, rgba(12, 16, 22, 0.94) 65%)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-950/60 text-emerald-300/70">
+                    <Trees className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Trancado
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-200">
+                    PRÓXIMO RPG: PERDIDOS NA FLORESTA
+                  </h2>
+                  <p className="text-xs leading-relaxed text-zinc-400">
+                    {lockedNotice
+                      ? 'Esta campanha ainda está bloqueada. Aguarde a abertura oficial pelo Mestre!'
+                      : 'Nova campanha em preparo. Esta opção permanecerá bloqueada até o lançamento.'}
+                  </p>
+                </div>
+
+                <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-white/15 bg-black/40 px-4 text-sm font-bold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+                  <span>Opção Bloqueada</span>
+                  <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                </div>
+              </button>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}

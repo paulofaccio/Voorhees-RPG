@@ -192,6 +192,10 @@ export interface HomeConfigDoc {
   presetId: string;
   bgImage: string;
   bgOverlay: number;
+  preLobbyBgMode?: HomeBgMode;
+  preLobbyPresetId?: string;
+  preLobbyBgImage?: string;
+  preLobbyBgOverlay?: number;
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
@@ -208,6 +212,10 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   presetId: '',
   bgImage: '',
   bgOverlay: 42,
+  preLobbyBgMode: 'default',
+  preLobbyPresetId: '',
+  preLobbyBgImage: '',
+  preLobbyBgOverlay: 48,
   activePartyId: '',
   activePartyName: '',
   activeLobbyOpen: true,
@@ -1201,6 +1209,49 @@ export function subscribeToDiceRollResults(
       }
     },
   );
+}
+
+export async function deleteDiceRollResult(
+  partyId: string,
+  rollId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode apagar o histórico de dados.');
+  }
+  const safeRollId = sanitizeRemoteId(rollId);
+  if (!safeRollId) return;
+  const path = `parties/${partyId}/diceRollResults/${safeRollId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'diceRollResults', safeRollId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearDiceRollResults(partyId: string): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode limpar o histórico de dados.');
+  }
+  const path = `parties/${partyId}/diceRollResults`;
+  let deleted = 0;
+  try {
+    for (let round = 0; round < 10; round += 1) {
+      const snap = await getDocs(
+        query(collection(db, 'parties', partyId, 'diceRollResults'), limit(350)),
+      );
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      deleted += snap.size;
+      if (snap.size < 350) break;
+    }
+    return deleted;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export function subscribeToPartyCharacterIds(
@@ -2459,11 +2510,22 @@ export function subscribeToHomeConfig(
       const validModes: HomeBgMode[] = ['default', 'preset', 'upload', 'url'];
       const bgMode: HomeBgMode =
         data.bgMode && validModes.includes(data.bgMode) ? data.bgMode : 'default';
+      const preLobbyBgMode: HomeBgMode =
+        data.preLobbyBgMode && validModes.includes(data.preLobbyBgMode)
+          ? data.preLobbyBgMode
+          : 'default';
       onConfig({
         bgMode,
         presetId: typeof data.presetId === 'string' ? data.presetId.slice(0, 64) : '',
         bgImage: safeHomeBgImageUrl(data.bgImage),
         bgOverlay: clamp(data.bgOverlay ?? 42, 20, 90),
+        preLobbyBgMode,
+        preLobbyPresetId:
+          typeof data.preLobbyPresetId === 'string'
+            ? data.preLobbyPresetId.slice(0, 64)
+            : '',
+        preLobbyBgImage: safeHomeBgImageUrl(data.preLobbyBgImage),
+        preLobbyBgOverlay: clamp(data.preLobbyBgOverlay ?? 48, 20, 90),
         activePartyId:
           typeof data.activePartyId === 'string' && isValidPartyCode(data.activePartyId)
             ? data.activePartyId
@@ -2501,10 +2563,14 @@ export function subscribeToHomeConfig(
 }
 
 export async function updateHomeConfig(payload: {
-  bgMode: HomeBgMode;
+  bgMode?: HomeBgMode;
   presetId?: string;
   bgImage?: string;
-  bgOverlay: number;
+  bgOverlay?: number;
+  preLobbyBgMode?: HomeBgMode;
+  preLobbyPresetId?: string;
+  preLobbyBgImage?: string;
+  preLobbyBgOverlay?: number;
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
@@ -2519,42 +2585,83 @@ export async function updateHomeConfig(payload: {
     throw new Error('Apenas a conta administradora pode editar a tela inicial.');
   }
   const path = 'appConfig/home';
+  const validModes: HomeBgMode[] = ['default', 'preset', 'upload', 'url'];
   try {
-    let existingPartyId = '';
-    let existingPartyName = '';
-    let existingLobbyOpen = true;
-    let existingCidadeRoomId = '';
-    let existingCidadeOpen = false;
-    let existingVoorheesBio = '';
-    let existingVoorheesSocials: VoorheesSocialLink[] = [];
-    if (
+    let prev: Partial<HomeConfigDoc> | null = null;
+    const needsPrev =
+      payload.bgMode === undefined ||
+      payload.preLobbyBgMode === undefined ||
       payload.activePartyId === undefined ||
       payload.activeCidadeRoomId === undefined ||
       payload.voorheesBio === undefined ||
-      payload.voorheesSocials === undefined
-    ) {
+      payload.voorheesSocials === undefined;
+    if (needsPrev) {
       const snap = await getDoc(doc(db, 'appConfig', 'home'));
       if (snap.exists()) {
-        const prev = snap.data() as Partial<HomeConfigDoc>;
-        existingPartyId =
-          typeof prev.activePartyId === 'string' && isValidPartyCode(prev.activePartyId)
-            ? prev.activePartyId
-            : '';
-        existingPartyName =
-          typeof prev.activePartyName === 'string' ? prev.activePartyName.slice(0, 60) : '';
-        existingLobbyOpen =
-          typeof prev.activeLobbyOpen === 'boolean' ? prev.activeLobbyOpen : true;
-        existingCidadeRoomId =
-          typeof prev.activeCidadeRoomId === 'string' && isValidPartyCode(prev.activeCidadeRoomId)
-            ? prev.activeCidadeRoomId
-            : '';
-        existingCidadeOpen =
-          typeof prev.activeCidadeOpen === 'boolean' ? prev.activeCidadeOpen : false;
-        existingVoorheesBio =
-          typeof prev.voorheesBio === 'string' ? prev.voorheesBio.slice(0, 500) : '';
-        existingVoorheesSocials = sanitizeVoorheesSocials(prev.voorheesSocials);
+        prev = snap.data() as Partial<HomeConfigDoc>;
       }
     }
+
+    const nextBgMode: HomeBgMode =
+      payload.bgMode !== undefined
+        ? payload.bgMode
+        : prev?.bgMode && validModes.includes(prev.bgMode)
+          ? prev.bgMode
+          : 'default';
+    const nextPresetId =
+      payload.presetId !== undefined
+        ? payload.presetId.trim().slice(0, 64)
+        : typeof prev?.presetId === 'string'
+          ? prev.presetId.slice(0, 64)
+          : '';
+    const nextBgImage =
+      payload.bgImage !== undefined
+        ? safeHomeBgImageUrl(payload.bgImage)
+        : safeHomeBgImageUrl(prev?.bgImage);
+    const nextBgOverlay =
+      payload.bgOverlay !== undefined
+        ? clamp(payload.bgOverlay, 20, 90)
+        : clamp(prev?.bgOverlay ?? 42, 20, 90);
+
+    const nextPreLobbyBgMode: HomeBgMode =
+      payload.preLobbyBgMode !== undefined
+        ? payload.preLobbyBgMode
+        : prev?.preLobbyBgMode && validModes.includes(prev.preLobbyBgMode)
+          ? prev.preLobbyBgMode
+          : 'default';
+    const nextPreLobbyPresetId =
+      payload.preLobbyPresetId !== undefined
+        ? payload.preLobbyPresetId.trim().slice(0, 64)
+        : typeof prev?.preLobbyPresetId === 'string'
+          ? prev.preLobbyPresetId.slice(0, 64)
+          : '';
+    const nextPreLobbyBgImage =
+      payload.preLobbyBgImage !== undefined
+        ? safeHomeBgImageUrl(payload.preLobbyBgImage)
+        : safeHomeBgImageUrl(prev?.preLobbyBgImage);
+    const nextPreLobbyBgOverlay =
+      payload.preLobbyBgOverlay !== undefined
+        ? clamp(payload.preLobbyBgOverlay, 20, 90)
+        : clamp(prev?.preLobbyBgOverlay ?? 48, 20, 90);
+
+    const existingPartyId =
+      typeof prev?.activePartyId === 'string' && isValidPartyCode(prev.activePartyId)
+        ? prev.activePartyId
+        : '';
+    const existingPartyName =
+      typeof prev?.activePartyName === 'string' ? prev.activePartyName.slice(0, 60) : '';
+    const existingLobbyOpen =
+      typeof prev?.activeLobbyOpen === 'boolean' ? prev.activeLobbyOpen : true;
+    const existingCidadeRoomId =
+      typeof prev?.activeCidadeRoomId === 'string' && isValidPartyCode(prev.activeCidadeRoomId)
+        ? prev.activeCidadeRoomId
+        : '';
+    const existingCidadeOpen =
+      typeof prev?.activeCidadeOpen === 'boolean' ? prev.activeCidadeOpen : false;
+    const existingVoorheesBio =
+      typeof prev?.voorheesBio === 'string' ? prev.voorheesBio.slice(0, 500) : '';
+    const existingVoorheesSocials = sanitizeVoorheesSocials(prev?.voorheesSocials);
+
     const nextPartyId =
       payload.activePartyId !== undefined
         ? isValidPartyCode(payload.activePartyId)
@@ -2585,10 +2692,14 @@ export async function updateHomeConfig(payload: {
         : existingVoorheesSocials;
 
     await setDoc(doc(db, 'appConfig', 'home'), {
-      bgMode: payload.bgMode,
-      presetId: (payload.presetId ?? '').trim().slice(0, 64),
-      bgImage: safeHomeBgImageUrl(payload.bgImage),
-      bgOverlay: clamp(payload.bgOverlay, 20, 90),
+      bgMode: nextBgMode,
+      presetId: nextPresetId,
+      bgImage: nextBgImage,
+      bgOverlay: nextBgOverlay,
+      preLobbyBgMode: nextPreLobbyBgMode,
+      preLobbyPresetId: nextPreLobbyPresetId,
+      preLobbyBgImage: nextPreLobbyBgImage,
+      preLobbyBgOverlay: nextPreLobbyBgOverlay,
       activePartyId: nextPartyId,
       activePartyName: nextPartyName,
       activeLobbyOpen: nextLobbyOpen,
@@ -2614,12 +2725,7 @@ export async function updateVoorheesProfile(payload: {
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Apenas o Mestre pode editar o painel Conheça Voorhees.');
   }
-  const base = payload.currentConfig ?? DEFAULT_HOME_CONFIG;
   return updateHomeConfig({
-    bgMode: base.bgMode,
-    presetId: base.presetId,
-    bgImage: base.bgImage,
-    bgOverlay: base.bgOverlay,
     voorheesBio: payload.bio,
     voorheesSocials: payload.socials,
     updatedByName: payload.updatedByName || user.displayName || 'Admin',
@@ -2635,12 +2741,7 @@ export async function publishHomeActiveParty(payload: {
 }): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) return;
-  const base = payload.currentConfig ?? DEFAULT_HOME_CONFIG;
   return updateHomeConfig({
-    bgMode: base.bgMode,
-    presetId: base.presetId,
-    bgImage: base.bgImage,
-    bgOverlay: base.bgOverlay,
     activePartyId: payload.partyId,
     activePartyName: payload.partyName,
     activeLobbyOpen: payload.lobbyOpen,
@@ -2656,12 +2757,7 @@ export async function publishHomeActiveCidadeRoom(payload: {
 }): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) return;
-  const base = payload.currentConfig ?? DEFAULT_HOME_CONFIG;
   return updateHomeConfig({
-    bgMode: base.bgMode,
-    presetId: base.presetId,
-    bgImage: base.bgImage,
-    bgOverlay: base.bgOverlay,
     activeCidadeRoomId: payload.roomId,
     activeCidadeOpen: payload.open,
     updatedByName: payload.updatedByName || user.displayName || 'Admin',
@@ -2674,6 +2770,16 @@ export async function resetHomeConfig(updatedByName?: string): Promise<void> {
     presetId: '',
     bgImage: '',
     bgOverlay: 42,
+    updatedByName,
+  });
+}
+
+export async function resetPreLobbyConfig(updatedByName?: string): Promise<void> {
+  return updateHomeConfig({
+    preLobbyBgMode: 'default',
+    preLobbyPresetId: '',
+    preLobbyBgImage: '',
+    preLobbyBgOverlay: 48,
     updatedByName,
   });
 }
@@ -3166,9 +3272,39 @@ export function subscribeToDirectMessages(
 // Live 2-Second Skill Check System (Admin-Only Trigger + Lobby Results)
 // ============================================================================
 
-export type SkillCheckFormat = 'needle' | 'tap' | 'shrink' | 'mash' | 'pressure' | 'tug';
+export type DuelKind = 'tug' | 'targets' | 'precision' | 'sequence';
+export type SkillCheckFormat =
+  | 'needle'
+  | 'tap'
+  | 'shrink'
+  | 'mash'
+  | 'pressure'
+  | DuelKind;
 export type SkillCheckModeSetting = SkillCheckFormat | 'random';
 export type SkillCheckSpeed = 'normal' | 'fast' | 'extreme';
+
+export const COMPETITION_DUEL_MODES: readonly DuelKind[] = [
+  'tug',
+  'targets',
+  'precision',
+  'sequence',
+] as const;
+
+export const DUEL_KIND_LABELS: Record<DuelKind, string> = {
+  tug: 'Cabo de Guerra',
+  targets: 'Chuva de Alvos',
+  precision: 'Duelo de Precisão',
+  sequence: 'Sequência Relâmpago',
+};
+
+export function isCompetitionDuelMode(mode: SkillCheckModeSetting): mode is DuelKind {
+  return (
+    mode === 'tug' ||
+    mode === 'targets' ||
+    mode === 'precision' ||
+    mode === 'sequence'
+  );
+}
 
 export const SKILL_CHECK_SPEED_META: Record<
   SkillCheckSpeed,
@@ -3184,6 +3320,7 @@ export const SKILL_CHECK_SPEED_META: Record<
     pressureDurationMs: number;
     pressureDecayPerSec: number;
     tugDurationMs: number;
+    competitionDurationMs: number;
   }
 > = {
   normal: {
@@ -3198,6 +3335,7 @@ export const SKILL_CHECK_SPEED_META: Record<
     pressureDurationMs: 5500,
     pressureDecayPerSec: 34,
     tugDurationMs: 8500,
+    competitionDurationMs: 11000,
   },
   fast: {
     label: 'Rápida (1,2s)',
@@ -3211,6 +3349,7 @@ export const SKILL_CHECK_SPEED_META: Record<
     pressureDurationMs: 4800,
     pressureDecayPerSec: 46,
     tugDurationMs: 6500,
+    competitionDurationMs: 9000,
   },
   extreme: {
     label: 'Extrema (0,8s)',
@@ -3224,6 +3363,7 @@ export const SKILL_CHECK_SPEED_META: Record<
     pressureDurationMs: 4200,
     pressureDecayPerSec: 60,
     tugDurationMs: 5000,
+    competitionDurationMs: 7500,
   },
 };
 
@@ -3243,6 +3383,7 @@ export interface SkillCheckConfigDoc {
 export interface TugDuelDoc {
   partyId: string;
   seq: number;
+  duelKind?: DuelKind;
   speed: SkillCheckSpeed;
   prompt: string;
   playerAUid: string;
@@ -3282,9 +3423,30 @@ export interface SkillCheckResultDoc {
   createdAt?: Timestamp;
 }
 
-const VALID_SKILL_FORMATS: SkillCheckFormat[] = ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug'];
+const VALID_SKILL_FORMATS: SkillCheckFormat[] = [
+  'needle',
+  'tap',
+  'shrink',
+  'mash',
+  'pressure',
+  'tug',
+  'targets',
+  'precision',
+  'sequence',
+];
 const VALID_SKILL_SOLO_FORMATS: SkillCheckFormat[] = ['needle', 'tap', 'shrink', 'mash', 'pressure'];
-const VALID_SKILL_MODE_SETTINGS: SkillCheckModeSetting[] = ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug', 'random'];
+const VALID_SKILL_MODE_SETTINGS: SkillCheckModeSetting[] = [
+  'needle',
+  'tap',
+  'shrink',
+  'mash',
+  'pressure',
+  'tug',
+  'targets',
+  'precision',
+  'sequence',
+  'random',
+];
 const VALID_SKILL_SPEEDS: SkillCheckSpeed[] = ['normal', 'fast', 'extreme'];
 
 function normalizeSkillCheckSpeed(speed?: unknown): SkillCheckSpeed {
@@ -3612,6 +3774,49 @@ export async function submitSkillCheckResult(
   }
 }
 
+export async function deleteSkillCheckResult(
+  partyId: string,
+  resultId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode apagar resultados de Skill Check.');
+  }
+  const safeResultId = sanitizeRemoteId(resultId);
+  if (!safeResultId) return;
+  const path = `parties/${partyId}/skillCheckResults/${safeResultId}`;
+  try {
+    await deleteDoc(doc(db, 'parties', partyId, 'skillCheckResults', safeResultId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearSkillCheckResults(partyId: string): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode limpar o histórico de Skill Checks.');
+  }
+  const path = `parties/${partyId}/skillCheckResults`;
+  let deleted = 0;
+  try {
+    for (let round = 0; round < 10; round += 1) {
+      const snap = await getDocs(
+        query(collection(db, 'parties', partyId, 'skillCheckResults'), limit(350)),
+      );
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+      deleted += snap.size;
+      if (snap.size < 350) break;
+    }
+    return deleted;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export function subscribeToTugDuel(
   partyId: string,
   onDuel: (duel: TugDuelDoc | null) => void,
@@ -3634,11 +3839,19 @@ export function subscribeToTugDuel(
         onDuel(null);
         return;
       }
+      const duelKind: DuelKind =
+        raw.duelKind && COMPETITION_DUEL_MODES.includes(raw.duelKind)
+          ? raw.duelKind
+          : 'tug';
       onDuel({
         partyId,
         seq: clamp(raw.seq ?? 1, 1, 1000000),
+        duelKind,
         speed: normalizeSkillCheckSpeed(raw.speed),
-        prompt: typeof raw.prompt === 'string' ? raw.prompt.slice(0, 60) : 'Cabo de Guerra!',
+        prompt:
+          typeof raw.prompt === 'string' && raw.prompt.trim()
+            ? raw.prompt.slice(0, 60)
+            : DUEL_KIND_LABELS[duelKind],
         playerAUid: raw.playerAUid,
         playerAName: (raw.playerAName || 'Jogador 1').slice(0, 80),
         playerBUid: raw.playerBUid,
@@ -3668,6 +3881,7 @@ export const TUG_PREP_COUNTDOWN_MS = 3000;
 export async function triggerLiveTugDuel(
   partyId: string,
   payload: {
+    duelKind?: DuelKind;
     playerAUid: string;
     playerAName: string;
     playerBUid: string;
@@ -3679,27 +3893,36 @@ export async function triggerLiveTugDuel(
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
-    throw new Error('Apenas a conta administradora pode iniciar o Cabo de Guerra.');
+    throw new Error('Apenas a conta administradora pode iniciar o duelo.');
   }
   if (!isValidPartyCode(partyId)) {
-    throw new Error('Abra o lobby ao vivo antes de iniciar o Cabo de Guerra.');
+    throw new Error('Abra o lobby ao vivo antes de iniciar o duelo.');
   }
   const safeA = sanitizeRemoteId(payload.playerAUid);
   const safeB = sanitizeRemoteId(payload.playerBUid);
   if (!safeA || !safeB || safeA === safeB) {
-    throw new Error('Escolha 2 jogadores diferentes para o Cabo de Guerra.');
+    throw new Error('Escolha 2 jogadores diferentes para o duelo.');
   }
+  const duelKind: DuelKind =
+    payload.duelKind && COMPETITION_DUEL_MODES.includes(payload.duelKind)
+      ? payload.duelKind
+      : 'tug';
   const speed = normalizeSkillCheckSpeed(payload.speed);
-  const durationMs = SKILL_CHECK_SPEED_META[speed].tugDurationMs;
+  const durationMs =
+    duelKind === 'tug'
+      ? SKILL_CHECK_SPEED_META[speed].tugDurationMs
+      : SKILL_CHECK_SPEED_META[speed].competitionDurationMs;
   const nextSeq = clamp((payload.prevSeq ?? 0) + 1, 1, 1000000);
   const endsAtMs = Date.now() + TUG_PREP_COUNTDOWN_MS + durationMs;
+  const defaultTitle = `${DUEL_KIND_LABELS[duelKind]}!`;
   const path = `parties/${partyId}/skillCheck/duel`;
   try {
     await setDoc(doc(db, 'parties', partyId, 'skillCheck', 'duel'), {
       partyId,
       seq: nextSeq,
+      duelKind,
       speed,
-      prompt: (payload.prompt || 'Cabo de Guerra!').trim().slice(0, 60) || 'Cabo de Guerra!',
+      prompt: (payload.prompt || defaultTitle).trim().slice(0, 60) || defaultTitle,
       playerAUid: safeA,
       playerAName: (payload.playerAName || 'Jogador 1').trim().slice(0, 80) || 'Jogador 1',
       playerBUid: safeB,

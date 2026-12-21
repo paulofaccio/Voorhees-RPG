@@ -48,7 +48,9 @@ import {
 } from '../types/character';
 import {
   DEFAULT_SKILL_CHECK_CONFIG,
+  DUEL_KIND_LABELS,
   DiceRollResultDoc,
+  DuelKind,
   LiveLobbyCharacter,
   LivePartyDoc,
   LiveViewer,
@@ -60,6 +62,7 @@ import {
   SkillCheckResultDoc,
   SkillCheckSpeed,
   UserPresenceProfile,
+  isCompetitionDuelMode,
   safeProfilePhotoUrl,
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
@@ -143,6 +146,7 @@ interface LobbyViewProps {
     }>,
   ) => Promise<void>;
   onTriggerTugDuel?: (duel: {
+    duelKind?: DuelKind;
     playerAUid: string;
     playerAName: string;
     playerBUid: string;
@@ -155,6 +159,10 @@ interface LobbyViewProps {
     prompt: string,
     speed?: SkillCheckSpeed,
   ) => void;
+  onDeleteSkillCheckResult?: (resultId: string) => Promise<void>;
+  onClearSkillCheckResults?: () => Promise<void>;
+  onDeleteDiceRollResult?: (resultId: string) => Promise<void>;
+  onClearDiceRollResults?: () => Promise<void>;
   onGrantDiceTurn?: (viewer: LiveViewer) => void;
   onEndDiceTurn?: () => void;
   onRemoveViewer?: (viewer: LiveViewer) => void | Promise<void>;
@@ -832,6 +840,10 @@ export function LobbyView({
   onTriggerSkillCheck,
   onTriggerTugDuel,
   onTestSkillCheck,
+  onDeleteSkillCheckResult,
+  onClearSkillCheckResults,
+  onDeleteDiceRollResult,
+  onClearDiceRollResults,
   onGrantDiceTurn,
   onEndDiceTurn,
   onRemoveViewer,
@@ -851,6 +863,12 @@ export function LobbyView({
   const [removingViewerId, setRemovingViewerId] = useState<string | null>(null);
   const [showSkillCheckHistory, setShowSkillCheckHistory] = useState(true);
   const [showDiceHistory, setShowDiceHistory] = useState(true);
+  const [deletingSkillId, setDeletingSkillId] = useState<string | null>(null);
+  const [confirmClearSkills, setConfirmClearSkills] = useState(false);
+  const [clearingSkills, setClearingSkills] = useState(false);
+  const [deletingDiceId, setDeletingDiceId] = useState<string | null>(null);
+  const [confirmClearDice, setConfirmClearDice] = useState(false);
+  const [clearingDice, setClearingDice] = useState(false);
   useEffect(() => {
     setScPromptDraft(skillCheckConfig.prompt);
   }, [skillCheckConfig.prompt]);
@@ -888,7 +906,7 @@ export function LobbyView({
         intensity={personalBg.animationIntensity}
       />
 
-      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-4">
+      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-5">
         {onEnableAudio && (
           <AudioUnlockBanner
             visible={showAudioBanner}
@@ -1284,14 +1302,14 @@ export function LobbyView({
 
         {/* Side-by-Side Row: Skill Checks History + Dice Roll History */}
         {(skillCheckResults.length > 0 || diceRollResults.length > 0 || !isPreview || isGlobalAdmin) && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
             {/* Skill Check Results Feed */}
             {showSkillCheckHistory ? (
               <section
-                className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+                className="theme-card p-3.5 sm:p-4 space-y-2.5 border border-white/15"
                 aria-label="Resultados de Skill Check"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2
                     className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider min-w-0 truncate"
                     style={{ color: 'var(--theme-text)' }}
@@ -1301,15 +1319,56 @@ export function LobbyView({
                       Skill Checks ({skillCheckResults.length})
                     </span>
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => setShowSkillCheckHistory(false)}
-                    aria-label="Fechar histórico de Skill Checks"
-                    className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-bold whitespace-nowrap"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    Fechar
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isGlobalAdmin && skillCheckResults.length > 0 && onClearSkillCheckResults && (
+                      confirmClearSkills ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={clearingSkills}
+                            onClick={async () => {
+                              setClearingSkills(true);
+                              try {
+                                await onClearSkillCheckResults();
+                                setConfirmClearSkills(false);
+                              } finally {
+                                setClearingSkills(false);
+                              }
+                            }}
+                            className="touch-btn flex h-8 items-center rounded-[var(--theme-radius-sm)] bg-red-600 px-2.5 text-[11px] font-bold text-white whitespace-nowrap disabled:opacity-50"
+                          >
+                            {clearingSkills ? 'Apagando...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={clearingSkills}
+                            onClick={() => setConfirmClearSkills(false)}
+                            className="touch-btn theme-btn-ghost flex h-8 items-center px-2 text-[11px] font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearSkills(true)}
+                          className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-2.5 text-[11px] font-bold text-red-200 whitespace-nowrap hover:bg-red-500/25"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          Limpar tudo
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowSkillCheckHistory(false)}
+                      aria-label="Fechar histórico de Skill Checks"
+                      className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-bold whitespace-nowrap"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Fechar
+                    </button>
+                  </div>
                 </div>
                 {skillCheckResults.length === 0 ? (
                   <p className="text-xs py-1" style={{ color: 'var(--theme-text-muted)' }}>
@@ -1317,7 +1376,7 @@ export function LobbyView({
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {skillCheckResults.slice(0, 6).map((res) => (
+                    {skillCheckResults.slice(0, 8).map((res) => (
                       <div
                         key={res.id}
                         className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-xs ${
@@ -1334,21 +1393,45 @@ export function LobbyView({
                           )}
                           <div className="min-w-0">
                             <p className="font-bold truncate">{res.playerName}</p>
-                            <p className="text-[10px] opacity-80 tabular-nums">
+                            <p className="text-[10px] opacity-80 truncate tabular-nums">
+                              {isCompetitionDuelMode(res.mode)
+                                ? `${DUEL_KIND_LABELS[res.mode as DuelKind]} · `
+                                : ''}
                               {res.speed ? `${SKILL_CHECK_SPEED_META[res.speed].shortLabel} · ` : ''}
                               {(res.reactionMs / 1000).toFixed(2)}s
                             </p>
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-                            res.passed
-                              ? 'bg-emerald-500 text-zinc-950'
-                              : 'bg-red-500 text-white'
-                          }`}
-                        >
-                          {res.passed ? 'Acertou' : 'Errou'}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                              res.passed
+                                ? 'bg-emerald-500 text-zinc-950'
+                                : 'bg-red-500 text-white'
+                            }`}
+                          >
+                            {res.passed ? 'Acertou' : 'Errou'}
+                          </span>
+                          {isGlobalAdmin && onDeleteSkillCheckResult && (
+                            <button
+                              type="button"
+                              disabled={deletingSkillId === res.id}
+                              onClick={async () => {
+                                setDeletingSkillId(res.id);
+                                try {
+                                  await onDeleteSkillCheckResult(res.id);
+                                } finally {
+                                  setDeletingSkillId((cur) => (cur === res.id ? null : cur));
+                                }
+                              }}
+                              title={`Apagar resultado de ${res.playerName}`}
+                              aria-label={`Apagar resultado de ${res.playerName}`}
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-red-400/35 bg-red-500/15 text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1373,10 +1456,10 @@ export function LobbyView({
             {/* Dice Roll History Feed */}
             {showDiceHistory ? (
               <section
-                className="theme-card p-3 sm:p-4 space-y-2.5 border border-white/15"
+                className="theme-card p-3.5 sm:p-4 space-y-2.5 border border-white/15"
                 aria-label="Histórico de Dados da Mesa"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2
                     className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider min-w-0 truncate"
                     style={{ color: 'var(--theme-text)' }}
@@ -1386,15 +1469,56 @@ export function LobbyView({
                       Histórico de Dados ({diceRollResults.length})
                     </span>
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => setShowDiceHistory(false)}
-                    aria-label="Fechar histórico de dados"
-                    className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-bold whitespace-nowrap"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    Fechar
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isGlobalAdmin && diceRollResults.length > 0 && onClearDiceRollResults && (
+                      confirmClearDice ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={clearingDice}
+                            onClick={async () => {
+                              setClearingDice(true);
+                              try {
+                                await onClearDiceRollResults();
+                                setConfirmClearDice(false);
+                              } finally {
+                                setClearingDice(false);
+                              }
+                            }}
+                            className="touch-btn flex h-8 items-center rounded-[var(--theme-radius-sm)] bg-red-600 px-2.5 text-[11px] font-bold text-white whitespace-nowrap disabled:opacity-50"
+                          >
+                            {clearingDice ? 'Apagando...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={clearingDice}
+                            onClick={() => setConfirmClearDice(false)}
+                            className="touch-btn theme-btn-ghost flex h-8 items-center px-2 text-[11px] font-semibold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearDice(true)}
+                          className="touch-btn flex h-8 items-center gap-1 rounded-[var(--theme-radius-sm)] border border-red-400/40 bg-red-500/15 px-2.5 text-[11px] font-bold text-red-200 whitespace-nowrap hover:bg-red-500/25"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          Limpar tudo
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowDiceHistory(false)}
+                      aria-label="Fechar histórico de dados"
+                      className="touch-btn theme-btn-ghost flex h-8 shrink-0 items-center gap-1 px-2.5 text-[11px] font-bold whitespace-nowrap"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Fechar
+                    </button>
+                  </div>
                 </div>
                 {diceRollResults.length === 0 ? (
                   <p className="text-xs py-1" style={{ color: 'var(--theme-text-muted)' }}>
@@ -1402,7 +1526,7 @@ export function LobbyView({
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {diceRollResults.slice(0, 6).map((res) => {
+                    {diceRollResults.slice(0, 8).map((res) => {
                       const isSelf = Boolean(currentUserId && res.playerUid === currentUserId);
                       const isCrit = res.flag === 'crit';
                       const isFail = res.flag === 'fail';
@@ -1456,6 +1580,25 @@ export function LobbyView({
                             >
                               {res.total}
                             </span>
+                            {isGlobalAdmin && onDeleteDiceRollResult && (
+                              <button
+                                type="button"
+                                disabled={deletingDiceId === res.id}
+                                onClick={async () => {
+                                  setDeletingDiceId(res.id);
+                                  try {
+                                    await onDeleteDiceRollResult(res.id);
+                                  } finally {
+                                    setDeletingDiceId((cur) => (cur === res.id ? null : cur));
+                                  }
+                                }}
+                                title={`Apagar rolagem de ${res.playerName}`}
+                                aria-label={`Apagar rolagem de ${res.playerName}`}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-red-400/35 bg-red-500/15 text-red-200 hover:bg-red-500/30 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1507,7 +1650,11 @@ export function LobbyView({
                 : [];
           const activeSpeed: SkillCheckSpeed = skillCheckConfig.speed || 'normal';
           const activeSpeedMeta = SKILL_CHECK_SPEED_META[activeSpeed];
-          const isTugMode = skillCheckConfig.mode === 'tug';
+          const isCompetitionMode = isCompetitionDuelMode(skillCheckConfig.mode);
+          const activeDuelKind: DuelKind = isCompetitionMode
+            ? (skillCheckConfig.mode as DuelKind)
+            : 'tug';
+          const activeDuelLabel = DUEL_KIND_LABELS[activeDuelKind];
           const resolvedTugAUid = eligibleTargets.some((t) => t.uid === tugPlayerAUid)
             ? tugPlayerAUid
             : (eligibleTargets[0]?.uid ?? '');
@@ -1549,7 +1696,7 @@ export function LobbyView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300">
-                    {isTugMode ? (
+                    {isCompetitionMode ? (
                       <Swords className="h-4 w-4" aria-hidden="true" />
                     ) : (
                       <ShieldCheck className="h-4 w-4" aria-hidden="true" />
@@ -1560,8 +1707,8 @@ export function LobbyView({
                       Skill Check (Admin) · {activeSpeedMeta.label}
                     </h2>
                     <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
-                      {isTugMode
-                        ? 'Escolha 2 jogadores para o duelo. Todos da mesa veem ao vivo.'
+                      {isCompetitionMode
+                        ? `Competição: ${activeDuelLabel} · escolha 2 jogadores (todos veem ao vivo).`
                         : 'Escolha o formato, a velocidade e quem precisa acertar.'}
                     </p>
                   </div>
@@ -1593,7 +1740,7 @@ export function LobbyView({
               </div>
 
               {/* Format selection */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                 {(
                   [
                     { id: 'needle', label: 'Ponteiro' },
@@ -1602,6 +1749,9 @@ export function LobbyView({
                     { id: 'mash', label: 'Encher Barra' },
                     { id: 'pressure', label: 'Manter na Linha' },
                     { id: 'tug', label: 'Cabo de Guerra' },
+                    { id: 'targets', label: 'Chuva de Alvos' },
+                    { id: 'precision', label: 'Duelo de Precisão' },
+                    { id: 'sequence', label: 'Sequência Relâmpago' },
                     { id: 'random', label: 'Aleatório' },
                   ] as { id: SkillCheckModeSetting; label: string }[]
                 ).map((opt) => {
@@ -1620,7 +1770,7 @@ export function LobbyView({
                           setScBusy(false);
                         }
                       }}
-                      className="touch-btn whitespace-nowrap rounded-xl border py-2 px-2 text-xs font-semibold"
+                      className="touch-btn whitespace-nowrap rounded-xl border py-2 px-2 text-xs font-semibold truncate"
                       style={
                         selected
                           ? {
@@ -1691,13 +1841,13 @@ export function LobbyView({
                 })}
               </div>
 
-              {/* Target selection OR 2-Duelist selector for Cabo de Guerra */}
-              {isTugMode ? (
+              {/* Target selection OR 2-Duelist selector for Competitive Duels */}
+              {isCompetitionMode ? (
                 <div className="theme-card-inset p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="flex items-center gap-1.5 font-bold text-amber-200">
                       <Swords className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                      Duelistas do Cabo de Guerra
+                      Duelistas · {activeDuelLabel}
                     </span>
                     {tugPlayerA && tugPlayerB && (
                       <span className="font-semibold text-zinc-200 truncate max-w-[260px]">
@@ -1878,8 +2028,8 @@ export function LobbyView({
                 value={scPromptDraft}
                 onChange={(e) => setScPromptDraft(e.target.value)}
                 placeholder={
-                  isTugMode
-                    ? 'Título do duelo (ex: Disputa de Força!)'
+                  isCompetitionMode
+                    ? `Título do duelo (${activeDuelLabel})`
                     : 'Título (ex: Esquive do ataque!)'
                 }
                 className="theme-input h-9 w-full px-3 text-xs"
@@ -1893,7 +2043,7 @@ export function LobbyView({
                       onTestSkillCheck(
                         skillCheckConfig.mode,
                         scPromptDraft.trim() ||
-                          (isTugMode ? 'Cabo de Guerra!' : 'Teste de Reflexo!'),
+                          (isCompetitionMode ? `${activeDuelLabel}!` : 'Teste de Reflexo!'),
                         activeSpeed,
                       )
                     }
@@ -1903,7 +2053,7 @@ export function LobbyView({
                     Testar na minha tela
                   </button>
                 )}
-                {isTugMode
+                {isCompetitionMode
                   ? onTriggerTugDuel && (
                       <button
                         type="button"
@@ -1918,12 +2068,13 @@ export function LobbyView({
                           setScBusy(true);
                           try {
                             await onTriggerTugDuel({
+                              duelKind: activeDuelKind,
                               playerAUid: tugPlayerA.uid,
                               playerAName: tugPlayerA.name,
                               playerBUid: tugPlayerB.uid,
                               playerBName: tugPlayerB.name,
                               speed: activeSpeed,
-                              prompt: scPromptDraft.trim() || 'Cabo de Guerra!',
+                              prompt: scPromptDraft.trim() || `${activeDuelLabel}!`,
                             });
                           } finally {
                             setScBusy(false);

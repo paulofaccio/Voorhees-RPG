@@ -15,6 +15,7 @@ import {
   HomeBgMode,
   HomeConfigDoc,
   resetHomeConfig,
+  resetPreLobbyConfig,
   safeHomeBgImageUrl,
   updateHomeConfig,
 } from '../services/partyService';
@@ -27,11 +28,14 @@ import {
 import { compressImageFile } from './IconLibrary';
 import { WallpaperSceneArt } from './WallpaperSceneArt';
 
+export type HomeBgTarget = 'home' | 'prelobby';
+
 interface HomeBackgroundModalProps {
   open: boolean;
   config: HomeConfigDoc;
   adminDisplayName: string;
   initialTab?: HomeBgTab;
+  initialTarget?: HomeBgTarget;
   onClose: () => void;
   onNotify?: (msg: string) => void;
 }
@@ -63,9 +67,11 @@ export function HomeBackgroundModal({
   config,
   adminDisplayName,
   initialTab,
+  initialTarget = 'home',
   onClose,
   onNotify,
 }: HomeBackgroundModalProps) {
+  const [target, setTarget] = useState<HomeBgTarget>(initialTarget);
   const [tab, setTab] = useState<HomeBgTab>('upload');
   const [category, setCategory] = useState<BackgroundCategory>('all');
   const [search, setSearch] = useState('');
@@ -79,29 +85,40 @@ export function HomeBackgroundModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
+  const syncFormForTarget = (nextTarget: HomeBgTarget) => {
+    const mode =
+      nextTarget === 'prelobby' ? (config.preLobbyBgMode ?? 'default') : config.bgMode;
+    const preset =
+      nextTarget === 'prelobby' ? (config.preLobbyPresetId ?? '') : config.presetId;
+    const image =
+      nextTarget === 'prelobby' ? (config.preLobbyBgImage ?? '') : config.bgImage;
+    const overlay =
+      nextTarget === 'prelobby'
+        ? (config.preLobbyBgOverlay ?? 48)
+        : config.bgOverlay;
     setError(null);
-    setBgMode(config.bgMode);
-    setPresetId(config.presetId);
-    setBgImage(config.bgImage);
-    setBgOverlay(config.bgOverlay);
-    setUrlDraft(
-      config.bgMode === 'url' && config.bgImage.startsWith('https://')
-        ? config.bgImage
-        : '',
-    );
+    setBgMode(mode);
+    setPresetId(preset);
+    setBgImage(image);
+    setBgOverlay(overlay);
+    setUrlDraft(mode === 'url' && image.startsWith('https://') ? image : '');
     setTab(
       initialTab ??
-        (config.bgMode === 'upload'
+        (mode === 'upload'
           ? 'upload'
-          : config.bgMode === 'url'
+          : mode === 'url'
             ? 'url'
-            : config.bgMode === 'preset'
+            : mode === 'preset'
               ? 'preset'
               : 'upload'),
     );
-  }, [open, config, initialTab]);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setTarget(initialTarget);
+    syncFormForTarget(initialTarget);
+  }, [open, config, initialTab, initialTarget]);
 
   useEffect(() => {
     if (!open) return;
@@ -186,20 +203,31 @@ export function HomeBackgroundModal({
     }
     setBusy(true);
     try {
-      await updateHomeConfig({
-        bgMode,
-        presetId,
-        bgImage,
-        bgOverlay,
-        updatedByName: adminDisplayName,
-      });
-      onNotify?.('Fundo da tela inicial atualizado para todos os jogadores!');
+      if (target === 'prelobby') {
+        await updateHomeConfig({
+          preLobbyBgMode: bgMode,
+          preLobbyPresetId: presetId,
+          preLobbyBgImage: bgImage,
+          preLobbyBgOverlay: bgOverlay,
+          updatedByName: adminDisplayName,
+        });
+        onNotify?.('Fundo do Pré-Início atualizado para todos!');
+      } else {
+        await updateHomeConfig({
+          bgMode,
+          presetId,
+          bgImage,
+          bgOverlay,
+          updatedByName: adminDisplayName,
+        });
+        onNotify?.('Fundo da tela inicial atualizado para todos os jogadores!');
+      }
       onClose();
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Não foi possível publicar o fundo inicial.',
+          : 'Não foi possível publicar o fundo selecionado.',
       );
     } finally {
       setBusy(false);
@@ -210,8 +238,13 @@ export function HomeBackgroundModal({
     setError(null);
     setBusy(true);
     try {
-      await resetHomeConfig(adminDisplayName);
-      onNotify?.('Fundo padrão restaurado para todos!');
+      if (target === 'prelobby') {
+        await resetPreLobbyConfig(adminDisplayName);
+        onNotify?.('Fundo padrão do Pré-Início restaurado para todos!');
+      } else {
+        await resetHomeConfig(adminDisplayName);
+        onNotify?.('Fundo padrão restaurado para todos!');
+      }
       onClose();
     } catch (err) {
       setError(
@@ -252,10 +285,14 @@ export function HomeBackgroundModal({
             </span>
             <div>
               <h2 id="home-bg-modal-title" className="text-base font-bold leading-tight">
-                Editar Início — Atualização Global
+                {target === 'prelobby'
+                  ? 'Editar Pré-Início — Atualização Global'
+                  : 'Editar Início — Atualização Global'}
               </h2>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Todos os jogadores verão este fundo ao vivo na tela inicial.
+                {target === 'prelobby'
+                  ? 'Todos verão este fundo ao abrir o app no Pré-Início.'
+                  : 'Todos os jogadores verão este fundo ao vivo na tela inicial.'}
               </p>
             </div>
           </div>
@@ -276,6 +313,48 @@ export function HomeBackgroundModal({
         </div>
 
         <div className="p-5 space-y-4">
+          {/* Target screen selector */}
+          <div
+            className="grid grid-cols-2 gap-1.5 rounded-2xl p-1 border"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-color)',
+            }}
+          >
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTarget('prelobby');
+                syncFormForTarget('prelobby');
+              }}
+              className="flex min-h-[40px] items-center justify-center rounded-xl px-3 text-xs font-bold cursor-pointer"
+              style={
+                target === 'prelobby'
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              Fundo do Pré-Início
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTarget('home');
+                syncFormForTarget('home');
+              }}
+              className="flex min-h-[40px] items-center justify-center rounded-xl px-3 text-xs font-bold cursor-pointer"
+              style={
+                target === 'home'
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              Fundo da Tela Inicial
+            </button>
+          </div>
+
           {/* Live Preview */}
           <div
             className="relative h-36 rounded-2xl overflow-hidden border"

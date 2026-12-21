@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   BookOpen,
   ChevronRight,
@@ -76,6 +77,7 @@ interface HomeHubViewProps {
   onOpenCidadeDorme?: (roomId?: string | null) => void;
   onOpenVoorhees?: () => void;
   onOpenSkillShop?: (initialTab?: 'shop' | 'classes' | 'items' | 'gangs') => void;
+  onBackToPreLobby?: () => void;
 }
 
 export function HomeHubView({
@@ -119,6 +121,7 @@ export function HomeHubView({
   onOpenCidadeDorme,
   onOpenVoorhees,
   onOpenSkillShop,
+  onBackToPreLobby,
 }: HomeHubViewProps) {
   const [codeDraft, setCodeDraft] = useState('');
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
@@ -186,8 +189,22 @@ export function HomeHubView({
         }}
       >
         <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-3 py-2 sm:px-6">
-          {/* Left: Admin-only Global Background Gallery Button */}
+          {/* Left: Back to Pré-Início + Admin-only Global Background Gallery Button */}
           <div className="flex items-center gap-2 min-w-0">
+            {onBackToPreLobby && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onBackToPreLobby();
+                }}
+                aria-label="Voltar para o Pré-Início"
+                className="touch-btn theme-btn-ghost flex min-h-[44px] items-center gap-1.5 px-2.5 text-xs font-semibold whitespace-nowrap"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Pré-Início</span>
+              </button>
+            )}
             {isGlobalAdmin && onOpenEditHomeBackground ? (
               <button
                 type="button"

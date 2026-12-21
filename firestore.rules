@@ -161,8 +161,8 @@ service cloud.firestore {
           'targetName', 'speed', 'prompt', 'seq', 'updatedAt'
         ])
         && data.enabled is bool
-        && data.mode is string && data.mode in ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug', 'random']
-        && data.activeMode is string && data.activeMode in ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug']
+        && data.mode is string && data.mode in ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug', 'targets', 'precision', 'sequence', 'random']
+        && data.activeMode is string && data.activeMode in ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug', 'targets', 'precision', 'sequence']
         && data.targetUid is string && data.targetUid.size() <= 128
         && (data.targetUid.size() == 0 || isValidId(data.targetUid))
         && (!('targetUids' in data) || (
@@ -192,7 +192,7 @@ service cloud.firestore {
         && data.playerUid is string && isValidId(data.playerUid)
         && data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 80
         && data.seq is int && data.seq >= 1 && data.seq <= 1000000
-        && data.mode is string && data.mode in ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug']
+        && data.mode is string && data.mode in ['needle', 'tap', 'shrink', 'mash', 'pressure', 'tug', 'targets', 'precision', 'sequence']
         && (!('speed' in data) || (data.speed is string && data.speed in ['normal', 'fast', 'extreme']))
         && data.passed is bool
         && data.reactionMs is int && data.reactionMs >= 0 && data.reactionMs <= 20000
@@ -207,12 +207,13 @@ service cloud.firestore {
           'tapsA', 'tapsB', 'durationMs', 'endsAtMs', 'active', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'partyId', 'seq', 'speed', 'prompt',
+          'partyId', 'seq', 'duelKind', 'speed', 'prompt',
           'playerAUid', 'playerAName', 'playerBUid', 'playerBName',
           'tapsA', 'tapsB', 'durationMs', 'endsAtMs', 'active', 'updatedAt'
         ])
         && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
         && data.seq is int && data.seq >= 1 && data.seq <= 1000000
+        && (!('duelKind' in data) || (data.duelKind is string && data.duelKind in ['tug', 'targets', 'precision', 'sequence']))
         && data.speed is string && data.speed in ['normal', 'fast', 'extreme']
         && data.prompt is string && data.prompt.size() <= 60
         && data.playerAUid is string && isValidId(data.playerAUid)
@@ -633,6 +634,7 @@ service cloud.firestore {
       return data.keys().hasAll(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
         && data.keys().hasOnly([
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
+          'preLobbyBgMode', 'preLobbyPresetId', 'preLobbyBgImage', 'preLobbyBgOverlay',
           'activePartyId', 'activePartyName', 'activeLobbyOpen',
           'activeCidadeRoomId', 'activeCidadeOpen',
           'voorheesBio', 'voorheesSocials',
@@ -642,6 +644,10 @@ service cloud.firestore {
         && data.presetId is string && data.presetId.size() <= 64
         && isValidHomeBgUrl(data.bgImage)
         && data.bgOverlay is int && data.bgOverlay >= 20 && data.bgOverlay <= 90
+        && (!('preLobbyBgMode' in data) || (data.preLobbyBgMode is string && data.preLobbyBgMode in ['default', 'preset', 'upload', 'url']))
+        && (!('preLobbyPresetId' in data) || (data.preLobbyPresetId is string && data.preLobbyPresetId.size() <= 64))
+        && (!('preLobbyBgImage' in data) || isValidHomeBgUrl(data.preLobbyBgImage))
+        && (!('preLobbyBgOverlay' in data) || (data.preLobbyBgOverlay is int && data.preLobbyBgOverlay >= 20 && data.preLobbyBgOverlay <= 90))
         && (!('activePartyId' in data) || (
           data.activePartyId is string
           && data.activePartyId.size() <= 64
@@ -1372,10 +1378,9 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isSignedIn()
+        allow delete: if isAdmin()
           && isValidId(partyId)
-          && isValidId(resultId)
-          && (isPartyOwner(partyId) || isAdmin());
+          && isValidId(resultId);
       }
 
       match /diceRollResults/{rollId} {
@@ -1404,10 +1409,9 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isSignedIn()
+        allow delete: if isAdmin()
           && isValidId(partyId)
-          && isValidId(rollId)
-          && (isPartyOwner(partyId) || isAdmin());
+          && isValidId(rollId);
       }
     }
 
