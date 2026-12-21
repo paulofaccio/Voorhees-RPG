@@ -29,7 +29,7 @@ import {
   upsertNpcProfilePhoto,
   upsertUserNpcRelationship,
 } from '../services/partyService';
-import { compressImageFile } from './IconLibrary';
+import { NpcPhotoCropModal } from './NpcPhotoCropModal';
 import { soundEngine } from '../utils/soundEngine';
 
 interface NpcCharactersModalProps {
@@ -46,20 +46,23 @@ interface NpcDraft {
   status: string;
 }
 
-async function compressNpcPortrait(file: File): Promise<string> {
-  const attempts: Array<[number, number]> = [
-    [320, 0.78],
-    [256, 0.7],
-    [192, 0.62],
-    [144, 0.55],
-  ];
-  for (const [dim, quality] of attempts) {
-    const dataUrl = await compressImageFile(file, dim, quality);
-    if (dataUrl.length <= 215000 && safeProfilePhotoUrl(dataUrl)) {
-      return dataUrl;
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Selecione um arquivo de imagem válido.'));
+      return;
     }
-  }
-  throw new Error('A foto ficou muito grande ou em formato incompatível. Tente JPG ou PNG.');
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Formato de imagem inválido.'));
+      }
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function getLevelAccent(level: number): string {
@@ -88,10 +91,9 @@ export function NpcCharactersModal({
   const [uploadingPhotoNpcId, setUploadingPhotoNpcId] = useState<string | null>(null);
   const [selectedGangFilter, setSelectedGangFilter] = useState<RpgGangId | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [zoomedNpc, setZoomedNpc] = useState<{
-    name: string;
-    groupTitle: string;
-    photoUrl: string;
+  const [cropPending, setCropPending] = useState<{
+    npc: EscolaNpcDefinition;
+    imageDataUrl: string;
     accentColor: string;
   } | null>(null);
 
@@ -183,17 +185,13 @@ export function NpcCharactersModal({
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (zoomedNpc) {
-          setZoomedNpc(null);
-        } else {
-          onClose();
-        }
+      if (e.key === 'Escape' && !cropPending) {
+        onClose();
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, zoomedNpc, onClose]);
+  }, [open, cropPending, onClose]);
 
   const selectedTargetProfile = useMemo(
     () => registeredUsers.find((u) => u.uid === effectiveTargetUid) ?? null,
@@ -305,26 +303,46 @@ export function NpcCharactersModal({
     }
   };
 
-  const handleNpcPhotoUpload = async (
+  const handleNpcPhotoSelect = async (
     npc: EscolaNpcDefinition,
+    accentColor: string,
     e: ChangeEvent<HTMLInputElement>,
   ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !isGlobalAdmin) return;
-    setUploadingPhotoNpcId(npc.id);
     try {
-      const compressed = await compressNpcPortrait(file);
-      const savedPhoto = await upsertNpcProfilePhoto(npc.id, compressed);
+      const imageDataUrl = await readFileAsDataUrl(file);
+      setCropPending({
+        npc,
+        imageDataUrl,
+        accentColor,
+      });
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível abrir a foto para recorte.',
+      );
+    }
+  };
+
+  const handleConfirmCroppedPhoto = async (croppedDataUrl: string) => {
+    if (!cropPending || !isGlobalAdmin) return;
+    const targetNpc = cropPending.npc;
+    setUploadingPhotoNpcId(targetNpc.id);
+    try {
+      const savedPhoto = await upsertNpcProfilePhoto(targetNpc.id, croppedDataUrl);
       setNpcProfiles((prev) => ({
         ...prev,
-        [npc.id]: {
-          npcId: npc.id,
+        [targetNpc.id]: {
+          npcId: targetNpc.id,
           photoUrl: savedPhoto,
           updatedByUid: currentUserId || '',
         },
       }));
-      onNotify?.(`Foto de ${npc.name} atualizada para todos!`);
+      setCropPending(null);
+      onNotify?.(`Foto de ${targetNpc.name} atualizada para todos!`);
     } catch (err) {
       onNotify?.(
         err instanceof Error
@@ -610,27 +628,18 @@ export function NpcCharactersModal({
                         <div className="flex items-start gap-3">
                           <div className="relative shrink-0">
                             {photoUrl ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setZoomedNpc({
-                                    name: npc.name,
-                                    groupTitle: group.groupTitle,
-                                    photoUrl,
-                                    accentColor: group.accentColor,
-                                  })
-                                }
-                                aria-label={`Ampliar foto de ${npc.name}`}
-                                className="block h-16 w-16 overflow-hidden rounded-xl border transition-transform hover:scale-105 cursor-pointer"
+                              <div
+                                className="h-16 w-16 overflow-hidden rounded-xl border select-none"
                                 style={{ borderColor: group.accentColor }}
                               >
                                 <img
                                   src={photoUrl}
                                   alt={npc.name}
                                   referrerPolicy="no-referrer"
-                                  className="h-full w-full object-cover"
+                                  draggable={false}
+                                  className="h-full w-full object-cover pointer-events-none select-none"
                                 />
-                              </button>
+                              </div>
                             ) : (
                               <div
                                 className="flex h-16 w-16 items-center justify-center rounded-xl border text-lg font-extrabold"
@@ -652,7 +661,7 @@ export function NpcCharactersModal({
                                     borderColor: 'var(--theme-border)',
                                     color: 'var(--theme-text-muted)',
                                   }}
-                                  title={`Alterar foto de ${npc.name}`}
+                                  title={`Alterar e recortar foto de ${npc.name}`}
                                 >
                                   <Camera className="h-3 w-3 shrink-0" aria-hidden="true" />
                                   <span>{uploadingPhoto ? '...' : 'Foto'}</span>
@@ -660,7 +669,9 @@ export function NpcCharactersModal({
                                     type="file"
                                     accept="image/*"
                                     disabled={uploadingPhoto}
-                                    onChange={(e) => void handleNpcPhotoUpload(npc, e)}
+                                    onChange={(e) =>
+                                      void handleNpcPhotoSelect(npc, group.accentColor, e)
+                                    }
                                     className="sr-only"
                                   />
                                 </label>
@@ -834,44 +845,21 @@ export function NpcCharactersModal({
         </div>
       </div>
 
-      {/* Lightbox Photo Zoom */}
-      {zoomedNpc && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4"
-          onClick={() => setZoomedNpc(null)}
-        >
-          <div
-            className="relative max-w-md w-full rounded-2xl border p-4 space-y-3"
-            style={{
-              backgroundColor: 'var(--theme-surface-elevated)',
-              borderColor: zoomedNpc.accentColor,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="theme-heading text-base font-extrabold">{zoomedNpc.name}</p>
-                <p className="text-xs font-semibold" style={{ color: zoomedNpc.accentColor }}>
-                  {zoomedNpc.groupTitle}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setZoomedNpc(null)}
-                aria-label="Fechar ampliação"
-                className="touch-btn theme-btn-ghost flex h-10 w-10 items-center justify-center"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            <img
-              src={zoomedNpc.photoUrl}
-              alt={zoomedNpc.name}
-              referrerPolicy="no-referrer"
-              className="w-full max-h-[65dvh] rounded-xl object-contain bg-black/30"
-            />
-          </div>
-        </div>
+      {/* Interactive Image Crop Modal */}
+      {cropPending && (
+        <NpcPhotoCropModal
+          open={Boolean(cropPending)}
+          npcName={cropPending.npc.name}
+          imageDataUrl={cropPending.imageDataUrl}
+          accentColor={cropPending.accentColor}
+          saving={uploadingPhotoNpcId === cropPending.npc.id}
+          onCancel={() => {
+            if (!uploadingPhotoNpcId) {
+              setCropPending(null);
+            }
+          }}
+          onConfirm={handleConfirmCroppedPhoto}
+        />
       )}
     </div>
   );
