@@ -41,7 +41,28 @@ export class ErrorBoundary extends Component<Props, State> {
             </p>
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                const tasks: Promise<unknown>[] = [];
+                try {
+                  if ('serviceWorker' in navigator) {
+                    tasks.push(
+                      navigator.serviceWorker
+                        .getRegistrations()
+                        .then((regs) => Promise.all(regs.map((r) => r.unregister()))),
+                    );
+                  }
+                  if ('caches' in window) {
+                    tasks.push(
+                      caches
+                        .keys()
+                        .then((keys) => Promise.all(keys.map((k) => caches.delete(k)))),
+                    );
+                  }
+                } catch {
+                  // ignore
+                }
+                Promise.all(tasks).finally(() => window.location.reload());
+              }}
               className="touch-btn theme-btn-primary mt-5 h-11 px-5 text-sm font-semibold"
             >
               Recarregar página

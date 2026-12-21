@@ -73,6 +73,27 @@ export function initPWAUpdater() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
 
+  if (import.meta.env.DEV) {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+    }
+    return;
+  }
+
+  window.addEventListener('vite:preloadError', () => {
+    try {
+      if (window.sessionStorage.getItem('__rpg_preload_reload') !== '1') {
+        window.sessionStorage.setItem('__rpg_preload_reload', '1');
+        window.location.reload();
+      }
+    } catch {
+      window.location.reload();
+    }
+  });
+
   updateSWFn = registerSW({
     immediate: true,
     onNeedRefresh() {

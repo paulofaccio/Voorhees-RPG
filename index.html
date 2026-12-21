@@ -17,6 +17,68 @@
         window.__deferredPWAInstallPrompt = e;
         window.dispatchEvent(new Event('pwa-prompt-ready'));
       });
+      (function () {
+        var RECOVER_KEY = '__rpg_boot_recover';
+        function clearCachesAndReload(force) {
+          try {
+            if (!force && window.sessionStorage.getItem(RECOVER_KEY) === '1') {
+              showRecoveryUI();
+              return;
+            }
+            window.sessionStorage.setItem(RECOVER_KEY, '1');
+          } catch (_) {}
+          var tasks = [];
+          try {
+            if ('serviceWorker' in navigator) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+            if ('caches' in window) {
+              tasks.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+              );
+            }
+          } catch (_) {}
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
+        }
+        function showRecoveryUI() {
+          var root = document.getElementById('root');
+          if (!root || window.__appMounted || root.childElementCount > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0b0d11;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif">' +
+              '<div style="max-width:380px;width:100%;background:#13171f;border:1px solid #232a36;border-radius:16px;padding:24px;text-align:center">' +
+                '<h1 style="margin:0;font-size:18px;font-weight:700">Não foi possível abrir o app</h1>' +
+                '<p style="margin:10px 0 0;font-size:14px;line-height:1.5;color:#94a3b8">O navegador guardou uma versão antiga em cache. Toque abaixo para atualizar e abrir novamente.</p>' +
+                '<button id="__rpg_retry_btn" type="button" style="margin-top:18px;height:44px;padding:0 20px;border:0;border-radius:10px;background:#e2e8f0;color:#0b0d11;font-size:14px;font-weight:700;cursor:pointer">Recarregar aplicativo</button>' +
+              '</div>' +
+            '</div>';
+          var btn = document.getElementById('__rpg_retry_btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              clearCachesAndReload(true);
+            });
+          }
+        }
+        window.addEventListener('error', function (ev) {
+          if (window.__appMounted) return;
+          var target = ev && ev.target;
+          if (target && target.tagName === 'SCRIPT') {
+            clearCachesAndReload(false);
+          }
+        }, true);
+        window.setTimeout(function () {
+          if (!window.__appMounted) {
+            clearCachesAndReload(false);
+          }
+        }, 6500);
+      })();
     </script>
     <title>Ficha de Status RPG</title>
     <meta
@@ -37,7 +99,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="antialiased">
+  <body class="antialiased" style="background-color:#0b0d11;color:#f1f5f9;">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
