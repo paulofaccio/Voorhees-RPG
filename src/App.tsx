@@ -79,10 +79,14 @@ import {
   LobbyEventKind,
   LobbyRosterEntry,
   NotificationKind,
+  NpcRelationshipDoc,
   PartyChatDoc,
   PartyNotificationDoc,
   PartyPurchasedSkillDoc,
+  RpgClueDoc,
+  RpgMapPinDoc,
   RpgUniverse,
+  RpgWorldStateDoc,
   SKILL_CHECK_SPEED_META,
   ScreamCatalogEntry,
   SkillCheckConfigDoc,
@@ -99,6 +103,7 @@ import {
   clearDiceRollResults,
   clearSkillCheckResults,
   closeLobbySession,
+  createDefaultRpgWorldState,
   createGlobalNotification,
   createLiveParty,
   createPartyNotification,
@@ -150,14 +155,19 @@ import {
   subscribeToPartyNotifications,
   subscribeToPartyPurchasedSkills,
   subscribeToPartyViewers,
+  subscribeToRpgClues,
+  subscribeToRpgMapPins,
+  subscribeToRpgWorldState,
   subscribeToScreamCatalog,
   subscribeToSkillCheckConfig,
   subscribeToSkillCheckResults,
   subscribeToTugDuel,
+  subscribeToUserNpcRelationships,
   syncPartyScalars,
   triggerLiveSkillCheck,
   triggerLiveTugDuel,
   triggerLobbySfx,
+  updateHomeConfig,
   updateLobbyAmbient,
   updateLobbyCharacterEconomy,
   updateLobbyCharacterGang,
@@ -225,7 +235,7 @@ import {
   HomeBackgroundModal,
   HomeBgTarget,
 } from './components/HomeBackgroundModal';
-import { PreLobbyView } from './components/PreLobbyView';
+import { PreLobbyView, WorldCoverField } from './components/PreLobbyView';
 import { VoorheesModal } from './components/VoorheesModal';
 import {
   CatalogMainTab,
@@ -233,6 +243,10 @@ import {
 } from './components/EscolaBiblicaCatalog';
 import { ScreamHomeModal } from './components/ScreamCatalog';
 import { NpcCharactersModal } from './components/NpcCharactersModal';
+import { CampaignCluesModal } from './components/CampaignCluesModal';
+import { CampaignMapModal } from './components/CampaignMapModal';
+import { TurnOrderModal } from './components/TurnOrderModal';
+import { CampaignRecapModal } from './components/CampaignRecapModal';
 import {
   ActiveSkillCheckInstance,
   SkillCheckOverlay,
@@ -760,6 +774,22 @@ export default function App() {
   const [skillShopInitialTab, setSkillShopInitialTab] =
     useState<CatalogMainTab>('shop');
   const [npcModalOpen, setNpcModalOpen] = useState(false);
+  const [cluesModalOpen, setCluesModalOpen] = useState(false);
+  const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [turnOrderModalOpen, setTurnOrderModalOpen] = useState(false);
+  const [recapModalOpen, setRecapModalOpen] = useState(false);
+  const [worldState, setWorldState] = useState<RpgWorldStateDoc>(() =>
+    createDefaultRpgWorldState('escola'),
+  );
+  const [rpgClues, setRpgClues] = useState<RpgClueDoc[]>([]);
+  const [rpgMapPins, setRpgMapPins] = useState<RpgMapPinDoc[]>([]);
+  const [myNpcRelationships, setMyNpcRelationships] = useState<
+    Record<string, NpcRelationshipDoc>
+  >({});
+  const [npcSeenAtMs, setNpcSeenAtMs] = useState<number>(0);
+  const prevNpcRelMaxMsRef = useRef<number | null>(null);
+  const npcModalOpenRef = useRef(npcModalOpen);
+  npcModalOpenRef.current = npcModalOpen;
 
   const [ownerChats, setOwnerChats] = useState<PartyChatDoc[]>([]);
   const [watchedChats, setWatchedChats] = useState<PartyChatDoc[]>([]);
@@ -1214,6 +1244,86 @@ export default function App() {
     }
     return subscribeToMyUserProfile(user.uid, setUserProfile);
   }, [authReady, user?.uid]);
+
+  const currentCampaignUniverse: RpgUniverse =
+    isLiveViewerMode && watchedParty
+      ? watchedParty.universe === 'scream'
+        ? 'scream'
+        : 'escola'
+      : activeUniverse;
+
+  // Subscribe to Universe Campaign Tools (Clues, Interactive Map, Turn Order, Recap)
+  useEffect(() => {
+    if (!authReady || !user) {
+      setWorldState(createDefaultRpgWorldState(currentCampaignUniverse));
+      setRpgClues([]);
+      setRpgMapPins([]);
+      return;
+    }
+    setWorldState(createDefaultRpgWorldState(currentCampaignUniverse));
+    const unsubWorld = subscribeToRpgWorldState(
+      currentCampaignUniverse,
+      true,
+      setWorldState,
+    );
+    const unsubClues = subscribeToRpgClues(
+      currentCampaignUniverse,
+      isGlobalAdmin,
+      true,
+      setRpgClues,
+    );
+    const unsubPins = subscribeToRpgMapPins(
+      currentCampaignUniverse,
+      isGlobalAdmin,
+      true,
+      setRpgMapPins,
+    );
+    return () => {
+      unsubWorld();
+      unsubClues();
+      unsubPins();
+    };
+  }, [authReady, user, currentCampaignUniverse, isGlobalAdmin]);
+
+  // Track non-admin player's NPC relationship updates & discreet notification badge
+  useEffect(() => {
+    prevNpcRelMaxMsRef.current = null;
+    if (!authReady || !user?.uid || isGlobalAdmin) {
+      setMyNpcRelationships({});
+      setNpcSeenAtMs(0);
+      return;
+    }
+    try {
+      const stored = Number(
+        window.localStorage.getItem(`rpg_npc_seen_ms_${user.uid}`) || '0',
+      );
+      setNpcSeenAtMs(Number.isFinite(stored) ? stored : 0);
+    } catch {
+      setNpcSeenAtMs(0);
+    }
+    return subscribeToUserNpcRelationships(
+      user.uid,
+      true,
+      (relMap) => {
+        setMyNpcRelationships(relMap);
+        let maxMs = 0;
+        for (const rel of Object.values(relMap)) {
+          const ms = rel.updatedAt?.toMillis?.() ?? 0;
+          if (ms > maxMs) maxMs = ms;
+        }
+        if (
+          prevNpcRelMaxMsRef.current !== null &&
+          maxMs > prevNpcRelMaxMsRef.current &&
+          !npcModalOpenRef.current
+        ) {
+          soundEngine.playCue('notification');
+          showToast('Seu relacionamento com um personagem mudou!');
+        }
+        prevNpcRelMaxMsRef.current = maxMs;
+      },
+      () => setMyNpcRelationships({}),
+    );
+  }, [authReady, user?.uid, isGlobalAdmin]);
 
   // Subscribe to Notifications & Events for the active or watched party
   const effectivePartyId = isLiveViewerMode
@@ -2800,6 +2910,78 @@ export default function App() {
     : 0;
   const unreadChatCount = unreadGlobalCount + unreadPrivateCount;
 
+  const unreadNpcUpdateCount =
+    !isGlobalAdmin && user
+      ? Object.values(myNpcRelationships).filter(
+          (rel) => (rel.updatedAt?.toMillis?.() ?? 0) > npcSeenAtMs,
+        ).length
+      : 0;
+
+  const handleOpenNpcCharacters = () => {
+    if (user?.uid && !isGlobalAdmin) {
+      const now = Date.now();
+      setNpcSeenAtMs(now);
+      try {
+        window.localStorage.setItem(`rpg_npc_seen_ms_${user.uid}`, String(now));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    setNpcModalOpen(true);
+  };
+
+  const handleUpdateWorldCover = async (
+    field: WorldCoverField,
+    coverDataUrl: string,
+  ) => {
+    await updateHomeConfig({ [field]: coverDataUrl });
+  };
+
+  const campaignPartyCharacters = (
+    isLiveViewerMode
+      ? watchedCharacters
+      : roster.map((r) => ({ id: r.id, name: r.character.name }))
+  ).map((c) => ({ id: c.id, name: c.name }));
+
+  const campaignModalsEl = (
+    <>
+      <CampaignCluesModal
+        open={cluesModalOpen}
+        universe={currentCampaignUniverse}
+        clues={rpgClues}
+        isGlobalAdmin={isGlobalAdmin}
+        onClose={() => setCluesModalOpen(false)}
+        onNotify={showToast}
+      />
+      <CampaignMapModal
+        open={mapModalOpen}
+        universe={currentCampaignUniverse}
+        worldState={worldState}
+        pins={rpgMapPins}
+        isGlobalAdmin={isGlobalAdmin}
+        onClose={() => setMapModalOpen(false)}
+        onNotify={showToast}
+      />
+      <TurnOrderModal
+        open={turnOrderModalOpen}
+        universe={currentCampaignUniverse}
+        worldState={worldState}
+        partyCharacters={campaignPartyCharacters}
+        isGlobalAdmin={isGlobalAdmin}
+        onClose={() => setTurnOrderModalOpen(false)}
+        onNotify={showToast}
+      />
+      <CampaignRecapModal
+        open={recapModalOpen}
+        universe={currentCampaignUniverse}
+        worldState={worldState}
+        isGlobalAdmin={isGlobalAdmin}
+        onClose={() => setRecapModalOpen(false)}
+        onNotify={showToast}
+      />
+    </>
+  );
+
   const playerProfileModalEl = (
     <PlayerProfileModal
       open={Boolean(inspectedPlayer)}
@@ -3504,12 +3686,7 @@ export default function App() {
   };
 
   const handleOpenCidadeDorme = (explicitRoomId?: string | null) => {
-    const resolvedRoom =
-      explicitRoomId !== undefined
-        ? explicitRoomId
-        : homeConfig.activeCidadeOpen && homeConfig.activeCidadeRoomId
-          ? homeConfig.activeCidadeRoomId
-          : cidadeRoomId;
+    const resolvedRoom = explicitRoomId !== undefined ? explicitRoomId : null;
     handleSelectCidadeRoom(resolvedRoom || null);
     setPreviewLobby(false);
     setPreviewViewer(false);
@@ -4322,6 +4499,7 @@ export default function App() {
           userPhotoUrl={resolvedPhotoUrl}
           userProfile={userProfile}
           isGlobalAdmin={isGlobalAdmin}
+          homeConfig={homeConfig}
           activeCidadeRoomId={homeConfig.activeCidadeRoomId}
           activeCidadeOpen={homeConfig.activeCidadeOpen}
           onEnterWorld={() => handleSwitchUniverse('escola')}
@@ -4337,6 +4515,7 @@ export default function App() {
                 }
               : undefined
           }
+          onUpdateWorldCover={isGlobalAdmin ? handleUpdateWorldCover : undefined}
           onNotify={showToast}
         />
         <AccountProfileModal
@@ -4636,8 +4815,17 @@ export default function App() {
             onOpenVoorhees={() => setVoorheesModalOpen(true)}
             onOpenSkillShop={handleOpenSkillShopModal}
             onOpenCharacters={
-              activeUniverse === 'escola' ? () => setNpcModalOpen(true) : undefined
+              activeUniverse === 'escola' ? handleOpenNpcCharacters : undefined
             }
+            hasNpcUpdate={unreadNpcUpdateCount > 0}
+            npcUpdateCount={unreadNpcUpdateCount}
+            worldState={worldState}
+            cluesCount={rpgClues.length}
+            mapPinsCount={rpgMapPins.length}
+            onOpenClues={() => setCluesModalOpen(true)}
+            onOpenMap={() => setMapModalOpen(true)}
+            onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
+            onOpenRecap={() => setRecapModalOpen(true)}
             universe={activeUniverse}
             screamCounts={screamCounts}
           />
@@ -4751,6 +4939,7 @@ export default function App() {
             onNotify={showToast}
           />
           {playerProfileModalEl}
+          {campaignModalsEl}
           <HomeBackgroundModal
             open={homeBgModalOpen}
             config={homeConfig}
@@ -5097,6 +5286,13 @@ export default function App() {
           onAssignCharacterGang={
             isGlobalAdmin ? handleAssignLobbyCharacterGang : undefined
           }
+          worldState={worldState}
+          cluesCount={rpgClues.length}
+          mapPinsCount={rpgMapPins.length}
+          onOpenClues={() => setCluesModalOpen(true)}
+          onOpenMap={() => setMapModalOpen(true)}
+          onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
+          onOpenRecap={() => setRecapModalOpen(true)}
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -5160,6 +5356,7 @@ export default function App() {
           onNotify={showToast}
         />
         {playerProfileModalEl}
+        {campaignModalsEl}
         <SkillCheckOverlay
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
@@ -5402,6 +5599,13 @@ export default function App() {
           onAssignCharacterGang={
             isGlobalAdmin ? handleAssignLobbyCharacterGang : undefined
           }
+          worldState={worldState}
+          cluesCount={rpgClues.length}
+          mapPinsCount={rpgMapPins.length}
+          onOpenClues={() => setCluesModalOpen(true)}
+          onOpenMap={() => setMapModalOpen(true)}
+          onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
+          onOpenRecap={() => setRecapModalOpen(true)}
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -5473,6 +5677,7 @@ export default function App() {
           onNotify={showToast}
         />
         {playerProfileModalEl}
+        {campaignModalsEl}
         <SkillCheckOverlay
           activeCheck={activeSkillCheck}
           onResolve={handleResolveSkillCheck}
@@ -5856,8 +6061,17 @@ export default function App() {
           onOpenVoorhees={() => setVoorheesModalOpen(true)}
           onOpenSkillShop={handleOpenSkillShopModal}
           onOpenCharacters={
-            activeUniverse === 'escola' ? () => setNpcModalOpen(true) : undefined
+            activeUniverse === 'escola' ? handleOpenNpcCharacters : undefined
           }
+          hasNpcUpdate={unreadNpcUpdateCount > 0}
+          npcUpdateCount={unreadNpcUpdateCount}
+          worldState={worldState}
+          cluesCount={rpgClues.length}
+          mapPinsCount={rpgMapPins.length}
+          onOpenClues={() => setCluesModalOpen(true)}
+          onOpenMap={() => setMapModalOpen(true)}
+          onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
+          onOpenRecap={() => setRecapModalOpen(true)}
           universe={activeUniverse}
           screamCounts={ownerScreamCounts}
         />
@@ -5970,6 +6184,7 @@ export default function App() {
           onNotify={showToast}
         />
         {playerProfileModalEl}
+        {campaignModalsEl}
         <HomeBackgroundModal
           open={homeBgModalOpen}
           config={homeConfig}

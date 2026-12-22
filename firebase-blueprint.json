@@ -1048,6 +1048,10 @@
           "type": "array",
           "description": "Up to 8 creator social links displayed in the Conheça Voorhees panel."
         },
+        "worldEscolaCoverImage": { "type": "string", "maxLength": 220000 },
+        "worldScreamCoverImage": { "type": "string", "maxLength": 220000 },
+        "worldWitchCoverImage": { "type": "string", "maxLength": 220000 },
+        "worldCidadeCoverImage": { "type": "string", "maxLength": 220000 },
         "updatedByName": {
           "type": "string",
           "minLength": 1,
@@ -1578,6 +1582,8 @@
         "winnerMessage": { "type": "string", "maxLength": 240 },
         "revealedRoles": { "type": "array" },
         "lobbyOpen": { "type": "boolean" },
+        "matchSeq": { "type": "integer" },
+        "rankingRecordedSeq": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1757,17 +1763,104 @@
     },
     "NpcRelationship": {
       "title": "NpcRelationship",
-      "description": "Per-user NPC relationship meter (1-10) and brief status label controlled exclusively by the Admin.",
+      "description": "Per-user NPC relationship meter (1-10), brief status label, change reason, and recent history controlled exclusively by the Admin.",
       "type": "object",
       "properties": {
         "npcId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "level": { "type": "integer", "description": "Relationship level from 1 to 10." },
         "status": { "type": "string", "maxLength": 32, "description": "Brief status label such as Aliado, Colega, Crush, Inimigo, or Hostil." },
+        "reason": { "type": "string", "maxLength": 120, "description": "Optional brief reason explaining the latest change." },
+        "history": { "type": "array", "description": "Up to 5 recent change history records." },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["npcId", "targetUid", "level", "status", "updatedByUid", "updatedAt"]
+    },
+    "RpgWorldState": {
+      "title": "RpgWorldState",
+      "description": "Shared campaign state per RPG universe (recap, interactive map background, and live turn order tracker).",
+      "type": "object",
+      "properties": {
+        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "recapEpisode": { "type": "string", "maxLength": 32 },
+        "recapTitle": { "type": "string", "maxLength": 80 },
+        "recapText": { "type": "string", "maxLength": 1200 },
+        "recapUpdatedAtMs": { "type": "integer" },
+        "mapTitle": { "type": "string", "maxLength": 80 },
+        "mapImageUrl": { "type": "string", "maxLength": 380000 },
+        "turnRound": { "type": "integer" },
+        "turnActiveIndex": { "type": "integer" },
+        "turnEntries": { "type": "array", "description": "Up to 16 ordered turn/initiative entries." },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "universeId", "recapEpisode", "recapTitle", "recapText", "recapUpdatedAtMs",
+        "mapTitle", "mapImageUrl", "turnRound", "turnActiveIndex", "turnEntries",
+        "updatedByUid", "updatedAt"
+      ]
+    },
+    "RpgClue": {
+      "title": "RpgClue",
+      "description": "Investigation board clue entry belonging to a universe, toggleable between hidden and revealed.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["evidence", "note", "suspect", "location"] },
+        "description": { "type": "string", "maxLength": 800 },
+        "imageUrl": { "type": "string", "maxLength": 220000 },
+        "revealed": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "universeId", "title", "category", "description", "imageUrl", "revealed", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "RpgMapPin": {
+      "title": "RpgMapPin",
+      "description": "Interactive map location pin belonging to a universe with coordinates (0..1000 permille) and GM unlock control.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 400 },
+        "x": { "type": "integer", "description": "Horizontal map position in permille (0..1000)." },
+        "y": { "type": "integer", "description": "Vertical map position in permille (0..1000)." },
+        "color": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "kind": { "type": "string", "enum": ["campus", "danger", "clue", "safe"] },
+        "unlocked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "universeId", "title", "description", "x", "y", "color", "kind", "unlocked", "updatedAt"]
+    },
+    "CidadeRankingEntry": {
+      "title": "CidadeRankingEntry",
+      "description": "Global Cidade Dorme leaderboard entry tracking wins and matches played per user UID (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarPhotoUrl": { "type": "string", "maxLength": 220000 },
+        "accentColor": { "type": "string", "maxLength": 7 },
+        "wins": { "type": "integer", "description": "Total Cidade Dorme victories (0..1000000)." },
+        "gamesPlayed": { "type": "integer", "description": "Total finished Cidade Dorme matches participated in (0..1000000)." },
+        "lastWinAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "avatarPhotoUrl",
+        "accentColor",
+        "wins",
+        "gamesPlayed",
+        "lastWinAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1883,13 +1976,29 @@
       "schema": { "$ref": "#/entities/CidadeChatMessage" },
       "description": "Secret Mafia-only night chat inside a Cidade Dorme room."
     },
+    "/cidadeRanking/{uid}": {
+      "schema": { "$ref": "#/entities/CidadeRankingEntry" },
+      "description": "Global Cidade Dorme leaderboard tracking wins and matches played per player (readable by signed-in users, written exclusively by Admin)."
+    },
     "/npcProfiles/{npcId}": {
       "schema": { "$ref": "#/entities/NpcProfile" },
       "description": "Shared global NPC photos editable exclusively by the Admin."
     },
     "/users/{uid}/npcRelationships/{npcId}": {
       "schema": { "$ref": "#/entities/NpcRelationship" },
-      "description": "Private per-user NPC relationship meters (1-10) and status labels edited by Admin and readable by that user or Admin."
+      "description": "Private per-user NPC relationship meters (1-10), status labels, reason, and history edited by Admin and readable by that user or Admin."
+    },
+    "/rpgWorlds/{universeId}": {
+      "schema": { "$ref": "#/entities/RpgWorldState" },
+      "description": "Shared campaign recap, interactive map backdrop, and live turn tracker per RPG universe."
+    },
+    "/rpgWorlds/{universeId}/clues/{clueId}": {
+      "schema": { "$ref": "#/entities/RpgClue" },
+      "description": "Investigation clues belonging to an RPG universe."
+    },
+    "/rpgWorlds/{universeId}/mapPins/{pinId}": {
+      "schema": { "$ref": "#/entities/RpgMapPin" },
+      "description": "Interactive map markers belonging to an RPG universe."
     }
   }
 }

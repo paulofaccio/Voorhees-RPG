@@ -642,6 +642,7 @@ service cloud.firestore {
           'screamActivePartyId', 'screamActivePartyName', 'screamActiveLobbyOpen',
           'activeCidadeRoomId', 'activeCidadeOpen',
           'voorheesBio', 'voorheesSocials',
+          'worldEscolaCoverImage', 'worldScreamCoverImage', 'worldWitchCoverImage', 'worldCidadeCoverImage',
           'updatedByName', 'updatedAt'
         ])
         && data.bgMode is string && data.bgMode in ['default', 'preset', 'upload', 'url']
@@ -678,6 +679,10 @@ service cloud.firestore {
         && (!('activeCidadeOpen' in data) || data.activeCidadeOpen is bool)
         && (!('voorheesBio' in data) || (data.voorheesBio is string && data.voorheesBio.size() <= 500))
         && (!('voorheesSocials' in data) || isValidVoorheesSocialList(data.voorheesSocials))
+        && (!('worldEscolaCoverImage' in data) || isValidNotificationImage(data.worldEscolaCoverImage))
+        && (!('worldScreamCoverImage' in data) || isValidNotificationImage(data.worldScreamCoverImage))
+        && (!('worldWitchCoverImage' in data) || isValidNotificationImage(data.worldWitchCoverImage))
+        && (!('worldCidadeCoverImage' in data) || isValidNotificationImage(data.worldCidadeCoverImage))
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
         && data.updatedAt is timestamp;
     }
@@ -726,15 +731,138 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    // Validation blueprint: NpcRelationship (per-user 1-10 meter + brief status)
+    function isValidNpcRelHistoryEntry(item) {
+      return item is map
+        && item.keys().hasAll(['level', 'status', 'reason', 'atMs'])
+        && item.keys().hasOnly(['level', 'status', 'reason', 'atMs'])
+        && item.level is int && item.level >= 1 && item.level <= 10
+        && item.status is string && item.status.size() <= 32
+        && item.reason is string && item.reason.size() <= 120
+        && item.atMs is int && item.atMs >= 0;
+    }
+
+    function isValidNpcRelHistoryList(list) {
+      return list is list
+        && list.size() <= 5
+        && (list.size() <= 0 || isValidNpcRelHistoryEntry(list[0]))
+        && (list.size() <= 1 || isValidNpcRelHistoryEntry(list[1]))
+        && (list.size() <= 2 || isValidNpcRelHistoryEntry(list[2]))
+        && (list.size() <= 3 || isValidNpcRelHistoryEntry(list[3]))
+        && (list.size() <= 4 || isValidNpcRelHistoryEntry(list[4]));
+    }
+
+    // Validation blueprint: NpcRelationship (per-user 1-10 meter + brief status + reason + history)
     function isValidNpcRelationship(data, uid, npcId) {
       return data.keys().hasAll(['npcId', 'targetUid', 'level', 'status', 'updatedByUid', 'updatedAt'])
-        && data.keys().hasOnly(['npcId', 'targetUid', 'level', 'status', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['npcId', 'targetUid', 'level', 'status', 'reason', 'history', 'updatedByUid', 'updatedAt'])
         && data.npcId is string && data.npcId == npcId && isValidId(data.npcId)
         && data.targetUid is string && data.targetUid == uid && isValidId(data.targetUid)
         && data.level is int && data.level >= 1 && data.level <= 10
         && data.status is string && data.status.size() <= 32
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 120))
+        && (!('history' in data) || isValidNpcRelHistoryList(data.history))
         && data.updatedByUid is string && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTurnEntry(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'kind', 'initiative', 'note', 'defeated'])
+        && item.keys().hasOnly(['id', 'name', 'kind', 'initiative', 'note', 'defeated'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 48 && isValidId(item.id)
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 60
+        && item.kind is string && item.kind in ['player', 'enemy', 'npc']
+        && item.initiative is int && item.initiative >= -99 && item.initiative <= 999
+        && item.note is string && item.note.size() <= 80
+        && item.defeated is bool;
+    }
+
+    function isValidTurnEntryList(list) {
+      return list is list
+        && list.size() <= 16
+        && (list.size() <= 0 || isValidTurnEntry(list[0]))
+        && (list.size() <= 1 || isValidTurnEntry(list[1]))
+        && (list.size() <= 2 || isValidTurnEntry(list[2]))
+        && (list.size() <= 3 || isValidTurnEntry(list[3]))
+        && (list.size() <= 4 || isValidTurnEntry(list[4]))
+        && (list.size() <= 5 || isValidTurnEntry(list[5]))
+        && (list.size() <= 6 || isValidTurnEntry(list[6]))
+        && (list.size() <= 7 || isValidTurnEntry(list[7]))
+        && (list.size() <= 8 || isValidTurnEntry(list[8]))
+        && (list.size() <= 9 || isValidTurnEntry(list[9]))
+        && (list.size() <= 10 || isValidTurnEntry(list[10]))
+        && (list.size() <= 11 || isValidTurnEntry(list[11]))
+        && (list.size() <= 12 || isValidTurnEntry(list[12]))
+        && (list.size() <= 13 || isValidTurnEntry(list[13]))
+        && (list.size() <= 14 || isValidTurnEntry(list[14]))
+        && (list.size() <= 15 || isValidTurnEntry(list[15]));
+    }
+
+    // Validation blueprint: RpgWorldState
+    function isValidRpgWorldState(data, universeId) {
+      return data.keys().hasAll([
+          'universeId', 'recapEpisode', 'recapTitle', 'recapText', 'recapUpdatedAtMs',
+          'mapTitle', 'mapImageUrl', 'turnRound', 'turnActiveIndex', 'turnEntries',
+          'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'universeId', 'recapEpisode', 'recapTitle', 'recapText', 'recapUpdatedAtMs',
+          'mapTitle', 'mapImageUrl', 'turnRound', 'turnActiveIndex', 'turnEntries',
+          'updatedByUid', 'updatedAt'
+        ])
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.recapEpisode is string && data.recapEpisode.size() <= 32
+        && data.recapTitle is string && data.recapTitle.size() <= 80
+        && data.recapText is string && data.recapText.size() <= 1200
+        && data.recapUpdatedAtMs is int && data.recapUpdatedAtMs >= 0
+        && data.mapTitle is string && data.mapTitle.size() <= 80
+        && isValidHomeBgUrl(data.mapImageUrl)
+        && data.turnRound is int && data.turnRound >= 1 && data.turnRound <= 999
+        && data.turnActiveIndex is int && data.turnActiveIndex >= 0 && data.turnActiveIndex <= 16
+        && isValidTurnEntryList(data.turnEntries)
+        && data.updatedByUid is string && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: RpgClue
+    function isValidRpgClue(data, universeId, clueId) {
+      return data.keys().hasAll([
+          'id', 'universeId', 'title', 'category', 'description', 'imageUrl',
+          'revealed', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'universeId', 'title', 'category', 'description', 'imageUrl',
+          'revealed', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == clueId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.category is string && data.category in ['evidence', 'note', 'suspect', 'location']
+        && data.description is string && data.description.size() <= 800
+        && isValidNotificationImage(data.imageUrl)
+        && data.revealed is bool
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: RpgMapPin
+    function isValidRpgMapPin(data, universeId, pinId) {
+      return data.keys().hasAll([
+          'id', 'universeId', 'title', 'description', 'x', 'y', 'color', 'kind', 'unlocked', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'universeId', 'title', 'description', 'x', 'y', 'color', 'kind', 'unlocked', 'updatedAt'
+        ])
+        && data.id is string && data.id == pinId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
+        && data.description is string && data.description.size() <= 400
+        && data.x is int && data.x >= 0 && data.x <= 1000
+        && data.y is int && data.y >= 0 && data.y <= 1000
+        && data.color is string && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.kind is string && data.kind in ['campus', 'danger', 'clue', 'safe']
+        && data.unlocked is bool
         && data.updatedAt is timestamp;
     }
 
@@ -758,7 +886,7 @@ service cloud.firestore {
           'rolesConfig', 'psychopathTargetUid', 'peaceDayRound',
           'voteManipulatedRound', 'pendingHunterUid', 'pendingHunterNextPhase',
           'dawnSummary', 'announcementLog', 'winnerTeam', 'winnerMessage',
-          'revealedRoles', 'lobbyOpen', 'createdAt', 'updatedAt'
+          'revealedRoles', 'lobbyOpen', 'matchSeq', 'rankingRecordedSeq', 'createdAt', 'updatedAt'
         ])
         && data.roomId is string && data.roomId == roomId && data.roomId.size() >= 4 && data.roomId.size() <= 64 && isValidId(data.roomId)
         && data.hostUid is string && isValidId(data.hostUid)
@@ -787,7 +915,29 @@ service cloud.firestore {
         && data.winnerMessage is string && data.winnerMessage.size() <= 240
         && data.revealedRoles is list && data.revealedRoles.size() <= 25 && (data.revealedRoles.size() == 0 || data.revealedRoles[0] is map)
         && data.lobbyOpen is bool
+        && (!('matchSeq' in data) || (data.matchSeq is int && data.matchSeq >= 0 && data.matchSeq <= 1000000))
+        && (!('rankingRecordedSeq' in data) || (data.rankingRecordedSeq is int && data.rankingRecordedSeq >= 0 && data.rankingRecordedSeq <= 1000000))
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: CidadeRankingEntry (no PII)
+    function isValidCidadeRankingEntry(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'avatarPhotoUrl', 'accentColor',
+          'wins', 'gamesPlayed', 'lastWinAtMs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'avatarPhotoUrl', 'accentColor',
+          'wins', 'gamesPlayed', 'lastWinAtMs', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && isValidNotificationImage(data.avatarPhotoUrl)
+        && isValidHexColorOptional(data.accentColor)
+        && data.wins is int && data.wins >= 0 && data.wins <= 1000000
+        && data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 1000000
+        && data.lastWinAtMs is int && data.lastWinAtMs >= 0
         && data.updatedAt is timestamp;
     }
 
@@ -1756,6 +1906,82 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(npcId);
     }
 
+    match /rpgWorlds/{universeId} {
+      allow get: if isSignedIn() && universeId in ['escola', 'scream'];
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin()
+        && universeId in ['escola', 'scream']
+        && isValidRpgWorldState(incoming(), universeId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && universeId in ['escola', 'scream']
+        && isValidRpgWorldState(incoming(), universeId)
+        && incoming().universeId == existing().universeId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && universeId in ['escola', 'scream'];
+
+      match /clues/{clueId} {
+        allow get: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && isValidId(clueId)
+          && (isAdmin() || existing().revealed == true);
+        allow list: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && (isAdmin() || existing().revealed == true);
+
+        allow create: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(clueId)
+          && isValidRpgClue(incoming(), universeId, clueId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(clueId)
+          && isValidRpgClue(incoming(), universeId, clueId)
+          && incoming().id == existing().id
+          && incoming().universeId == existing().universeId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(clueId);
+      }
+
+      match /mapPins/{pinId} {
+        allow get: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && isValidId(pinId)
+          && (isAdmin() || existing().unlocked == true);
+        allow list: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && (isAdmin() || existing().unlocked == true);
+
+        allow create: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(pinId)
+          && isValidRpgMapPin(incoming(), universeId, pinId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(pinId)
+          && isValidRpgMapPin(incoming(), universeId, pinId)
+          && incoming().id == existing().id
+          && incoming().universeId == existing().universeId
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(pinId);
+      }
+    }
+
     match /globalChat/{messageId} {
       allow get: if isSignedIn() && isValidId(messageId);
       allow list: if isSignedIn();
@@ -2009,6 +2235,24 @@ service cloud.firestore {
 
         allow delete: if isAdmin() && isValidId(roomId) && isValidId(messageId);
       }
+    }
+
+    match /cidadeRanking/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidCidadeRankingEntry(incoming(), uid)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(uid)
+        && isValidCidadeRankingEntry(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(uid);
     }
   }
 }

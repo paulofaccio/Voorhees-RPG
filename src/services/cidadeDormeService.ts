@@ -2,6 +2,8 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -27,10 +29,12 @@ import {
   CidadePhase,
   CidadePlayerSecret,
   CidadePublicPlayer,
+  CidadeRankingEntryDoc,
   CidadeRoleConfig,
   CidadeRoomDoc,
   DEFAULT_GUERRA_CIVIL_ROLES,
   buildBalancedRoleCounts,
+  buildRandomDiverseRoleCounts,
   getCidadeRoleIconKey,
 } from '../types/cidadeDorme';
 import {
@@ -144,6 +148,8 @@ export async function createCidadeRoom(params: {
       winnerMessage: '',
       revealedRoles: [],
       lobbyOpen: true,
+      matchSeq: 0,
+      rankingRecordedSeq: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -401,6 +407,7 @@ export async function updateCidadeRoomAdmin(
 export async function startCidadeMatch(
   room: CidadeRoomDoc,
   players: CidadePublicPlayer[],
+  options?: { randomizeDiverseRoles?: boolean },
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
@@ -410,11 +417,15 @@ export async function startCidadeMatch(
     throw new Error('São necessários pelo menos 3 jogadores ativos na sala para iniciar.');
   }
 
-  // Always ensure deck matches active player count using auto-balance if counts differ
+  // Use randomized diverse roles when requested (e.g., Jogador mode), otherwise auto-balance if counts differ
   let activeRolesConfig = room.rolesConfig;
-  const rawTotal = activeRolesConfig.reduce((acc, r) => acc + clamp(r.count, 0, 12), 0);
-  if (rawTotal !== players.length) {
-    activeRolesConfig = buildBalancedRoleCounts(activeRolesConfig, players.length);
+  if (options?.randomizeDiverseRoles) {
+    activeRolesConfig = buildRandomDiverseRoleCounts(activeRolesConfig, players.length);
+  } else {
+    const rawTotal = activeRolesConfig.reduce((acc, r) => acc + clamp(r.count, 0, 12), 0);
+    if (rawTotal !== players.length) {
+      activeRolesConfig = buildBalancedRoleCounts(activeRolesConfig, players.length);
+    }
   }
 
   const deck: CidadeRoleConfig[] = [];
@@ -489,9 +500,15 @@ export async function startCidadeMatch(
 
   const firstNightWeather = room.autoWeather ? pickRandomNightWeather() : room.nightWeather;
   const endsAtMs = Date.now() + clamp(room.nightDurationSec, 15, 600) * 1000;
+  const nextMatchSeq = clamp(
+    (typeof room.matchSeq === 'number' ? room.matchSeq : 0) + 1,
+    1,
+    1000000,
+  );
   batch.update(doc(db, 'cidadeRooms', room.roomId), {
     phase: 'night',
     round: 1,
+    matchSeq: nextMatchSeq,
     rolesConfig: activeRolesConfig,
     nightWeather: firstNightWeather,
     phaseEndsAtMs: endsAtMs,
@@ -511,6 +528,152 @@ export async function startCidadeMatch(
   });
 
   await batch.commit();
+}
+
+const recordingRankingLocks = new Set<string>();
+const completedMatchRankingKeys = new Set<string>();
+
+interface RankingOutcomeLock {
+  lockKey: string;
+  recordedSeq: number;
+}
+
+async function prepareCidadeRankingOutcome(params: {
+  batch: ReturnType<typeof writeBatch>;
+  room: CidadeRoomDoc;
+  players: CidadePublicPlayer[];
+  winnerUids: string[];
+}): Promise<RankingOutcomeLock | null> {
+  const { batch, room, players, winnerUids } = params;
+  const matchSeq =
+    typeof room.matchSeq === 'number' && room.matchSeq > 0 ? room.matchSeq : 1;
+  const recordedSeq =
+    typeof room.rankingRecordedSeq === 'number' ? room.rankingRecordedSeq : 0;
+  if (recordedSeq >= matchSeq) {
+    return null;
+  }
+
+  const lockKey = `${room.roomId}:${matchSeq}`;
+  if (
+    recordingRankingLocks.has(lockKey) ||
+    completedMatchRankingKeys.has(lockKey)
+  ) {
+    return null;
+  }
+
+  recordingRankingLocks.add(lockKey);
+  try {
+    const participants = players.filter(
+      (p) => p.eliminatedReason !== 'spectator',
+    );
+    if (participants.length === 0) {
+      return { lockKey, recordedSeq: matchSeq };
+    }
+
+    const winnerSet = new Set(winnerUids);
+    const nowMs = Date.now();
+    const existingSnaps = await Promise.all(
+      participants.map((p) => getDoc(doc(db, 'cidadeRanking', p.uid))),
+    );
+
+    participants.forEach((p, idx) => {
+      const snap = existingSnaps[idx];
+      const existing = snap.exists()
+        ? (snap.data() as Partial<CidadeRankingEntryDoc>)
+        : null;
+      const prevWins =
+        typeof existing?.wins === 'number' && existing.wins >= 0
+          ? existing.wins
+          : 0;
+      const prevGames =
+        typeof existing?.gamesPlayed === 'number' && existing.gamesPlayed >= 0
+          ? existing.gamesPlayed
+          : 0;
+      const prevLastWin =
+        typeof existing?.lastWinAtMs === 'number' && existing.lastWinAtMs >= 0
+          ? existing.lastWinAtMs
+          : 0;
+      const didWin = winnerSet.has(p.uid);
+      const nextDisplayName =
+        (p.displayName || existing?.displayName || 'Jogador')
+          .trim()
+          .slice(0, 60) || 'Jogador';
+
+      batch.set(doc(db, 'cidadeRanking', p.uid), {
+        uid: p.uid,
+        displayName: nextDisplayName,
+        avatarPhotoUrl: safeProfilePhotoUrl(
+          p.avatarPhotoUrl || existing?.avatarPhotoUrl,
+        ),
+        accentColor: safeHexColorOptional(
+          p.accentColor || existing?.accentColor,
+        ),
+        wins: clamp(prevWins + (didWin ? 1 : 0), 0, 1000000),
+        gamesPlayed: clamp(prevGames + 1, 0, 1000000),
+        lastWinAtMs: didWin ? nowMs : prevLastWin,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    return { lockKey, recordedSeq: matchSeq };
+  } catch (error) {
+    recordingRankingLocks.delete(lockKey);
+    throw error;
+  }
+}
+
+export function subscribeToCidadeRanking(
+  onEntries: (entries: CidadeRankingEntryDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  const q = query(
+    collection(db, 'cidadeRanking'),
+    orderBy('wins', 'desc'),
+    limit(100),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as CidadeRankingEntryDoc)
+        .filter((entry) => entry && typeof entry.uid === 'string')
+        .sort((a, b) => {
+          if (b.wins !== a.wins) return b.wins - a.wins;
+          if (a.gamesPlayed !== b.gamesPlayed) return a.gamesPlayed - b.gamesPlayed;
+          if (b.lastWinAtMs !== a.lastWinAtMs) return b.lastWinAtMs - a.lastWinAtMs;
+          return a.displayName.localeCompare(b.displayName, 'pt-BR');
+        });
+      onEntries(list);
+    },
+    (error) => {
+      onError?.(error);
+    },
+  );
+}
+
+export async function resetCidadeRankingAdmin(): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre (Admin) pode zerar o ranking.');
+  }
+  const snap = await getDocs(collection(db, 'cidadeRanking'));
+  if (snap.empty) {
+    completedMatchRankingKeys.clear();
+    return 0;
+  }
+
+  let deletedCount = 0;
+  for (let i = 0; i < snap.docs.length; i += 400) {
+    const slice = snap.docs.slice(i, i + 400);
+    const batch = writeBatch(db);
+    slice.forEach((docSnap) => {
+      batch.delete(docSnap.ref);
+    });
+    await batch.commit();
+    deletedCount += slice.length;
+  }
+  completedMatchRankingKeys.clear();
+  return deletedCount;
 }
 
 export async function submitCidadeNightAction(params: {
@@ -613,155 +776,184 @@ export async function applyAdminSideEffectsFromSecrets(
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) return;
+  if (room.phase === 'lobby' || room.phase === 'ended') return;
 
   const roomRef = doc(db, 'cidadeRooms', room.roomId);
   const batch = writeBatch(db);
   let hasRoomUpdate = false;
   let nextLog = [...room.announcementLog];
   const roomPatch: Record<string, unknown> = {};
+  let rankingLock: RankingOutcomeLock | null = null;
 
-  // 1. Psychopath challenge target notification during night
-  if (room.phase === 'night') {
-    const psychoSec = Object.values(secrets).find(
-      (s) =>
-        s.ability === 'psychopath' &&
-        s.nightActionRound === room.round &&
-        s.nightActionKind === 'psycho_challenge' &&
-        s.nightTargetUid,
-    );
-    if (psychoSec && room.psychopathTargetUid !== psychoSec.nightTargetUid) {
-      roomPatch.psychopathTargetUid = psychoSec.nightTargetUid;
-      hasRoomUpdate = true;
+  try {
+    // 1. Psychopath challenge target notification during night
+    if (room.phase === 'night') {
+      const psychoSec = Object.values(secrets).find(
+        (s) =>
+          s.ability === 'psychopath' &&
+          s.nightActionRound === room.round &&
+          s.nightActionKind === 'psycho_challenge' &&
+          s.nightTargetUid,
+      );
+      if (psychoSec && room.psychopathTargetUid !== psychoSec.nightTargetUid) {
+        roomPatch.psychopathTargetUid = psychoSec.nightTargetUid;
+        hasRoomUpdate = true;
+      }
     }
-  }
 
-  // 2. Mayor reveal announcement
-  for (const p of players) {
-    const sec = secrets[p.uid];
-    if (p.alive && sec?.ability === 'mayor' && sec.usedMayorReveal && !p.mayorRevealed) {
-      batch.update(doc(db, 'cidadeRooms', room.roomId, 'players', p.uid), {
-        mayorRevealed: true,
-        revealedRoleName: sec.roleName,
-        revealedTeam: sec.team,
-        revealedIconKey: getCidadeRoleIconKey(sec.ability, sec.iconKey),
-        updatedAt: serverTimestamp(),
-      });
-      nextLog = [`🏛️ ${p.displayName} revelou-se como Prefeito! Seu voto agora vale por 2.`, ...nextLog].slice(0, 20);
+    // 2. Mayor reveal announcement
+    for (const p of players) {
+      const sec = secrets[p.uid];
+      if (p.alive && sec?.ability === 'mayor' && sec.usedMayorReveal && !p.mayorRevealed) {
+        batch.update(doc(db, 'cidadeRooms', room.roomId, 'players', p.uid), {
+          mayorRevealed: true,
+          revealedRoleName: sec.roleName,
+          revealedTeam: sec.team,
+          revealedIconKey: getCidadeRoleIconKey(sec.ability, sec.iconKey),
+          updatedAt: serverTimestamp(),
+        });
+        nextLog = [`🏛️ ${p.displayName} revelou-se como Prefeito! Seu voto agora vale por 2.`, ...nextLog].slice(0, 20);
+        roomPatch.announcementLog = nextLog;
+        hasRoomUpdate = true;
+      }
+    }
+
+    // 3. Mayor Peace Day decree
+    const mayorPeace = Object.values(secrets).find(
+      (s) => s.ability === 'mayor' && s.usedPeaceDayRound === room.round,
+    );
+    if (mayorPeace && room.peaceDayRound !== room.round) {
+      roomPatch.peaceDayRound = room.round;
+      nextLog = ['🕊️ O Prefeito decretou Dia da Paz! Ninguém poderá ser morto nesta votação.', ...nextLog].slice(0, 20);
       roomPatch.announcementLog = nextLog;
       hasRoomUpdate = true;
     }
-  }
 
-  // 3. Mayor Peace Day decree
-  const mayorPeace = Object.values(secrets).find(
-    (s) => s.ability === 'mayor' && s.usedPeaceDayRound === room.round,
-  );
-  if (mayorPeace && room.peaceDayRound !== room.round) {
-    roomPatch.peaceDayRound = room.round;
-    nextLog = ['🕊️ O Prefeito decretou Dia da Paz! Ninguém poderá ser morto nesta votação.', ...nextLog].slice(0, 20);
-    roomPatch.announcementLog = nextLog;
-    hasRoomUpdate = true;
-  }
+    // 4. Assassin Vote Manipulation
+    const assassinManip = Object.values(secrets).find(
+      (s) => s.ability === 'assassin' && s.usedManipulateRound === room.round,
+    );
+    if (assassinManip && room.voteManipulatedRound !== room.round) {
+      roomPatch.voteManipulatedRound = room.round;
+      nextLog = ['🎭 Uma influência sombria manipulou a urna desta rodada!', ...nextLog].slice(0, 20);
+      roomPatch.announcementLog = nextLog;
+      hasRoomUpdate = true;
+    }
 
-  // 4. Assassin Vote Manipulation
-  const assassinManip = Object.values(secrets).find(
-    (s) => s.ability === 'assassin' && s.usedManipulateRound === room.round,
-  );
-  if (assassinManip && room.voteManipulatedRound !== room.round) {
-    roomPatch.voteManipulatedRound = room.round;
-    nextLog = ['🎭 Uma influência sombria manipulou a urna desta rodada!', ...nextLog].slice(0, 20);
-    roomPatch.announcementLog = nextLog;
-    hasRoomUpdate = true;
-  }
-
-  // 5. Hunter final shot resolution when waiting in hunter_shot phase
-  if (room.phase === 'hunter_shot' && room.pendingHunterUid) {
-    const hunterSec = secrets[room.pendingHunterUid];
-    if (hunterSec && hunterSec.hunterTargetUid) {
-      const targetP = players.find((p) => p.uid === hunterSec.hunterTargetUid && p.alive);
-      if (targetP) {
-        const targetSec = secrets[targetP.uid];
-        const targetIcon = getCidadeRoleIconKey(targetSec?.ability || 'civilian', targetSec?.iconKey);
-        const updatedPlayers = players.map((p) =>
-          p.uid === targetP.uid
-            ? {
-                ...p,
-                alive: false,
-                eliminatedReason: 'hunter' as const,
-                eliminatedRound: room.round,
-                revealedRoleName: targetSec?.roleName || 'Civil',
-                revealedTeam: targetSec?.team || ('civil' as const),
-                revealedIconKey: targetIcon,
-              }
-            : p,
-        );
-        batch.update(doc(db, 'cidadeRooms', room.roomId, 'players', targetP.uid), {
-          alive: false,
-          eliminatedReason: 'hunter',
-          eliminatedRound: room.round,
-          revealedRoleName: targetSec?.roleName || 'Civil',
-          revealedTeam: targetSec?.team || 'civil',
-          revealedIconKey: targetIcon,
-          updatedAt: serverTimestamp(),
+    // 5. Hunter final shot resolution when waiting in hunter_shot phase
+    if (room.phase === 'hunter_shot' && room.pendingHunterUid) {
+      const hunterSec = secrets[room.pendingHunterUid];
+      if (hunterSec && hunterSec.hunterTargetUid) {
+        const targetP = players.find((p) => p.uid === hunterSec.hunterTargetUid && p.alive);
+        if (targetP) {
+          const targetSec = secrets[targetP.uid];
+          const targetIcon = getCidadeRoleIconKey(targetSec?.ability || 'civilian', targetSec?.iconKey);
+          const updatedPlayers = players.map((p) =>
+            p.uid === targetP.uid
+              ? {
+                  ...p,
+                  alive: false,
+                  eliminatedReason: 'hunter' as const,
+                  eliminatedRound: room.round,
+                  revealedRoleName: targetSec?.roleName || 'Civil',
+                  revealedTeam: targetSec?.team || ('civil' as const),
+                  revealedIconKey: targetIcon,
+                }
+              : p,
+          );
+          batch.update(doc(db, 'cidadeRooms', room.roomId, 'players', targetP.uid), {
+            alive: false,
+            eliminatedReason: 'hunter',
+            eliminatedRound: room.round,
+            revealedRoleName: targetSec?.roleName || 'Civil',
+            revealedTeam: targetSec?.team || 'civil',
+            revealedIconKey: targetIcon,
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'cidadeRooms', room.roomId, 'secrets', hunterSec.uid), {
+            hunterTargetUid: '',
+            updatedAt: serverTimestamp(),
+          });
+          const shotMsg = `🏹 O Caçador disparou seu tiro final e levou ${targetP.displayName} (${targetSec?.roleName || 'Civil'}) com ele!`;
+          nextLog = [shotMsg, ...nextLog].slice(0, 20);
+          const victory = checkCidadeVictory(updatedPlayers, secrets);
+          if (victory) {
+            rankingLock = await prepareCidadeRankingOutcome({
+              batch,
+              room,
+              players: updatedPlayers,
+              winnerUids: victory.winnerUids,
+            });
+            roomPatch.phase = 'ended';
+            roomPatch.winnerTeam = victory.winnerTeam;
+            roomPatch.winnerMessage = victory.message;
+            roomPatch.revealedRoles = buildRevealedRoles(updatedPlayers, secrets);
+            roomPatch.pendingHunterUid = '';
+            roomPatch.pendingHunterNextPhase = '';
+            roomPatch.phaseEndsAtMs = 0;
+            roomPatch.announcementLog = [victory.message, ...nextLog].slice(0, 20);
+            if (rankingLock) {
+              roomPatch.rankingRecordedSeq = rankingLock.recordedSeq;
+            }
+          } else if (room.pendingHunterNextPhase === 'night') {
+            const nextNightWeather = room.autoWeather ? pickRandomNightWeather() : room.nightWeather;
+            roomPatch.phase = 'night';
+            roomPatch.round = room.round + 1;
+            roomPatch.nightWeather = nextNightWeather;
+            roomPatch.psychopathTargetUid = '';
+            roomPatch.pendingHunterUid = '';
+            roomPatch.pendingHunterNextPhase = '';
+            roomPatch.phaseEndsAtMs = Date.now() + room.nightDurationSec * 1000;
+            roomPatch.announcementLog = nextLog;
+          } else {
+            const nextDayWeather = room.autoWeather ? pickRandomDayWeather() : room.dayWeather;
+            roomPatch.phase = 'day';
+            roomPatch.dayWeather = nextDayWeather;
+            roomPatch.pendingHunterUid = '';
+            roomPatch.pendingHunterNextPhase = '';
+            roomPatch.phaseEndsAtMs = Date.now() + room.dayDurationSec * 1000;
+            roomPatch.announcementLog = nextLog;
+          }
+          hasRoomUpdate = true;
+        }
+      }
+    } else {
+      // 6. Check victory if mid-match disconnects emptied a team
+      const quitVictory = checkCidadeVictory(players, secrets);
+      if (quitVictory) {
+        rankingLock = await prepareCidadeRankingOutcome({
+          batch,
+          room,
+          players,
+          winnerUids: quitVictory.winnerUids,
         });
-        batch.update(doc(db, 'cidadeRooms', room.roomId, 'secrets', hunterSec.uid), {
-          hunterTargetUid: '',
-          updatedAt: serverTimestamp(),
-        });
-        const shotMsg = `🏹 O Caçador disparou seu tiro final e levou ${targetP.displayName} (${targetSec?.roleName || 'Civil'}) com ele!`;
-        nextLog = [shotMsg, ...nextLog].slice(0, 20);
-        const victory = checkCidadeVictory(updatedPlayers, secrets);
-        if (victory) {
-          roomPatch.phase = 'ended';
-          roomPatch.winnerTeam = victory.winnerTeam;
-          roomPatch.winnerMessage = victory.message;
-          roomPatch.revealedRoles = buildRevealedRoles(updatedPlayers, secrets);
-          roomPatch.pendingHunterUid = '';
-          roomPatch.pendingHunterNextPhase = '';
-          roomPatch.phaseEndsAtMs = 0;
-          roomPatch.announcementLog = [victory.message, ...nextLog].slice(0, 20);
-        } else if (room.pendingHunterNextPhase === 'night') {
-          const nextNightWeather = room.autoWeather ? pickRandomNightWeather() : room.nightWeather;
-          roomPatch.phase = 'night';
-          roomPatch.round = room.round + 1;
-          roomPatch.nightWeather = nextNightWeather;
-          roomPatch.psychopathTargetUid = '';
-          roomPatch.pendingHunterUid = '';
-          roomPatch.pendingHunterNextPhase = '';
-          roomPatch.phaseEndsAtMs = Date.now() + room.nightDurationSec * 1000;
-          roomPatch.announcementLog = nextLog;
-        } else {
-          const nextDayWeather = room.autoWeather ? pickRandomDayWeather() : room.dayWeather;
-          roomPatch.phase = 'day';
-          roomPatch.dayWeather = nextDayWeather;
-          roomPatch.pendingHunterUid = '';
-          roomPatch.pendingHunterNextPhase = '';
-          roomPatch.phaseEndsAtMs = Date.now() + room.dayDurationSec * 1000;
-          roomPatch.announcementLog = nextLog;
+        roomPatch.phase = 'ended';
+        roomPatch.winnerTeam = quitVictory.winnerTeam;
+        roomPatch.winnerMessage = quitVictory.message;
+        roomPatch.revealedRoles = buildRevealedRoles(players, secrets);
+        roomPatch.phaseEndsAtMs = 0;
+        roomPatch.announcementLog = [quitVictory.message, ...nextLog].slice(0, 20);
+        if (rankingLock) {
+          roomPatch.rankingRecordedSeq = rankingLock.recordedSeq;
         }
         hasRoomUpdate = true;
       }
     }
-  } else {
-    // 6. Check victory if mid-match disconnects emptied a team
-    const quitVictory = checkCidadeVictory(players, secrets);
-    if (quitVictory) {
-      roomPatch.phase = 'ended';
-      roomPatch.winnerTeam = quitVictory.winnerTeam;
-      roomPatch.winnerMessage = quitVictory.message;
-      roomPatch.revealedRoles = buildRevealedRoles(players, secrets);
-      roomPatch.phaseEndsAtMs = 0;
-      roomPatch.announcementLog = [quitVictory.message, ...nextLog].slice(0, 20);
-      hasRoomUpdate = true;
-    }
-  }
 
-  if (hasRoomUpdate) {
-    batch.update(roomRef, {
-      ...roomPatch,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
+    if (hasRoomUpdate) {
+      batch.update(roomRef, {
+        ...roomPatch,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      if (rankingLock) {
+        completedMatchRankingKeys.add(rankingLock.lockKey);
+      }
+    }
+  } finally {
+    if (rankingLock) {
+      recordingRankingLocks.delete(rankingLock.lockKey);
+    }
   }
 }
 
@@ -831,20 +1023,38 @@ export async function advanceCidadePhaseAdmin(
         updatedAt: serverTimestamp(),
       });
     } else if (res.victory) {
-      batch.update(roomRef, {
-        phase: 'ended',
-        dayWeather: nextDayWeather,
-        psychopathTargetUid: '',
-        dawnSummary: res.dawnSummary,
-        announcementLog: [res.victory.message, ...nextLog].slice(0, 20),
-        winnerTeam: res.victory.winnerTeam,
-        winnerMessage: res.victory.message,
-        revealedRoles: buildRevealedRoles(res.updatedPlayers, res.updatedSecrets),
-        phaseEndsAtMs: 0,
-        timerPaused: false,
-        pausedRemainingMs: 0,
-        updatedAt: serverTimestamp(),
+      const rankingLock = await prepareCidadeRankingOutcome({
+        batch,
+        room,
+        players: res.updatedPlayers,
+        winnerUids: res.victory.winnerUids,
       });
+      try {
+        batch.update(roomRef, {
+          phase: 'ended',
+          dayWeather: nextDayWeather,
+          psychopathTargetUid: '',
+          dawnSummary: res.dawnSummary,
+          announcementLog: [res.victory.message, ...nextLog].slice(0, 20),
+          winnerTeam: res.victory.winnerTeam,
+          winnerMessage: res.victory.message,
+          revealedRoles: buildRevealedRoles(res.updatedPlayers, res.updatedSecrets),
+          ...(rankingLock ? { rankingRecordedSeq: rankingLock.recordedSeq } : {}),
+          phaseEndsAtMs: 0,
+          timerPaused: false,
+          pausedRemainingMs: 0,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        if (rankingLock) {
+          completedMatchRankingKeys.add(rankingLock.lockKey);
+        }
+      } finally {
+        if (rankingLock) {
+          recordingRankingLocks.delete(rankingLock.lockKey);
+        }
+      }
+      return;
     } else {
       batch.update(roomRef, {
         phase: 'day',
@@ -928,17 +1138,35 @@ export async function advanceCidadePhaseAdmin(
         updatedAt: serverTimestamp(),
       });
     } else if (res.victory) {
-      batch.update(roomRef, {
-        phase: 'ended',
-        winnerTeam: res.victory.winnerTeam,
-        winnerMessage: res.victory.message,
-        revealedRoles: buildRevealedRoles(res.updatedPlayers, secrets),
-        announcementLog: [res.victory.message, ...nextLog].slice(0, 20),
-        phaseEndsAtMs: 0,
-        timerPaused: false,
-        pausedRemainingMs: 0,
-        updatedAt: serverTimestamp(),
+      const rankingLock = await prepareCidadeRankingOutcome({
+        batch,
+        room,
+        players: res.updatedPlayers,
+        winnerUids: res.victory.winnerUids,
       });
+      try {
+        batch.update(roomRef, {
+          phase: 'ended',
+          winnerTeam: res.victory.winnerTeam,
+          winnerMessage: res.victory.message,
+          revealedRoles: buildRevealedRoles(res.updatedPlayers, secrets),
+          announcementLog: [res.victory.message, ...nextLog].slice(0, 20),
+          ...(rankingLock ? { rankingRecordedSeq: rankingLock.recordedSeq } : {}),
+          phaseEndsAtMs: 0,
+          timerPaused: false,
+          pausedRemainingMs: 0,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        if (rankingLock) {
+          completedMatchRankingKeys.add(rankingLock.lockKey);
+        }
+      } finally {
+        if (rankingLock) {
+          recordingRankingLocks.delete(rankingLock.lockKey);
+        }
+      }
+      return;
     } else {
       const nextNightWeather = room.autoWeather ? pickRandomNightWeather() : room.nightWeather;
       batch.update(roomRef, {
@@ -962,16 +1190,34 @@ export async function advanceCidadePhaseAdmin(
     const nextRound = nextPhase === 'night' ? room.round + 1 : room.round;
     const victory = checkCidadeVictory(players, secrets);
     if (victory) {
-      batch.update(roomRef, {
-        phase: 'ended',
-        pendingHunterUid: '',
-        pendingHunterNextPhase: '',
-        winnerTeam: victory.winnerTeam,
-        winnerMessage: victory.message,
-        revealedRoles: buildRevealedRoles(players, secrets),
-        phaseEndsAtMs: 0,
-        updatedAt: serverTimestamp(),
+      const rankingLock = await prepareCidadeRankingOutcome({
+        batch,
+        room,
+        players,
+        winnerUids: victory.winnerUids,
       });
+      try {
+        batch.update(roomRef, {
+          phase: 'ended',
+          pendingHunterUid: '',
+          pendingHunterNextPhase: '',
+          winnerTeam: victory.winnerTeam,
+          winnerMessage: victory.message,
+          revealedRoles: buildRevealedRoles(players, secrets),
+          ...(rankingLock ? { rankingRecordedSeq: rankingLock.recordedSeq } : {}),
+          phaseEndsAtMs: 0,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        if (rankingLock) {
+          completedMatchRankingKeys.add(rankingLock.lockKey);
+        }
+      } finally {
+        if (rankingLock) {
+          recordingRankingLocks.delete(rankingLock.lockKey);
+        }
+      }
+      return;
     } else {
       batch.update(roomRef, {
         phase: nextPhase,

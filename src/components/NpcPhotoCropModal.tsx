@@ -1,18 +1,20 @@
 import { PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Crop, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { safeProfilePhotoUrl } from '../services/partyService';
+import { safeHomeBgImageUrl, safeProfilePhotoUrl } from '../services/partyService';
 
 interface NpcPhotoCropModalProps {
   open: boolean;
   npcName: string;
+  title?: string;
   imageDataUrl: string;
   accentColor: string;
+  aspectRatio?: number;
+  maxBytes?: number;
   saving?: boolean;
   onCancel: () => void;
   onConfirm: (croppedDataUrl: string) => Promise<void> | void;
 }
 
-const CROP_VIEWPORT_PX = 256;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3.5;
 
@@ -23,8 +25,11 @@ function clamp(val: number, min: number, max: number): number {
 export function NpcPhotoCropModal({
   open,
   npcName,
+  title,
   imageDataUrl,
   accentColor,
+  aspectRatio = 1,
+  maxBytes = 215000,
   saving = false,
   onCancel,
   onConfirm,
@@ -34,6 +39,19 @@ export function NpcPhotoCropModal({
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [submitting, setSubmitting] = useState(false);
+
+  const safeAspect = Number.isFinite(aspectRatio) && aspectRatio > 0.25 && aspectRatio < 4 ? aspectRatio : 1;
+  const stageSize = useMemo(() => {
+    const maxW = safeAspect > 1.15 ? 320 : 256;
+    const maxH = 260;
+    let w = maxW;
+    let h = Math.round(w / safeAspect);
+    if (h > maxH) {
+      h = maxH;
+      w = Math.round(h * safeAspect);
+    }
+    return { w, h };
+  }, [safeAspect]);
 
   const loadedImgRef = useRef<HTMLImageElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -93,20 +111,20 @@ export function NpcPhotoCropModal({
     if (!naturalSize) {
       return {
         baseScale: 1,
-        displayedW: CROP_VIEWPORT_PX,
-        displayedH: CROP_VIEWPORT_PX,
+        displayedW: stageSize.w,
+        displayedH: stageSize.h,
         maxOffsetX: 0,
         maxOffsetY: 0,
       };
     }
     const baseScale = Math.max(
-      CROP_VIEWPORT_PX / naturalSize.w,
-      CROP_VIEWPORT_PX / naturalSize.h,
+      stageSize.w / naturalSize.w,
+      stageSize.h / naturalSize.h,
     );
     const displayedW = naturalSize.w * baseScale * zoom;
     const displayedH = naturalSize.h * baseScale * zoom;
-    const maxOffsetX = Math.max(0, (displayedW - CROP_VIEWPORT_PX) / 2);
-    const maxOffsetY = Math.max(0, (displayedH - CROP_VIEWPORT_PX) / 2);
+    const maxOffsetX = Math.max(0, (displayedW - stageSize.w) / 2);
+    const maxOffsetY = Math.max(0, (displayedH - stageSize.h) / 2);
     return {
       baseScale,
       displayedW,
@@ -114,7 +132,7 @@ export function NpcPhotoCropModal({
       maxOffsetX,
       maxOffsetY,
     };
-  }, [naturalSize, zoom]);
+  }, [naturalSize, zoom, stageSize.w, stageSize.h]);
 
   const clampedOffset = useMemo(
     () => ({
@@ -135,8 +153,8 @@ export function NpcPhotoCropModal({
         if (naturalSize) {
           const nextW = naturalSize.w * geometry.baseScale * nextZoom;
           const nextH = naturalSize.h * geometry.baseScale * nextZoom;
-          const nextMaxX = Math.max(0, (nextW - CROP_VIEWPORT_PX) / 2);
-          const nextMaxY = Math.max(0, (nextH - CROP_VIEWPORT_PX) / 2);
+          const nextMaxX = Math.max(0, (nextW - stageSize.w) / 2);
+          const nextMaxY = Math.max(0, (nextH - stageSize.h) / 2);
           setOffset((prev) => ({
             x: clamp(prev.x, -nextMaxX, nextMaxX),
             y: clamp(prev.y, -nextMaxY, nextMaxY),
@@ -147,12 +165,12 @@ export function NpcPhotoCropModal({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [open, naturalSize, geometry.baseScale]);
+  }, [open, naturalSize, geometry.baseScale, stageSize.w, stageSize.h]);
 
   if (!open) return null;
 
-  const imgLeft = CROP_VIEWPORT_PX / 2 + clampedOffset.x - geometry.displayedW / 2;
-  const imgTop = CROP_VIEWPORT_PX / 2 + clampedOffset.y - geometry.displayedH / 2;
+  const imgLeft = stageSize.w / 2 + clampedOffset.x - geometry.displayedW / 2;
+  const imgTop = stageSize.h / 2 + clampedOffset.y - geometry.displayedH / 2;
 
   const handleZoomChange = (nextZoomRaw: number) => {
     const nextZoom = clamp(nextZoomRaw, MIN_ZOOM, MAX_ZOOM);
@@ -160,8 +178,8 @@ export function NpcPhotoCropModal({
     if (naturalSize) {
       const nextW = naturalSize.w * geometry.baseScale * nextZoom;
       const nextH = naturalSize.h * geometry.baseScale * nextZoom;
-      const nextMaxX = Math.max(0, (nextW - CROP_VIEWPORT_PX) / 2);
-      const nextMaxY = Math.max(0, (nextH - CROP_VIEWPORT_PX) / 2);
+      const nextMaxX = Math.max(0, (nextW - stageSize.w) / 2);
+      const nextMaxY = Math.max(0, (nextH - stageSize.h) / 2);
       setOffset((prev) => ({
         x: clamp(prev.x, -nextMaxX, nextMaxX),
         y: clamp(prev.y, -nextMaxY, nextMaxY),
@@ -206,25 +224,42 @@ export function NpcPhotoCropModal({
     if (!img || !naturalSize || saving || submitting) return;
     setSubmitting(true);
     try {
-      const attempts: Array<[number, number]> = [
-        [320, 0.82],
-        [256, 0.74],
-        [192, 0.65],
-        [144, 0.56],
-      ];
+      const effectiveMaxBytes = clamp(Math.round(maxBytes), 80000, 360000);
+      const attempts: Array<[number, number]> =
+        effectiveMaxBytes > 230000
+          ? [
+              [960, 0.82],
+              [780, 0.76],
+              [640, 0.68],
+              [480, 0.6],
+            ]
+          : safeAspect > 1.15
+            ? [
+                [640, 0.82],
+                [512, 0.74],
+                [420, 0.66],
+                [320, 0.58],
+              ]
+            : [
+                [320, 0.82],
+                [256, 0.74],
+                [192, 0.65],
+                [144, 0.56],
+              ];
 
       let exportedDataUrl = '';
-      for (const [outDim, quality] of attempts) {
+      for (const [outW, quality] of attempts) {
+        const outH = Math.max(64, Math.round(outW / safeAspect));
         const canvas = document.createElement('canvas');
-        canvas.width = outDim;
-        canvas.height = outDim;
+        canvas.width = outW;
+        canvas.height = outH;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           throw new Error('Não foi possível preparar o recorte da imagem.');
         }
-        const ratio = outDim / CROP_VIEWPORT_PX;
+        const ratio = outW / stageSize.w;
         ctx.fillStyle = '#09090b';
-        ctx.fillRect(0, 0, outDim, outDim);
+        ctx.fillRect(0, 0, outW, outH);
         ctx.drawImage(
           img,
           imgLeft * ratio,
@@ -233,7 +268,11 @@ export function NpcPhotoCropModal({
           geometry.displayedH * ratio,
         );
         const candidate = canvas.toDataURL('image/jpeg', quality);
-        if (candidate.length <= 215000 && safeProfilePhotoUrl(candidate)) {
+        const passesValidator =
+          effectiveMaxBytes > 215000
+            ? Boolean(safeHomeBgImageUrl(candidate))
+            : Boolean(safeProfilePhotoUrl(candidate));
+        if (candidate.length <= effectiveMaxBytes && passesValidator) {
           exportedDataUrl = candidate;
           break;
         }
@@ -256,13 +295,14 @@ export function NpcPhotoCropModal({
   };
 
   const busy = saving || submitting;
+  const headingText = title || `Recortar foto · ${npcName}`;
 
   return (
     <div
       className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/85 p-0 sm:p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={`Recortar foto de ${npcName}`}
+      aria-label={headingText}
     >
       <div
         className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border p-4 sm:p-5 space-y-4 shadow-2xl"
@@ -285,7 +325,7 @@ export function NpcPhotoCropModal({
             </span>
             <div className="min-w-0">
               <h3 className="theme-heading text-base font-extrabold truncate">
-                Recortar foto · {npcName}
+                {headingText}
               </h3>
               <p className="text-xs truncate" style={{ color: 'var(--theme-text-muted)' }}>
                 Arraste e ajuste o zoom para enquadrar
@@ -304,7 +344,7 @@ export function NpcPhotoCropModal({
           </button>
         </div>
 
-        {/* Square Crop Stage */}
+        {/* Crop Stage */}
         <div className="flex flex-col items-center gap-3">
           <div
             ref={stageRef}
@@ -314,8 +354,8 @@ export function NpcPhotoCropModal({
             onPointerCancel={handlePointerEnd}
             className="relative overflow-hidden rounded-2xl border-2 bg-zinc-950 touch-none select-none cursor-grab active:cursor-grabbing shadow-inner"
             style={{
-              width: CROP_VIEWPORT_PX,
-              height: CROP_VIEWPORT_PX,
+              width: stageSize.w,
+              height: stageSize.h,
               borderColor: accentColor,
             }}
           >

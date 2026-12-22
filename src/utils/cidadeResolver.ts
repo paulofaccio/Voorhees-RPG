@@ -8,13 +8,19 @@ import {
   isAbilityBlockedByNightWeather,
 } from '../types/cidadeDorme';
 
+export interface CidadeVictoryResult {
+  winnerTeam: CidadeTeam;
+  message: string;
+  winnerUids: string[];
+}
+
 export interface NightResolutionOutput {
   updatedPlayers: CidadePublicPlayer[];
   updatedSecrets: Record<string, CidadePlayerSecret>;
   dawnSummary: string;
   announcements: string[];
   deadHunterUid: string | null;
-  victory: { winnerTeam: CidadeTeam; message: string } | null;
+  victory: CidadeVictoryResult | null;
 }
 
 export interface VoteResolutionOutput {
@@ -22,7 +28,7 @@ export interface VoteResolutionOutput {
   announcement: string;
   eliminatedUid: string | null;
   deadHunterUid: string | null;
-  victory: { winnerTeam: CidadeTeam; message: string } | null;
+  victory: CidadeVictoryResult | null;
 }
 
 export function buildRevealedRoles(
@@ -46,12 +52,13 @@ export function checkCidadeVictory(
   players: CidadePublicPlayer[],
   secrets: Record<string, CidadePlayerSecret>,
   eliminatedJesterUid?: string | null,
-): { winnerTeam: CidadeTeam; message: string } | null {
+): CidadeVictoryResult | null {
   if (eliminatedJesterUid) {
     const jesterPlayer = players.find((p) => p.uid === eliminatedJesterUid);
     return {
       winnerTeam: 'neutral',
       message: `🟡 ${jesterPlayer?.displayName || 'O Bobo da Corte'} enganou a cidade e venceu sozinho na votação!`,
+      winnerUids: [eliminatedJesterUid],
     };
   }
 
@@ -68,6 +75,14 @@ export function checkCidadeVictory(
     return {
       winnerTeam: 'civil',
       message: '🟢 A Cidade venceu! Toda a Máfia foi eliminada.',
+      winnerUids: players
+        .filter(
+          (p) =>
+            p.alive &&
+            !p.disconnected &&
+            (secrets[p.uid]?.team ?? 'civil') === 'civil',
+        )
+        .map((p) => p.uid),
     };
   }
 
@@ -75,6 +90,14 @@ export function checkCidadeVictory(
     return {
       winnerTeam: 'mafia',
       message: '🔴 A Máfia venceu! Todos os Civis foram eliminados.',
+      winnerUids: players
+        .filter(
+          (p) =>
+            p.alive &&
+            !p.disconnected &&
+            (secrets[p.uid]?.team ?? 'civil') === 'mafia',
+        )
+        .map((p) => p.uid),
     };
   }
 

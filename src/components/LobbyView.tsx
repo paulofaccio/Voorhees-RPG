@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Award,
   Bell,
+  BookOpen,
   CheckCircle2,
   Coins,
   Dices,
@@ -15,13 +16,16 @@ import {
   HeartPulse,
   Home,
   Image as ImageIcon,
+  ListOrdered,
   Lock,
   LogIn,
+  Map as MapIcon,
   MessageCircle,
   Minus,
   Play,
   Plus,
   Radio,
+  Search,
   Share2,
   Shield,
   ShieldCheck,
@@ -56,6 +60,7 @@ import {
   LiveViewer,
   LobbyEventKind,
   PartyPurchasedSkillDoc,
+  RpgWorldStateDoc,
   SKILL_CHECK_SPEED_META,
   ScreamCatalogEntry,
   SkillCheckConfigDoc,
@@ -175,6 +180,13 @@ interface LobbyViewProps {
   onPurchaseSkill?: (charId: string, skillId: string) => Promise<void>;
   onRefundSkill?: (purchaseId: string) => Promise<void>;
   onAssignCharacterGang?: (charId: string, gangId: RpgGangId | '') => Promise<void>;
+  worldState?: RpgWorldStateDoc;
+  cluesCount?: number;
+  mapPinsCount?: number;
+  onOpenClues?: () => void;
+  onOpenMap?: () => void;
+  onOpenTurnOrder?: () => void;
+  onOpenRecap?: () => void;
   onExit: () => void;
 }
 
@@ -859,6 +871,13 @@ export function LobbyView({
   onPurchaseSkill,
   onRefundSkill,
   onAssignCharacterGang,
+  worldState,
+  cluesCount = 0,
+  mapPinsCount = 0,
+  onOpenClues,
+  onOpenMap,
+  onOpenTurnOrder,
+  onOpenRecap,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -1109,6 +1128,110 @@ export function LobbyView({
             )}
           </div>
         </header>
+
+        {/* Quick Campaign Tools Bar & Live Turn Strip */}
+        {(onOpenClues || onOpenMap || onOpenTurnOrder || onOpenRecap) && (
+          <section
+            aria-label="Ferramentas rápidas da campanha no lobby"
+            className="theme-card p-3 sm:p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenClues && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenClues();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Search className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    <span>Pistas</span>
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                      {cluesCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenMap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenMap();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <MapIcon className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                    <span>Mapa</span>
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                      {mapPinsCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenTurnOrder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenTurnOrder();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <ListOrdered className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                    <span>Turnos</span>
+                    {(worldState?.turnEntries?.length ?? 0) > 0 && (
+                      <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200 tabular-nums">
+                        R{worldState?.turnRound ?? 1}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {onOpenRecap &&
+                  (isGlobalAdmin ||
+                    Boolean(worldState?.recapTitle?.trim() || worldState?.recapText?.trim())) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.unlock();
+                        onOpenRecap();
+                      }}
+                      className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                      <span>Resumo</span>
+                    </button>
+                  )}
+              </div>
+
+              {worldState && worldState.turnEntries.length > 0 && (() => {
+                const activeIdx = Math.min(
+                  worldState.turnActiveIndex,
+                  worldState.turnEntries.length - 1,
+                );
+                const activeEntry = worldState.turnEntries[activeIdx];
+                return (
+                  <button
+                    type="button"
+                    onClick={onOpenTurnOrder}
+                    className="flex items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs text-emerald-100 hover:bg-emerald-500/25"
+                  >
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                      Rodada {worldState.turnRound}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-bold truncate max-w-[160px]">
+                      Vez de {activeEntry?.name ?? '—'}
+                    </span>
+                  </button>
+                );
+              })()}
+            </div>
+          </section>
+        )}
 
         {(isPreview || isGlobalAdmin) && !lobbyOpen && (
           <div

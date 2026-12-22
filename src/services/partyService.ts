@@ -212,6 +212,10 @@ export interface HomeConfigDoc {
   activeCidadeOpen?: boolean;
   voorheesBio?: string;
   voorheesSocials?: VoorheesSocialLink[];
+  worldEscolaCoverImage?: string;
+  worldScreamCoverImage?: string;
+  worldWitchCoverImage?: string;
+  worldCidadeCoverImage?: string;
   updatedByName: string;
   updatedAt?: Timestamp;
 }
@@ -239,6 +243,10 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   activeCidadeOpen: false,
   voorheesBio: '',
   voorheesSocials: [],
+  worldEscolaCoverImage: '',
+  worldScreamCoverImage: '',
+  worldWitchCoverImage: '',
+  worldCidadeCoverImage: '',
   updatedByName: 'Admin',
 };
 
@@ -2591,6 +2599,10 @@ export function subscribeToHomeConfig(
         voorheesBio:
           typeof data.voorheesBio === 'string' ? data.voorheesBio.slice(0, 500) : '',
         voorheesSocials: sanitizeVoorheesSocials(data.voorheesSocials),
+        worldEscolaCoverImage: safeNotificationImageUrl(data.worldEscolaCoverImage),
+        worldScreamCoverImage: safeNotificationImageUrl(data.worldScreamCoverImage),
+        worldWitchCoverImage: safeNotificationImageUrl(data.worldWitchCoverImage),
+        worldCidadeCoverImage: safeNotificationImageUrl(data.worldCidadeCoverImage),
         updatedByName:
           typeof data.updatedByName === 'string' && data.updatedByName.trim()
             ? data.updatedByName.slice(0, 80)
@@ -2633,6 +2645,10 @@ export async function updateHomeConfig(payload: {
   activeCidadeOpen?: boolean;
   voorheesBio?: string;
   voorheesSocials?: VoorheesSocialLink[];
+  worldEscolaCoverImage?: string;
+  worldScreamCoverImage?: string;
+  worldWitchCoverImage?: string;
+  worldCidadeCoverImage?: string;
   updatedByName?: string;
 }): Promise<void> {
   const user = auth.currentUser;
@@ -2651,7 +2667,11 @@ export async function updateHomeConfig(payload: {
       payload.screamActivePartyId === undefined ||
       payload.activeCidadeRoomId === undefined ||
       payload.voorheesBio === undefined ||
-      payload.voorheesSocials === undefined;
+      payload.voorheesSocials === undefined ||
+      payload.worldEscolaCoverImage === undefined ||
+      payload.worldScreamCoverImage === undefined ||
+      payload.worldWitchCoverImage === undefined ||
+      payload.worldCidadeCoverImage === undefined;
     if (needsPrev) {
       const snap = await getDoc(doc(db, 'appConfig', 'home'));
       if (snap.exists()) {
@@ -2792,6 +2812,22 @@ export async function updateHomeConfig(payload: {
       payload.voorheesSocials !== undefined
         ? sanitizeVoorheesSocials(payload.voorheesSocials)
         : existingVoorheesSocials;
+    const nextWorldEscolaCoverImage =
+      payload.worldEscolaCoverImage !== undefined
+        ? safeNotificationImageUrl(payload.worldEscolaCoverImage)
+        : safeNotificationImageUrl(prev?.worldEscolaCoverImage);
+    const nextWorldScreamCoverImage =
+      payload.worldScreamCoverImage !== undefined
+        ? safeNotificationImageUrl(payload.worldScreamCoverImage)
+        : safeNotificationImageUrl(prev?.worldScreamCoverImage);
+    const nextWorldWitchCoverImage =
+      payload.worldWitchCoverImage !== undefined
+        ? safeNotificationImageUrl(payload.worldWitchCoverImage)
+        : safeNotificationImageUrl(prev?.worldWitchCoverImage);
+    const nextWorldCidadeCoverImage =
+      payload.worldCidadeCoverImage !== undefined
+        ? safeNotificationImageUrl(payload.worldCidadeCoverImage)
+        : safeNotificationImageUrl(prev?.worldCidadeCoverImage);
 
     await setDoc(doc(db, 'appConfig', 'home'), {
       bgMode: nextBgMode,
@@ -2816,6 +2852,10 @@ export async function updateHomeConfig(payload: {
       activeCidadeOpen: nextCidadeOpen,
       voorheesBio: nextVoorheesBio,
       voorheesSocials: nextVoorheesSocials,
+      worldEscolaCoverImage: nextWorldEscolaCoverImage,
+      worldScreamCoverImage: nextWorldScreamCoverImage,
+      worldWitchCoverImage: nextWorldWitchCoverImage,
+      worldCidadeCoverImage: nextWorldCidadeCoverImage,
       updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
       updatedAt: serverTimestamp(),
     });
@@ -4687,11 +4727,20 @@ export interface NpcProfileDoc {
   updatedAt?: Timestamp;
 }
 
+export interface NpcRelationshipHistoryEntry {
+  level: number;
+  status: string;
+  reason: string;
+  atMs: number;
+}
+
 export interface NpcRelationshipDoc {
   npcId: string;
   targetUid: string;
   level: number;
   status: string;
+  reason?: string;
+  history?: NpcRelationshipHistoryEntry[];
   updatedByUid: string;
   updatedAt?: Timestamp;
 }
@@ -4803,11 +4852,28 @@ export function subscribeToUserNpcRelationships(
   );
 }
 
+function sanitizeNpcRelHistory(raw: unknown): NpcRelationshipHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NpcRelationshipHistoryEntry[] = [];
+  for (let i = 0; i < raw.length && out.length < 5; i += 1) {
+    const item = raw[i] as Partial<NpcRelationshipHistoryEntry> | null;
+    if (!item || typeof item !== 'object') continue;
+    const lvl = typeof item.level === 'number' ? clamp(Math.round(item.level), 1, 10) : 1;
+    const st = typeof item.status === 'string' ? item.status.trim().slice(0, 32) : '';
+    const rsn = typeof item.reason === 'string' ? item.reason.trim().slice(0, 120) : '';
+    const atMs = typeof item.atMs === 'number' && Number.isFinite(item.atMs) && item.atMs >= 0 ? Math.round(item.atMs) : 0;
+    out.push({ level: lvl, status: st, reason: rsn, atMs });
+  }
+  return out;
+}
+
 export async function upsertUserNpcRelationship(
   targetUid: string,
   npcId: string,
   level: number,
   status: string,
+  reason = '',
+  previousHistory: NpcRelationshipHistoryEntry[] = [],
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
@@ -4820,6 +4886,18 @@ export async function upsertUserNpcRelationship(
   }
   const safeLevel = clamp(Math.round(level), 1, 10);
   const cleanStatus = (status || '').trim().slice(0, 32);
+  const cleanReason = (reason || '').trim().slice(0, 120);
+  const sanitizedPrev = sanitizeNpcRelHistory(previousHistory);
+  const nextHistory: NpcRelationshipHistoryEntry[] = [
+    {
+      level: safeLevel,
+      status: cleanStatus || 'Desconhecido',
+      reason: cleanReason,
+      atMs: Date.now(),
+    },
+    ...sanitizedPrev,
+  ].slice(0, 5);
+
   const path = `users/${safeUid}/npcRelationships/${safeNpcId}`;
   try {
     await setDoc(doc(db, 'users', safeUid, 'npcRelationships', safeNpcId), {
@@ -4827,6 +4905,8 @@ export async function upsertUserNpcRelationship(
       targetUid: safeUid,
       level: safeLevel,
       status: cleanStatus,
+      reason: cleanReason,
+      history: nextHistory,
       updatedByUid: user.uid,
       updatedAt: serverTimestamp(),
     });
@@ -4860,6 +4940,462 @@ export async function fetchAllRegisteredUsers(
     }
   }
 }
+
+// ============================================================================
+// Universe Campaign Tools: Clues Board, Interactive Map, Turn Order & Recap
+// ============================================================================
+
+export type RpgClueCategory = 'evidence' | 'note' | 'suspect' | 'location';
+
+export interface RpgClueDoc {
+  id: string;
+  universeId: RpgUniverse;
+  title: string;
+  category: RpgClueCategory;
+  description: string;
+  imageUrl: string;
+  revealed: boolean;
+  createdByUid: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type RpgMapPinKind = 'campus' | 'danger' | 'clue' | 'safe';
+
+export interface RpgMapPinDoc {
+  id: string;
+  universeId: RpgUniverse;
+  title: string;
+  description: string;
+  x: number; // 0..1000 permille
+  y: number; // 0..1000 permille
+  color: string;
+  kind: RpgMapPinKind;
+  unlocked: boolean;
+  updatedAt?: Timestamp;
+}
+
+export type RpgTurnKind = 'player' | 'enemy' | 'npc';
+
+export interface RpgTurnEntry {
+  id: string;
+  name: string;
+  kind: RpgTurnKind;
+  initiative: number;
+  note: string;
+  defeated: boolean;
+}
+
+export interface RpgWorldStateDoc {
+  universeId: RpgUniverse;
+  recapEpisode: string;
+  recapTitle: string;
+  recapText: string;
+  recapUpdatedAtMs: number;
+  mapTitle: string;
+  mapImageUrl: string;
+  turnRound: number;
+  turnActiveIndex: number;
+  turnEntries: RpgTurnEntry[];
+  updatedByUid: string;
+  updatedAt?: Timestamp;
+}
+
+export function createDefaultRpgWorldState(universeId: RpgUniverse): RpgWorldStateDoc {
+  return {
+    universeId,
+    recapEpisode: '',
+    recapTitle: '',
+    recapText: '',
+    recapUpdatedAtMs: 0,
+    mapTitle: universeId === 'scream' ? 'Mapa de Woodsboro' : 'Mapa do Internato',
+    mapImageUrl: '',
+    turnRound: 1,
+    turnActiveIndex: 0,
+    turnEntries: [],
+    updatedByUid: '',
+  };
+}
+
+function sanitizeTurnEntries(raw: unknown): RpgTurnEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const validKinds: RpgTurnKind[] = ['player', 'enemy', 'npc'];
+  const out: RpgTurnEntry[] = [];
+  for (let i = 0; i < raw.length && out.length < 16; i += 1) {
+    const item = raw[i] as Partial<RpgTurnEntry> | null;
+    if (!item || typeof item !== 'object') continue;
+    const id = sanitizeRemoteId(typeof item.id === 'string' ? item.id : `turn_${i + 1}`).slice(0, 48);
+    const name = (typeof item.name === 'string' ? item.name.trim() : '').slice(0, 60);
+    if (!id || !name) continue;
+    const kind: RpgTurnKind =
+      item.kind && validKinds.includes(item.kind) ? item.kind : 'player';
+    const initiative =
+      typeof item.initiative === 'number' && Number.isFinite(item.initiative)
+        ? clamp(Math.round(item.initiative), -99, 999)
+        : 0;
+    const note = (typeof item.note === 'string' ? item.note.trim() : '').slice(0, 80);
+    const defeated = Boolean(item.defeated);
+    out.push({ id, name, kind, initiative, note, defeated });
+  }
+  return out;
+}
+
+function parseRpgWorldState(
+  universeId: RpgUniverse,
+  raw: Partial<RpgWorldStateDoc> | undefined,
+): RpgWorldStateDoc {
+  const base = createDefaultRpgWorldState(universeId);
+  if (!raw) return base;
+  const entries = sanitizeTurnEntries(raw.turnEntries);
+  const maxIdx = Math.max(0, entries.length - 1);
+  return {
+    universeId,
+    recapEpisode: typeof raw.recapEpisode === 'string' ? raw.recapEpisode.slice(0, 32) : '',
+    recapTitle: typeof raw.recapTitle === 'string' ? raw.recapTitle.slice(0, 80) : '',
+    recapText: typeof raw.recapText === 'string' ? raw.recapText.slice(0, 1200) : '',
+    recapUpdatedAtMs:
+      typeof raw.recapUpdatedAtMs === 'number' && Number.isFinite(raw.recapUpdatedAtMs)
+        ? Math.max(0, Math.round(raw.recapUpdatedAtMs))
+        : 0,
+    mapTitle:
+      typeof raw.mapTitle === 'string' && raw.mapTitle.trim()
+        ? raw.mapTitle.slice(0, 80)
+        : base.mapTitle,
+    mapImageUrl: safeHomeBgImageUrl(raw.mapImageUrl),
+    turnRound:
+      typeof raw.turnRound === 'number' && Number.isFinite(raw.turnRound)
+        ? clamp(Math.round(raw.turnRound), 1, 999)
+        : 1,
+    turnActiveIndex:
+      typeof raw.turnActiveIndex === 'number' && Number.isFinite(raw.turnActiveIndex)
+        ? clamp(Math.round(raw.turnActiveIndex), 0, maxIdx)
+        : 0,
+    turnEntries: entries,
+    updatedByUid: typeof raw.updatedByUid === 'string' ? raw.updatedByUid : '',
+    updatedAt: raw.updatedAt,
+  };
+}
+
+export function subscribeToRpgWorldState(
+  universeId: RpgUniverse,
+  enabled: boolean,
+  onState: (state: RpgWorldStateDoc) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onState(createDefaultRpgWorldState(universeId));
+    return () => {};
+  }
+  const path = `rpgWorlds/${universeId}`;
+  return onSnapshot(
+    doc(db, 'rpgWorlds', universeId),
+    (snap) => {
+      onState(
+        parseRpgWorldState(
+          universeId,
+          snap.exists() ? (snap.data() as Partial<RpgWorldStateDoc>) : undefined,
+        ),
+      );
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function saveRpgWorldStatePartial(
+  universeId: RpgUniverse,
+  patch: Partial<
+    Pick<
+      RpgWorldStateDoc,
+      | 'recapEpisode'
+      | 'recapTitle'
+      | 'recapText'
+      | 'recapUpdatedAtMs'
+      | 'mapTitle'
+      | 'mapImageUrl'
+      | 'turnRound'
+      | 'turnActiveIndex'
+      | 'turnEntries'
+    >
+  >,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode editar os dados da campanha.');
+  }
+  const path = `rpgWorlds/${universeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'rpgWorlds', universeId));
+    const current = parseRpgWorldState(
+      universeId,
+      snap.exists() ? (snap.data() as Partial<RpgWorldStateDoc>) : undefined,
+    );
+    const nextEntries =
+      patch.turnEntries !== undefined
+        ? sanitizeTurnEntries(patch.turnEntries)
+        : current.turnEntries;
+    const maxIdx = Math.max(0, nextEntries.length - 1);
+    const nextActiveIndex =
+      patch.turnActiveIndex !== undefined
+        ? clamp(Math.round(patch.turnActiveIndex), 0, maxIdx)
+        : clamp(current.turnActiveIndex, 0, maxIdx);
+
+    const trimmedMapUrl =
+      patch.mapImageUrl !== undefined ? patch.mapImageUrl.trim() : current.mapImageUrl;
+    const nextMapUrl = trimmedMapUrl ? safeHomeBgImageUrl(trimmedMapUrl) : '';
+    if (patch.mapImageUrl !== undefined && trimmedMapUrl && !nextMapUrl) {
+      throw new Error('Imagem de mapa inválida ou muito grande.');
+    }
+
+    await setDoc(doc(db, 'rpgWorlds', universeId), {
+      universeId,
+      recapEpisode: (patch.recapEpisode ?? current.recapEpisode).trim().slice(0, 32),
+      recapTitle: (patch.recapTitle ?? current.recapTitle).trim().slice(0, 80),
+      recapText: (patch.recapText ?? current.recapText).trim().slice(0, 1200),
+      recapUpdatedAtMs:
+        patch.recapUpdatedAtMs !== undefined
+          ? Math.max(0, Math.round(patch.recapUpdatedAtMs))
+          : current.recapUpdatedAtMs,
+      mapTitle:
+        (patch.mapTitle ?? current.mapTitle).trim().slice(0, 80) ||
+        createDefaultRpgWorldState(universeId).mapTitle,
+      mapImageUrl: nextMapUrl,
+      turnRound: clamp(Math.round(patch.turnRound ?? current.turnRound), 1, 999),
+      turnActiveIndex: nextActiveIndex,
+      turnEntries: nextEntries,
+      updatedByUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar os dados da campanha.');
+    }
+  }
+}
+
+export function subscribeToRpgClues(
+  universeId: RpgUniverse,
+  isAdmin: boolean,
+  enabled: boolean,
+  onClues: (clues: RpgClueDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onClues([]);
+    return () => {};
+  }
+  const path = `rpgWorlds/${universeId}/clues`;
+  const q = isAdmin
+    ? query(collection(db, 'rpgWorlds', universeId, 'clues'), limit(80))
+    : query(
+        collection(db, 'rpgWorlds', universeId, 'clues'),
+        where('revealed', '==', true),
+        limit(80),
+      );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as RpgClueDoc)
+        .sort((a, b) => {
+          const at = a.updatedAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.updatedAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onClues(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertRpgClue(
+  universeId: RpgUniverse,
+  payload: {
+    id?: string;
+    title: string;
+    category: RpgClueCategory;
+    description: string;
+    imageUrl?: string;
+    revealed: boolean;
+    existingCreatedByUid?: string;
+    existingCreatedAt?: Timestamp;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode gerenciar pistas.');
+  }
+  const clueId = sanitizeRemoteId(
+    payload.id || `clue_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const title = payload.title.trim().slice(0, 80);
+  if (!title) throw new Error('Informe o título da pista.');
+  const validCategories: RpgClueCategory[] = ['evidence', 'note', 'suspect', 'location'];
+  const category = validCategories.includes(payload.category) ? payload.category : 'evidence';
+  const rawImg = (payload.imageUrl || '').trim();
+  const safeImg = rawImg ? safeProfilePhotoUrl(rawImg) : '';
+  if (rawImg && !safeImg) {
+    throw new Error('Imagem da pista inválida ou muito grande.');
+  }
+  const path = `rpgWorlds/${universeId}/clues/${clueId}`;
+  try {
+    await setDoc(doc(db, 'rpgWorlds', universeId, 'clues', clueId), {
+      id: clueId,
+      universeId,
+      title,
+      category,
+      description: payload.description.trim().slice(0, 800),
+      imageUrl: safeImg,
+      revealed: Boolean(payload.revealed),
+      createdByUid: payload.existingCreatedByUid || user.uid,
+      createdAt: payload.existingCreatedAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return clueId;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar a pista.');
+    }
+  }
+  return clueId;
+}
+
+export async function deleteRpgClue(universeId: RpgUniverse, clueId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode excluir pistas.');
+  }
+  const safeId = sanitizeRemoteId(clueId);
+  const path = `rpgWorlds/${universeId}/clues/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'rpgWorlds', universeId, 'clues', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeToRpgMapPins(
+  universeId: RpgUniverse,
+  isAdmin: boolean,
+  enabled: boolean,
+  onPins: (pins: RpgMapPinDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onPins([]);
+    return () => {};
+  }
+  const path = `rpgWorlds/${universeId}/mapPins`;
+  const q = isAdmin
+    ? query(collection(db, 'rpgWorlds', universeId, 'mapPins'), limit(60))
+    : query(
+        collection(db, 'rpgWorlds', universeId, 'mapPins'),
+        where('unlocked', '==', true),
+        limit(60),
+      );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as RpgMapPinDoc)
+        .sort((a, b) => a.title.localeCompare(b.title));
+      onPins(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertRpgMapPin(
+  universeId: RpgUniverse,
+  payload: {
+    id?: string;
+    title: string;
+    description: string;
+    x: number;
+    y: number;
+    color: string;
+    kind: RpgMapPinKind;
+    unlocked: boolean;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode editar pontos do mapa.');
+  }
+  const pinId = sanitizeRemoteId(
+    payload.id || `pin_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const title = payload.title.trim().slice(0, 60);
+  if (!title) throw new Error('Informe o nome do local no mapa.');
+  const validKinds: RpgMapPinKind[] = ['campus', 'danger', 'clue', 'safe'];
+  const kind = validKinds.includes(payload.kind) ? payload.kind : 'campus';
+  const cleanColor = safeHexColorOptional(payload.color) || '#f59e0b';
+  const path = `rpgWorlds/${universeId}/mapPins/${pinId}`;
+  try {
+    await setDoc(doc(db, 'rpgWorlds', universeId, 'mapPins', pinId), {
+      id: pinId,
+      universeId,
+      title,
+      description: payload.description.trim().slice(0, 400),
+      x: clamp(Math.round(payload.x), 0, 1000),
+      y: clamp(Math.round(payload.y), 0, 1000),
+      color: cleanColor,
+      kind,
+      unlocked: Boolean(payload.unlocked),
+      updatedAt: serverTimestamp(),
+    });
+    return pinId;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar o ponto no mapa.');
+    }
+  }
+  return pinId;
+}
+
+export async function deleteRpgMapPin(universeId: RpgUniverse, pinId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode excluir pontos do mapa.');
+  }
+  const safeId = sanitizeRemoteId(pinId);
+  const path = `rpgWorlds/${universeId}/mapPins/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'rpgWorlds', universeId, 'mapPins', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 
 

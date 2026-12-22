@@ -1,6 +1,7 @@
-import { FormEvent, useState } from 'react';
+import { ChangeEvent, FormEvent, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  Camera,
   ChevronRight,
   Compass,
   ImagePlus,
@@ -11,6 +12,7 @@ import {
   Moon,
   ShieldCheck,
   Skull,
+  Trash2,
   User as UserIcon,
   UserPlus,
   Wand2,
@@ -22,11 +24,19 @@ import {
   signUpWithNickname,
 } from '../firebase';
 import {
+  HomeConfigDoc,
   UserPresenceProfile,
   safeProfilePhotoUrl,
   upsertMyPresence,
 } from '../services/partyService';
+import { NpcPhotoCropModal } from './NpcPhotoCropModal';
 import { soundEngine } from '../utils/soundEngine';
+
+export type WorldCoverField =
+  | 'worldEscolaCoverImage'
+  | 'worldScreamCoverImage'
+  | 'worldWitchCoverImage'
+  | 'worldCidadeCoverImage';
 
 interface PreLobbyViewProps {
   user: User | null;
@@ -35,11 +45,13 @@ interface PreLobbyViewProps {
   userPhotoUrl: string | null;
   userProfile: UserPresenceProfile | null;
   isGlobalAdmin: boolean;
+  homeConfig?: HomeConfigDoc;
   activeCidadeRoomId?: string;
   activeCidadeOpen?: boolean;
   onEnterWorld: () => void;
   onEnterScream: () => void;
   onOpenCidadeDorme?: (roomId?: string | null) => void;
+  onUpdateWorldCover?: (field: WorldCoverField, coverDataUrl: string) => Promise<void>;
   onOpenAccount: () => void;
   onSignOut: () => void;
   onEditPreLobbyBg?: () => void;
@@ -48,6 +60,69 @@ interface PreLobbyViewProps {
 
 type AuthTab = 'login' | 'signup';
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('Selecione um arquivo de imagem válido.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Formato de imagem inválido.'));
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function CoverEditorControls({
+  label,
+  hasCover,
+  busy,
+  onSelectFile,
+  onClearCover,
+}: {
+  label: string;
+  hasCover: boolean;
+  busy: boolean;
+  onSelectFile: (e: ChangeEvent<HTMLInputElement>) => void;
+  onClearCover: () => void;
+}) {
+  return (
+    <div className="relative z-20 flex items-center gap-1.5">
+      <label
+        className="touch-btn flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-black/70 px-2.5 text-[11px] font-bold text-white backdrop-blur-md transition-colors hover:border-amber-300/70 hover:bg-black/85"
+        title={`Editar foto de capa: ${label}`}
+      >
+        <Camera className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+        <span>{busy ? '...' : hasCover ? 'Trocar capa' : 'Capa'}</span>
+        <input
+          type="file"
+          accept="image/*"
+          disabled={busy}
+          onChange={onSelectFile}
+          className="sr-only"
+        />
+      </label>
+      {hasCover && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onClearCover}
+          aria-label={`Remover capa de ${label}`}
+          className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-red-400/40 bg-black/75 text-red-200 backdrop-blur-md transition-colors hover:bg-red-900/75"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function PreLobbyView({
   user,
   authReady,
@@ -55,11 +130,13 @@ export function PreLobbyView({
   userPhotoUrl,
   userProfile,
   isGlobalAdmin,
+  homeConfig,
   activeCidadeRoomId = '',
   activeCidadeOpen = false,
   onEnterWorld,
   onEnterScream,
   onOpenCidadeDorme,
+  onUpdateWorldCover,
   onOpenAccount,
   onSignOut,
   onEditPreLobbyBg,
@@ -73,8 +150,21 @@ export function PreLobbyView({
   const [lockedNotice, setLockedNotice] = useState(false);
   const [screamLockedNotice, setScreamLockedNotice] = useState(false);
 
+  const [savingCoverField, setSavingCoverField] = useState<WorldCoverField | null>(null);
+  const [cropPending, setCropPending] = useState<{
+    field: WorldCoverField;
+    label: string;
+    accentColor: string;
+    imageDataUrl: string;
+  } | null>(null);
+
   const safePhoto = safeProfilePhotoUrl(userPhotoUrl ?? userProfile?.avatarPhotoUrl);
   const displayName = userDisplayName || user?.displayName || 'Jogador';
+
+  const escolaCover = safeProfilePhotoUrl(homeConfig?.worldEscolaCoverImage);
+  const screamCover = safeProfilePhotoUrl(homeConfig?.worldScreamCoverImage);
+  const witchCover = safeProfilePhotoUrl(homeConfig?.worldWitchCoverImage);
+  const cidadeCover = safeProfilePhotoUrl(homeConfig?.worldCidadeCoverImage);
 
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -134,6 +224,56 @@ export function PreLobbyView({
   const handleScreamLockedClick = () => {
     setScreamLockedNotice(true);
     onNotify?.('O RPG de Scream está temporariamente trancado pelo Mestre.');
+  };
+
+  const handleSelectCoverFile = async (
+    field: WorldCoverField,
+    label: string,
+    accentColor: string,
+    e: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isGlobalAdmin || !onUpdateWorldCover) return;
+    try {
+      const imageDataUrl = await readFileAsDataUrl(file);
+      setCropPending({ field, label, accentColor, imageDataUrl });
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Não foi possível abrir a capa para recorte.',
+      );
+    }
+  };
+
+  const handleConfirmCoverCrop = async (croppedDataUrl: string) => {
+    if (!cropPending || !onUpdateWorldCover) return;
+    setSavingCoverField(cropPending.field);
+    try {
+      await onUpdateWorldCover(cropPending.field, croppedDataUrl);
+      onNotify?.(`Capa de ${cropPending.label} atualizada!`);
+      setCropPending(null);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Não foi possível salvar a capa.',
+      );
+    } finally {
+      setSavingCoverField(null);
+    }
+  };
+
+  const handleClearCover = async (field: WorldCoverField, label: string) => {
+    if (!onUpdateWorldCover) return;
+    setSavingCoverField(field);
+    try {
+      await onUpdateWorldCover(field, '');
+      onNotify?.(`Capa de ${label} removida.`);
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'Não foi possível remover a capa.',
+      );
+    } finally {
+      setSavingCoverField(null);
+    }
   };
 
   return (
@@ -411,167 +551,309 @@ export function PreLobbyView({
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
               {/* Unlocked World 1: RPG - Escola Bíblica de Férias */}
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  onEnterWorld();
-                }}
-                className="group relative flex flex-col justify-between gap-6 rounded-2xl border border-amber-400/55 p-6 text-left shadow-2xl transition-all hover:border-amber-300 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer"
+              <div
+                className="group relative flex flex-col justify-between gap-6 overflow-hidden rounded-2xl border border-amber-400/55 p-6 text-left shadow-2xl transition-all hover:border-amber-300 hover:-translate-y-0.5"
                 style={{
                   background:
                     'linear-gradient(155deg, rgba(245, 158, 11, 0.22) 0%, rgba(18, 22, 32, 0.92) 60%)',
                 }}
               >
-                <div className="flex items-start justify-between gap-3">
+                {escolaCover && (
+                  <>
+                    <img
+                      src={escolaCover}
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/65 to-black/35"
+                    />
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  aria-label="Entrar em RPG - Escola Bíblica de Férias"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onEnterWorld();
+                  }}
+                  className="absolute inset-0 z-10 cursor-pointer"
+                />
+
+                <div className="relative z-10 pointer-events-none flex items-start justify-between gap-3">
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-400 text-zinc-950 shadow-lg">
                     <Compass className="h-6 w-6" aria-hidden="true" />
                   </span>
-                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">
-                    Disponível agora
-                  </span>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 drop-shadow">
+                      Disponível agora
+                    </span>
+                    {isGlobalAdmin && onUpdateWorldCover && (
+                      <div className="pointer-events-auto">
+                        <CoverEditorControls
+                          label="Escola Bíblica"
+                          hasCover={Boolean(escolaCover)}
+                          busy={savingCoverField === 'worldEscolaCoverImage'}
+                          onSelectFile={(e) =>
+                            void handleSelectCoverFile(
+                              'worldEscolaCoverImage',
+                              'Escola Bíblica',
+                              '#f59e0b',
+                              e,
+                            )
+                          }
+                          onClearCover={() =>
+                            void handleClearCover('worldEscolaCoverImage', 'Escola Bíblica')
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white">
+                <div className="relative z-10 pointer-events-none space-y-1.5">
+                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white drop-shadow">
                     RPG - ESCOLA BÍBLICA DE FÉRIAS
                   </h2>
-                  <p className="text-xs leading-relaxed text-zinc-300">
+                  <p className="text-xs leading-relaxed text-zinc-200 drop-shadow">
                     Entre no universo principal da Escola, acesse sua ficha, o lobby da mesa ao vivo, personagens e bate-papos.
                   </p>
                 </div>
 
-                <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl bg-amber-400 px-4 text-sm font-extrabold uppercase tracking-wider text-zinc-950 shadow-md transition-colors group-hover:bg-amber-300 whitespace-nowrap">
+                <div className="relative z-10 pointer-events-none flex min-h-[48px] w-full items-center justify-between rounded-xl bg-amber-400 px-4 text-sm font-extrabold uppercase tracking-wider text-zinc-950 shadow-md transition-colors group-hover:bg-amber-300 whitespace-nowrap">
                   <span>Entrar na Escola</span>
                   <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
                 </div>
-              </button>
+              </div>
 
               {/* World 2: RPG DE SCREAM (Locked for players; Master-only access) */}
               {isGlobalAdmin ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    onEnterScream();
-                  }}
-                  className="group relative flex flex-col justify-between gap-6 rounded-2xl border border-red-500/55 p-6 text-left shadow-2xl transition-all hover:border-red-400 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer"
+                <div
+                  className="group relative flex flex-col justify-between gap-6 overflow-hidden rounded-2xl border border-red-500/55 p-6 text-left shadow-2xl transition-all hover:border-red-400 hover:-translate-y-0.5"
                   style={{
                     background:
                       'linear-gradient(155deg, rgba(220, 38, 38, 0.24) 0%, rgba(12, 10, 14, 0.94) 65%)',
                   }}
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  {screamCover && (
+                    <>
+                      <img
+                        src={screamCover}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/65 to-black/35"
+                      />
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    aria-label="Entrar em RPG de Scream como Mestre"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onEnterScream();
+                    }}
+                    className="absolute inset-0 z-10 cursor-pointer"
+                  />
+
+                  <div className="relative z-10 pointer-events-none flex items-start justify-between gap-3">
                     <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-red-600 text-white shadow-lg shadow-red-950/60">
                       <Skull className="h-6 w-6" aria-hidden="true" />
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300 text-right">
-                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Trancado · Só Mestre</span>
-                    </span>
+                    <div className="flex flex-col items-end gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-300 text-right drop-shadow">
+                        <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Trancado · Só Mestre</span>
+                      </span>
+                      {onUpdateWorldCover && (
+                        <div className="pointer-events-auto">
+                          <CoverEditorControls
+                            label="RPG de Scream"
+                            hasCover={Boolean(screamCover)}
+                            busy={savingCoverField === 'worldScreamCoverImage'}
+                            onSelectFile={(e) =>
+                              void handleSelectCoverFile(
+                                'worldScreamCoverImage',
+                                'RPG de Scream',
+                                '#ef4444',
+                                e,
+                              )
+                            }
+                            onClearCover={() =>
+                              void handleClearCover('worldScreamCoverImage', 'RPG de Scream')
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white">
+                  <div className="relative z-10 pointer-events-none space-y-1.5">
+                    <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white drop-shadow">
                       RPG DE SCREAM
                     </h2>
-                    <p className="text-xs leading-relaxed text-zinc-300">
+                    <p className="text-xs leading-relaxed text-zinc-200 drop-shadow">
                       Trancado para todos os jogadores enquanto você prepara o PDF, classes, itens e habilidades no privado.
                     </p>
                   </div>
 
-                  <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl bg-red-600 px-4 text-sm font-extrabold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-red-500 whitespace-nowrap">
+                  <div className="relative z-10 pointer-events-none flex min-h-[48px] w-full items-center justify-between rounded-xl bg-red-600 px-4 text-sm font-extrabold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-red-500 whitespace-nowrap">
                     <span>Entrar (Mestre)</span>
                     <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
                   </div>
-                </button>
+                </div>
               ) : (
-                <button
-                  type="button"
-                  aria-disabled="true"
-                  onClick={handleScreamLockedClick}
-                  className="relative flex flex-col justify-between gap-6 rounded-2xl border border-red-500/20 p-6 text-left opacity-80 transition-colors hover:border-red-500/35 cursor-not-allowed"
+                <div
+                  className="relative flex flex-col justify-between gap-6 overflow-hidden rounded-2xl border border-red-500/20 p-6 text-left opacity-85 transition-colors hover:border-red-500/35"
                   style={{
                     background:
                       'linear-gradient(155deg, rgba(127, 29, 29, 0.34) 0%, rgba(12, 10, 14, 0.94) 65%)',
                   }}
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  {screamCover && (
+                    <>
+                      <img
+                        src={screamCover}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-40"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/75 to-black/45"
+                      />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    aria-disabled="true"
+                    aria-label="RPG de Scream trancado"
+                    onClick={handleScreamLockedClick}
+                    className="absolute inset-0 z-10 cursor-not-allowed"
+                  />
+                  <div className="relative z-10 pointer-events-none flex items-start justify-between gap-3">
                     <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-red-400/25 bg-red-950/60 text-red-300/70">
                       <Skull className="h-6 w-6" aria-hidden="true" />
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-zinc-300">
                       <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       Trancado
                     </span>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-200">
+                  <div className="relative z-10 pointer-events-none space-y-1.5">
+                    <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-100">
                       RPG DE SCREAM
                     </h2>
-                    <p className="text-xs leading-relaxed text-zinc-400">
+                    <p className="text-xs leading-relaxed text-zinc-300">
                       {screamLockedNotice
                         ? 'O RPG de Scream está temporariamente trancado pelo Mestre. Aguarde a liberação!'
                         : 'Campanha em preparo pelo Mestre. Esta opção permanecerá bloqueada até o lançamento.'}
                     </p>
                   </div>
 
-                  <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-white/15 bg-black/40 px-4 text-sm font-bold uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+                  <div className="relative z-10 pointer-events-none flex min-h-[48px] w-full items-center justify-between rounded-xl border border-white/15 bg-black/50 px-4 text-sm font-bold uppercase tracking-wider text-zinc-300 whitespace-nowrap">
                     <span>Opção Bloqueada</span>
                     <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </div>
-                </button>
+                </div>
               )}
 
               {/* Locked World 3: RPG - CONGREGAÇÃO DAS BRUXAS */}
-              <button
-                type="button"
-                aria-disabled="true"
-                onClick={handleLockedClick}
-                className="relative flex flex-col justify-between gap-6 rounded-2xl border border-purple-400/20 p-6 text-left opacity-85 transition-colors hover:border-purple-400/35 cursor-not-allowed"
+              <div
+                className="relative flex flex-col justify-between gap-6 overflow-hidden rounded-2xl border border-purple-400/25 p-6 text-left opacity-90 transition-colors hover:border-purple-400/45"
                 style={{
                   background:
                     'linear-gradient(155deg, rgba(109, 40, 217, 0.34) 0%, rgba(15, 10, 24, 0.94) 65%)',
                 }}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-purple-400/30 bg-purple-950/70 text-purple-300/80">
+                {witchCover && (
+                  <>
+                    <img
+                      src={witchCover}
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-45"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/70 to-black/40"
+                    />
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  aria-disabled="true"
+                  aria-label="RPG - Congregação das Bruxas trancado"
+                  onClick={handleLockedClick}
+                  className="absolute inset-0 z-10 cursor-not-allowed"
+                />
+
+                <div className="relative z-10 pointer-events-none flex items-start justify-between gap-3">
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-purple-400/30 bg-purple-950/75 text-purple-300/85">
                     <Wand2 className="h-6 w-6" aria-hidden="true" />
                   </span>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-purple-200/75">
-                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    Trancado
-                  </span>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-purple-200/85">
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Trancado
+                    </span>
+                    {isGlobalAdmin && onUpdateWorldCover && (
+                      <div className="pointer-events-auto">
+                        <CoverEditorControls
+                          label="Congregação das Bruxas"
+                          hasCover={Boolean(witchCover)}
+                          busy={savingCoverField === 'worldWitchCoverImage'}
+                          onSelectFile={(e) =>
+                            void handleSelectCoverFile(
+                              'worldWitchCoverImage',
+                              'Congregação das Bruxas',
+                              '#a855f7',
+                              e,
+                            )
+                          }
+                          onClearCover={() =>
+                            void handleClearCover(
+                              'worldWitchCoverImage',
+                              'Congregação das Bruxas',
+                            )
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-100">
+                <div className="relative z-10 pointer-events-none space-y-1.5">
+                  <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-zinc-100 drop-shadow">
                     RPG - CONGREGAÇÃO DAS BRUXAS
                   </h2>
-                  <p className="text-xs leading-relaxed text-zinc-300/80">
+                  <p className="text-xs leading-relaxed text-zinc-200/90 drop-shadow">
                     {lockedNotice
                       ? 'Esta campanha ainda está bloqueada. Aguarde a abertura oficial pelo Mestre!'
                       : 'Nova campanha em preparo. Esta opção permanecerá bloqueada até o lançamento.'}
                   </p>
                 </div>
 
-                <div className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-purple-300/15 bg-black/40 px-4 text-sm font-bold uppercase tracking-wider text-purple-100/70 whitespace-nowrap">
+                <div className="relative z-10 pointer-events-none flex min-h-[48px] w-full items-center justify-between rounded-xl border border-purple-300/20 bg-black/50 px-4 text-sm font-bold uppercase tracking-wider text-purple-100/80 whitespace-nowrap">
                   <span>Opção Bloqueada</span>
                   <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </div>
-              </button>
+              </div>
             </div>
 
             {/* Dedicated Cidade Dorme Card right below the RPG worlds */}
             {onOpenCidadeDorme && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  onOpenCidadeDorme();
-                }}
-                className="group w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border p-5 text-left shadow-xl transition-all hover:border-indigo-400/70 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer"
+              <div
+                className="group relative w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden rounded-2xl border p-5 text-left shadow-xl transition-all hover:border-indigo-400/70 hover:-translate-y-0.5"
                 style={{
                   background:
                     'linear-gradient(155deg, rgba(67, 56, 202, 0.22) 0%, rgba(15, 18, 28, 0.92) 65%)',
@@ -581,11 +863,36 @@ export function PreLobbyView({
                       : 'rgba(129, 140, 248, 0.35)',
                 }}
               >
-                <div className="flex items-start sm:items-center gap-4 min-w-0">
+                {cidadeCover && (
+                  <>
+                    <img
+                      src={cidadeCover}
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-45 transition-transform duration-500 group-hover:scale-[1.03]"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/90 via-black/70 to-black/50"
+                    />
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  aria-label="Abrir Cidade Dorme"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenCidadeDorme();
+                  }}
+                  className="absolute inset-0 z-10 cursor-pointer"
+                />
+
+                <div className="relative z-10 pointer-events-none flex items-start sm:items-center gap-4 min-w-0">
                   <span
                     className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-indigo-400/40"
                     style={{
-                      backgroundColor: 'rgba(79, 70, 229, 0.28)',
+                      backgroundColor: 'rgba(79, 70, 229, 0.34)',
                       color: '#c7d2fe',
                     }}
                   >
@@ -593,11 +900,11 @@ export function PreLobbyView({
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="theme-heading text-lg font-extrabold uppercase tracking-wide text-white">
+                      <h2 className="theme-heading text-lg font-extrabold uppercase tracking-wide text-white drop-shadow">
                         Cidade Dorme
                       </h2>
                       <span
-                        className="text-xs font-semibold"
+                        className="text-xs font-semibold drop-shadow"
                         style={{
                           color:
                             activeCidadeRoomId && activeCidadeOpen
@@ -611,7 +918,7 @@ export function PreLobbyView({
                           : 'Edição Guerra Civil'}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-200 drop-shadow">
                       {activeCidadeRoomId && activeCidadeOpen
                         ? 'A partida está aberta pelo Mestre! Entre para receber seu papel secreto, enfrentar climas e votar.'
                         : isGlobalAdmin
@@ -621,21 +928,60 @@ export function PreLobbyView({
                   </div>
                 </div>
 
-                <div className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 text-xs font-extrabold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-indigo-400 whitespace-nowrap">
-                  <span>
-                    {activeCidadeRoomId && activeCidadeOpen
-                      ? 'Entrar na Partida'
-                      : isGlobalAdmin
-                        ? 'Abrir Cidade Dorme'
-                        : 'Acessar Sala'}
-                  </span>
-                  <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <div className="relative z-20 flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 shrink-0">
+                  {isGlobalAdmin && onUpdateWorldCover && (
+                    <CoverEditorControls
+                      label="Cidade Dorme"
+                      hasCover={Boolean(cidadeCover)}
+                      busy={savingCoverField === 'worldCidadeCoverImage'}
+                      onSelectFile={(e) =>
+                        void handleSelectCoverFile(
+                          'worldCidadeCoverImage',
+                          'Cidade Dorme',
+                          '#818cf8',
+                          e,
+                        )
+                      }
+                      onClearCover={() =>
+                        void handleClearCover('worldCidadeCoverImage', 'Cidade Dorme')
+                      }
+                    />
+                  )}
+                  <div className="pointer-events-none flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 text-xs font-extrabold uppercase tracking-wider text-white shadow-md transition-colors group-hover:bg-indigo-400 whitespace-nowrap">
+                    <span>
+                      {activeCidadeRoomId && activeCidadeOpen
+                        ? 'Entrar na Partida'
+                        : isGlobalAdmin
+                          ? 'Abrir Cidade Dorme'
+                          : 'Acessar Sala'}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  </div>
                 </div>
-              </button>
+              </div>
             )}
           </section>
         )}
       </main>
+
+      {cropPending && (
+        <NpcPhotoCropModal
+          open={Boolean(cropPending)}
+          npcName={cropPending.label}
+          title={`Recortar capa · ${cropPending.label}`}
+          imageDataUrl={cropPending.imageDataUrl}
+          accentColor={cropPending.accentColor}
+          aspectRatio={16 / 10}
+          maxBytes={185000}
+          saving={savingCoverField === cropPending.field}
+          onCancel={() => {
+            if (!savingCoverField) {
+              setCropPending(null);
+            }
+          }}
+          onConfirm={handleConfirmCoverCrop}
+        />
+      )}
     </div>
   );
 }

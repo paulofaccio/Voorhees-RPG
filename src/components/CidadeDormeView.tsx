@@ -33,6 +33,7 @@ import {
   Sun,
   Sword,
   Trash2,
+  Trophy,
   User,
   UserPlus,
   Users,
@@ -40,6 +41,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { CidadeRankingModal } from './CidadeRankingModal';
 import {
   CIDADE_ABILITY_LABELS,
   CIDADE_ROLE_ICON_OPTIONS,
@@ -358,7 +360,9 @@ export function CidadeDormeView({
   // Role privacy & GM spoiler shield
   const [cardHidden, setCardHidden] = useState(false);
   const [showGmSpoilers, setShowGmSpoilers] = useState(false);
+  const [playAsPlayerMode, setPlayAsPlayerMode] = useState(false);
   const [confirmLeaveMatch, setConfirmLeaveMatch] = useState(false);
+  const [rankingModalOpen, setRankingModalOpen] = useState(false);
 
   // Death reveal animation queue & sound tracking
   const [deathQueue, setDeathQueue] = useState<CidadeDeathRevealItem[]>([]);
@@ -430,7 +434,7 @@ export function CidadeDormeView({
   const canReadNightChat = Boolean(
     room &&
       currentUserId &&
-      (mySecret?.team === 'mafia' || (isGlobalAdmin && showGmSpoilers)),
+      (mySecret?.team === 'mafia' || (isGlobalAdmin && !playAsPlayerMode && showGmSpoilers)),
   );
 
   useEffect(() => {
@@ -593,7 +597,7 @@ export function CidadeDormeView({
   // Check if Serial Killer is alive (for Assassin succession rule!)
   const serialKillerDead = useMemo(() => {
     if (!room || room.phase === 'lobby') return false;
-    if (isGlobalAdmin && Object.keys(allSecrets).length > 0) {
+    if (isGlobalAdmin && !playAsPlayerMode && Object.keys(allSecrets).length > 0) {
       const skUid = Object.values(allSecrets).find((s) => s.ability === 'serial_killer')?.uid;
       if (!skUid) return true;
       const skPlayer = players.find((p) => p.uid === skUid);
@@ -613,7 +617,7 @@ export function CidadeDormeView({
       return allyPlayer ? !allyPlayer.alive : true;
     }
     return false;
-  }, [room, isGlobalAdmin, allSecrets, players, mySecret]);
+  }, [room, isGlobalAdmin, playAsPlayerMode, allSecrets, players, mySecret]);
 
   // Weather FX check
   const activeWeather =
@@ -677,6 +681,19 @@ export function CidadeDormeView({
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erro ao entrar na sala.');
+    }
+  };
+
+  const handleTogglePlayMode = (enablePlayer: boolean) => {
+    setPlayAsPlayerMode(enablePlayer);
+    if (enablePlayer) {
+      setShowGmSpoilers(false);
+      if (room?.phase === 'lobby' && !isJoined) {
+        void handleJoinCurrentRoom(false);
+      }
+      onToast('Modo Jogar como Jogador ativado: papéis aleatórios e sem spoilers.');
+    } else {
+      onToast('Modo Narrador (Mestre) ativado.');
     }
   };
 
@@ -762,23 +779,36 @@ export function CidadeDormeView({
     }
   };
 
-  // Screen when no room selected yet
+  // Screen when no room selected yet (Início do Cidade Dorme)
   if (!roomId) {
     return (
       <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-3xl flex-col justify-center px-4 py-8">
         <div className="theme-card p-6 sm:p-8 space-y-6">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={onBackHome}
               className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Voltar ao Início
+              Voltar ao Portal
             </button>
-            <span className="text-xs font-semibold uppercase tracking-widest" style={{ color: 'var(--theme-accent-text)' }}>
-              Edição Guerra Civil
-            </span>
+            <div className="flex items-center gap-2.5">
+              <span
+                className="text-xs font-semibold uppercase tracking-widest"
+                style={{ color: 'var(--theme-accent-text)' }}
+              >
+                Edição Guerra Civil
+              </span>
+              <button
+                type="button"
+                onClick={() => setRankingModalOpen(true)}
+                className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/45 bg-amber-500/15 px-3.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/25"
+              >
+                <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                Ranking
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -794,7 +824,7 @@ export function CidadeDormeView({
           {!currentUserId && (
             <div className="theme-card-inset flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4">
               <p className="text-xs" style={{ color: 'var(--theme-text-secondary)' }}>
-                Entre com sua conta para participar das salas de Cidade Dorme.
+                Entre com sua conta para participar das salas de Cidade Dorme e consultar o ranking.
               </p>
               <button
                 type="button"
@@ -806,84 +836,109 @@ export function CidadeDormeView({
             </div>
           )}
 
-          {/* Active Published Room Banner */}
-          {activeHomeOpen && activeHomeRoomId && (
-            <div className="rounded-xl border border-indigo-400/45 bg-indigo-500/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-indigo-300">
-                  Sala Aberta pelo Mestre · {activeHomeRoomId}
-                </p>
-                <p className="text-sm font-semibold text-white mt-0.5">
-                  A sala de Cidade Dorme está esperando jogadores!
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSelectRoom(activeHomeRoomId)}
-                className="touch-btn flex h-11 items-center justify-center gap-2 rounded-[var(--theme-radius-sm)] bg-indigo-500 px-5 text-xs font-bold text-white shrink-0"
-              >
-                <Play className="h-4 w-4" aria-hidden="true" />
-                Entrar na Sala
-              </button>
+          {/* Aba / Seção: Entrar para Jogar */}
+          <section aria-label="Entrar para jogar" className="space-y-4">
+            <div className="flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--theme-divider)' }}>
+              <h2 className="theme-heading text-sm font-extrabold uppercase tracking-wider flex items-center gap-2">
+                <Play className="h-4 w-4 text-indigo-400" aria-hidden="true" />
+                Entrar para Jogar
+              </h2>
+              <span className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                Escolha uma sala ativa ou use um código
+              </span>
             </div>
-          )}
 
-          {/* Admin Create Room */}
-          {isGlobalAdmin && (
-            <div className="theme-card-inset p-4 space-y-3 border border-amber-400/35">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                <span>Criar Nova Sala (Exclusivo do Mestre)</span>
+            {/* Active Published Room Banner */}
+            {activeHomeOpen && activeHomeRoomId ? (
+              <div className="rounded-xl border border-indigo-400/45 bg-indigo-500/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+                    Sala Aberta pelo Mestre · {activeHomeRoomId}
+                  </p>
+                  <p className="text-sm font-semibold text-white mt-0.5">
+                    A sala de Cidade Dorme está esperando jogadores!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectRoom(activeHomeRoomId)}
+                  className="touch-btn flex h-11 items-center justify-center gap-2 rounded-[var(--theme-radius-sm)] bg-indigo-500 px-5 text-xs font-bold text-white shrink-0"
+                >
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  Entrar na Sala
+                </button>
               </div>
+            ) : (
+              <div className="theme-card-inset p-4 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                Nenhuma sala aberta pelo Mestre no momento. Aguarde a publicação ou entre diretamente usando o código de uma sala abaixo.
+              </div>
+            )}
+
+            {/* Admin Create Room */}
+            {isGlobalAdmin && (
+              <div className="theme-card-inset p-4 space-y-3 border border-amber-400/35">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  <span>Criar Nova Sala (Exclusivo do Mestre)</span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={roomTitleDraft}
+                    onChange={(e) => setRoomTitleDraft(e.target.value)}
+                    maxLength={60}
+                    placeholder="Nome da sala..."
+                    className="theme-input h-11 flex-1 px-3 text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingRoom}
+                    onClick={() => void handleCreateRoom()}
+                    className="touch-btn theme-btn-primary flex h-11 items-center justify-center gap-2 px-5 text-xs font-bold whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    {creatingRoom ? 'Abrindo...' : 'Abrir Sala e Publicar'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Join by Code */}
+            <form onSubmit={handleJoinByInput} className="space-y-2">
+              <label
+                htmlFor="cidade-join-code"
+                className="block text-xs font-semibold"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
+                Entrar pelo código ou link da sala
+              </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
+                  id="cidade-join-code"
                   type="text"
-                  value={roomTitleDraft}
-                  onChange={(e) => setRoomTitleDraft(e.target.value)}
-                  maxLength={60}
-                  placeholder="Nome da sala..."
+                  value={joinCodeDraft}
+                  onChange={(e) => setJoinCodeDraft(e.target.value)}
+                  placeholder="Ex: CD7X9K2P ou link #cidade=..."
                   className="theme-input h-11 flex-1 px-3 text-sm"
                 />
                 <button
-                  type="button"
-                  disabled={creatingRoom}
-                  onClick={() => void handleCreateRoom()}
-                  className="touch-btn theme-btn-primary flex h-11 items-center justify-center gap-2 px-5 text-xs font-bold whitespace-nowrap disabled:opacity-50"
+                  type="submit"
+                  className="touch-btn theme-btn-ghost flex h-11 items-center justify-center gap-2 px-5 text-xs font-semibold whitespace-nowrap"
                 >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  {creatingRoom ? 'Abrindo...' : 'Abrir Sala e Publicar'}
+                  Entrar por código
                 </button>
               </div>
-            </div>
-          )}
-
-          {/* Join by Code */}
-          <form onSubmit={handleJoinByInput} className="space-y-2">
-            <label
-              htmlFor="cidade-join-code"
-              className="block text-xs font-semibold"
-              style={{ color: 'var(--theme-text-muted)' }}
-            >
-              Entrar pelo código ou link da sala
-            </label>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                id="cidade-join-code"
-                type="text"
-                value={joinCodeDraft}
-                onChange={(e) => setJoinCodeDraft(e.target.value)}
-                placeholder="Ex: CD7X9K2P ou link #cidade=..."
-                className="theme-input h-11 flex-1 px-3 text-sm"
-              />
-              <button
-                type="submit"
-                className="touch-btn theme-btn-ghost flex h-11 items-center justify-center gap-2 px-5 text-xs font-semibold whitespace-nowrap"
-              >
-                Entrar por código
-              </button>
-            </div>
-          </form>
+            </form>
+          </section>
         </div>
+
+        <CidadeRankingModal
+          open={rankingModalOpen}
+          currentUserId={currentUserId}
+          isGlobalAdmin={isGlobalAdmin}
+          onClose={() => setRankingModalOpen(false)}
+          onToast={onToast}
+        />
       </div>
     );
   }
@@ -1048,7 +1103,7 @@ export function CidadeDormeView({
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
-              onClick={onBackHome}
+              onClick={() => onSelectRoom(null)}
               className="touch-btn theme-btn-ghost flex h-9 items-center gap-1.5 px-3 text-xs font-semibold shrink-0"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -1106,6 +1161,15 @@ export function CidadeDormeView({
                 </div>
               )
             )}
+
+            <button
+              type="button"
+              onClick={() => setRankingModalOpen(true)}
+              className="touch-btn theme-btn-ghost flex h-9 items-center gap-1.5 px-3 text-xs font-semibold text-amber-200"
+            >
+              <Trophy className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+              Ranking
+            </button>
 
             <button
               type="button"
@@ -1219,11 +1283,44 @@ export function CidadeDormeView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                <span>Controle Híbrido do Mestre</span>
+                <span>
+                  {playAsPlayerMode
+                    ? 'Jogando como Jogador (Controle de Fases Ativo)'
+                    : 'Controle Híbrido do Mestre'}
+                </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!isJoined && room.phase === 'lobby' && (
+                <div
+                  className="inline-flex rounded-lg border p-0.5"
+                  style={{
+                    borderColor: 'var(--theme-border)',
+                    backgroundColor: 'var(--theme-surface-inset)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePlayMode(false)}
+                    className={`touch-btn rounded-md px-2.5 h-7 text-[11px] font-bold transition-colors ${
+                      !playAsPlayerMode ? 'theme-btn-primary' : 'opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    Narrar (Mestre)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePlayMode(true)}
+                    className={`touch-btn rounded-md px-2.5 h-7 text-[11px] font-bold transition-colors ${
+                      playAsPlayerMode
+                        ? 'bg-emerald-500 text-zinc-950'
+                        : 'opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    Jogar como Jogador
+                  </button>
+                </div>
+
+                {!isJoined && room.phase === 'lobby' && !playAsPlayerMode && (
                   <button
                     type="button"
                     onClick={() => void handleJoinCurrentRoom()}
@@ -1234,14 +1331,16 @@ export function CidadeDormeView({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setShowGmSpoilers((s) => !s)}
-                  className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-xs font-semibold"
-                >
-                  {showGmSpoilers ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  {showGmSpoilers ? 'Ocultar Papéis (Sem Spoiler)' : 'Visão de Narrador'}
-                </button>
+                {!playAsPlayerMode && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGmSpoilers((s) => !s)}
+                    className="touch-btn theme-btn-ghost flex h-8 items-center gap-1 px-2.5 text-xs font-semibold"
+                  >
+                    {showGmSpoilers ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {showGmSpoilers ? 'Ocultar Papéis (Sem Spoiler)' : 'Visão de Narrador'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1413,15 +1512,25 @@ export function CidadeDormeView({
                   {room.winnerMessage || 'Partida Encerrada!'}
                 </h2>
               </div>
-              {isGlobalAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => void resetCidadeToLobby(room.roomId, players)}
-                  className="touch-btn theme-btn-primary h-10 px-4 text-xs font-bold"
+                  onClick={() => setRankingModalOpen(true)}
+                  className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/45 bg-amber-500/15 px-3.5 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/25"
                 >
-                  Nova Partida (Mesmos Jogadores)
+                  <Trophy className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  Ver Ranking
                 </button>
-              )}
+                {isGlobalAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void resetCidadeToLobby(room.roomId, players)}
+                    className="touch-btn theme-btn-primary h-10 px-4 text-xs font-bold"
+                  >
+                    Nova Partida (Mesmos Jogadores)
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -1653,21 +1762,36 @@ export function CidadeDormeView({
                     <div>
                       <h2 className="theme-heading text-sm font-bold flex items-center gap-2">
                         <Sliders className="h-4 w-4" aria-hidden="true" />
-                        Baralho de Funções ({totalDeckCards}/{players.length} cartas)
+                        {isGlobalAdmin && playAsPlayerMode
+                          ? `Sorteio Aleatório Automático (${players.length} jogadores)`
+                          : `Baralho de Funções (${totalDeckCards}/${players.length} cartas)`}
                       </h2>
                       <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
-                        Edição Guerra Civil · {isGlobalAdmin ? 'Edite funções ou deixe o sorteio auto-balancear para os jogadores ativos.' : 'Configurado pelo Mestre para esta partida.'}
+                        Edição Guerra Civil ·{' '}
+                        {isGlobalAdmin
+                          ? playAsPlayerMode
+                            ? 'Papéis diversos serão atribuídos aleatoriamente ao começar — sem revelar a lista antes!'
+                            : 'Edite funções ou deixe o sorteio auto-balancear para os jogadores ativos.'
+                          : 'Configurado pelo Mestre para esta partida.'}
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setShowRoleEditorPanel((s) => !s)}
-                      className="touch-btn theme-btn-ghost h-8 px-2.5 text-xs font-semibold"
-                    >
-                      {showRoleEditorPanel ? 'Recolher' : 'Expandir'}
-                    </button>
+                    {!(isGlobalAdmin && playAsPlayerMode) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRoleEditorPanel((s) => !s)}
+                        className="touch-btn theme-btn-ghost h-8 px-2.5 text-xs font-semibold"
+                      >
+                        {showRoleEditorPanel ? 'Recolher' : 'Expandir'}
+                      </button>
+                    )}
                   </div>
+
+                  {isGlobalAdmin && playAsPlayerMode && (
+                    <div className="rounded-xl border border-emerald-400/40 bg-emerald-500/10 p-3 text-xs text-emerald-100 leading-relaxed">
+                      <strong>Modo Jogar como Jogador ativo:</strong> ao iniciar a partida, o jogo sorteia sozinho papéis diversos e equilibrados entre todos os participantes (inclusive você), sem spoilers, mantendo os botões de avançar fase disponíveis para você conduzir o ritmo do jogo.
+                    </div>
+                  )}
 
                   {/* Máfia x Civis Balance Meter */}
                   <div className="theme-card-inset p-3 space-y-2">
@@ -1734,7 +1858,7 @@ export function CidadeDormeView({
                     </p>
                   </div>
 
-                  {isGlobalAdmin && (
+                  {isGlobalAdmin && !playAsPlayerMode && (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
@@ -1789,7 +1913,7 @@ export function CidadeDormeView({
                   )}
 
                   {/* Inline Custom Role Form */}
-                  {isGlobalAdmin && roleDraft && (
+                  {isGlobalAdmin && !playAsPlayerMode && roleDraft && (
                     <div className="theme-card-inset p-3.5 space-y-2.5 border border-amber-400/45">
                       <p className="text-xs font-bold text-amber-300">
                         {room.rolesConfig.some((r) => r.id === roleDraft.id)
@@ -1905,7 +2029,7 @@ export function CidadeDormeView({
                     </div>
                   )}
 
-                  {showRoleEditorPanel && (
+                  {showRoleEditorPanel && !(isGlobalAdmin && playAsPlayerMode) && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[380px] overflow-y-auto pr-1">
                       {room.rolesConfig.map((r) => {
                         const tm = CIDADE_TEAM_META[r.team];
@@ -2051,20 +2175,24 @@ export function CidadeDormeView({
                           type="button"
                           disabled={players.length < 3}
                           onClick={() =>
-                            void startCidadeMatch(room, players).catch((err) =>
+                            void startCidadeMatch(room, players, {
+                              randomizeDiverseRoles: playAsPlayerMode,
+                            }).catch((err) =>
                               onToast(err instanceof Error ? err.message : 'Erro ao iniciar.'),
                             )
                           }
                           className="touch-btn theme-btn-primary flex h-11 items-center gap-2 px-5 text-xs font-bold disabled:opacity-45"
                         >
                           <Play className="h-4 w-4" aria-hidden="true" />
-                          {totalDeckCards === players.length
-                            ? `Sortear Papéis e Começar (${players.length} ativos)`
-                            : `Sortear e Auto-Balancear (${players.length} ativos)`}
+                          {playAsPlayerMode
+                            ? `Sortear Papéis Aleatórios (${players.length} ativos)`
+                            : totalDeckCards === players.length
+                              ? `Sortear Papéis e Começar (${players.length} ativos)`
+                              : `Sortear e Auto-Balancear (${players.length} ativos)`}
                         </button>
                       </div>
 
-                      {players.length >= 3 && totalDeckCards !== players.length && (
+                      {!playAsPlayerMode && players.length >= 3 && totalDeckCards !== players.length && (
                         <p className="text-[11px] text-amber-200/90">
                           O baralho tem {totalDeckCards} cartas para {players.length} jogadores — ao iniciar, os papéis serão sorteados com balanceamento automático apenas entre os jogadores presentes.
                         </p>
@@ -2463,7 +2591,9 @@ export function CidadeDormeView({
                     const votesForMe = voteCounts.get(p.uid) ?? 0;
                     const myVoteHere = myPlayer?.voteTargetUid === p.uid;
                     const gmSecret =
-                      isGlobalAdmin && showGmSpoilers ? allSecrets[p.uid] : undefined;
+                      isGlobalAdmin && !playAsPlayerMode && showGmSpoilers
+                        ? allSecrets[p.uid]
+                        : undefined;
 
                     return (
                       <div
@@ -2666,12 +2796,13 @@ export function CidadeDormeView({
 
               {/* Chat Input */}
               {(() => {
+                const bypassChatLock = isGlobalAdmin && !playAsPlayerMode;
                 const dayBlockedByNight =
-                  chatTab === 'day' && room.phase === 'night' && !isGlobalAdmin;
+                  chatTab === 'day' && room.phase === 'night' && !bypassChatLock;
                 const nightBlockedByDay =
-                  chatTab === 'night' && room.phase !== 'night' && !isGlobalAdmin;
-                const blockedByDeath = !amAlive && !isGlobalAdmin && room.phase !== 'lobby' && room.phase !== 'ended';
-                const disabledReason = !isJoined && !isGlobalAdmin
+                  chatTab === 'night' && room.phase !== 'night' && !bypassChatLock;
+                const blockedByDeath = !amAlive && !bypassChatLock && room.phase !== 'lobby' && room.phase !== 'ended';
+                const disabledReason = !isJoined && !bypassChatLock
                   ? 'Entre na sala para digitar.'
                   : blockedByDeath
                     ? 'Jogadores eliminados apenas observam.'
@@ -2729,6 +2860,14 @@ export function CidadeDormeView({
           </div>
         </div>
       </div>
+
+      <CidadeRankingModal
+        open={rankingModalOpen}
+        currentUserId={currentUserId}
+        isGlobalAdmin={isGlobalAdmin}
+        onClose={() => setRankingModalOpen(false)}
+        onToast={onToast}
+      />
     </div>
   );
 }

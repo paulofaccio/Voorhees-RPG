@@ -7,11 +7,14 @@ import {
   Compass,
   Image as ImageIcon,
   ImagePlus,
+  ListOrdered,
   LogIn,
+  Map as MapIcon,
   MessageCircle,
   Pencil,
   Radio,
   ScrollText,
+  Search,
   Settings,
   Share2,
   ShieldCheck,
@@ -30,6 +33,7 @@ import {
 } from 'lucide-react';
 import {
   RpgUniverse,
+  RpgWorldStateDoc,
   UserPresenceProfile,
   safeHexColorOptional,
   safeProfilePhotoUrl,
@@ -78,6 +82,15 @@ interface HomeHubViewProps {
   onOpenVoorhees?: () => void;
   onOpenSkillShop?: (initialTab?: 'shop' | 'classes' | 'items' | 'gangs') => void;
   onOpenCharacters?: () => void;
+  hasNpcUpdate?: boolean;
+  npcUpdateCount?: number;
+  worldState?: RpgWorldStateDoc;
+  cluesCount?: number;
+  mapPinsCount?: number;
+  onOpenClues?: () => void;
+  onOpenMap?: () => void;
+  onOpenTurnOrder?: () => void;
+  onOpenRecap?: () => void;
   onBackToPreLobby?: () => void;
   universe?: RpgUniverse;
   screamCounts?: {
@@ -127,6 +140,15 @@ export function HomeHubView({
   onOpenVoorhees,
   onOpenSkillShop,
   onOpenCharacters,
+  hasNpcUpdate = false,
+  npcUpdateCount = 0,
+  worldState,
+  cluesCount = 0,
+  mapPinsCount = 0,
+  onOpenClues,
+  onOpenMap,
+  onOpenTurnOrder,
+  onOpenRecap,
   onBackToPreLobby,
   universe = 'escola',
   screamCounts,
@@ -448,6 +470,14 @@ export function HomeHubView({
         >
           <Users className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
           <span>Personagens</span>
+          {hasNpcUpdate && (
+            <span
+              className="relative flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-black tabular-nums text-white shadow"
+              title="Atualização recente de relacionamento"
+            >
+              {npcUpdateCount > 1 ? npcUpdateCount : '•'}
+            </span>
+          )}
         </button>
       )}
 
@@ -777,6 +807,155 @@ export function HomeHubView({
               </div>
             )}
           </section>
+
+          {/* 2.2 No Episódio Anterior (Recap) */}
+          {onOpenRecap && (
+            isGlobalAdmin ||
+            Boolean(worldState?.recapTitle?.trim() || worldState?.recapText?.trim())
+          ) && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onOpenRecap();
+              }}
+              className="touch-btn theme-card group w-full flex items-start justify-between gap-4 p-4 sm:p-5 text-left transition-all hover:border-[var(--theme-accent)] active:scale-[0.99]"
+              style={
+                isScream
+                  ? { borderColor: 'rgba(220, 38, 38, 0.38)' }
+                  : undefined
+              }
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <span
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border ${
+                    isScream
+                      ? 'border-red-500/45 bg-red-600/20 text-red-300'
+                      : 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  <BookOpen className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-[10px] font-extrabold uppercase tracking-widest ${
+                        isScream ? 'text-red-300' : 'text-amber-300'
+                      }`}
+                    >
+                      No Episódio Anterior
+                      {worldState?.recapEpisode?.trim() ? ` · ${worldState.recapEpisode.trim()}` : ''}
+                    </span>
+                  </div>
+                  <h2 className="theme-heading text-base sm:text-lg font-bold truncate">
+                    {worldState?.recapTitle?.trim() ||
+                      (isGlobalAdmin
+                        ? 'Escrever resumo da sessão anterior'
+                        : 'Resumo da campanha')}
+                  </h2>
+                  <p className="text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--theme-text-muted)' }}>
+                    {worldState?.recapText?.trim() ||
+                      'Adicione o resumo dos acontecimentos da última sessão para todos relembrarem antes de jogar.'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className="inline-flex h-9 shrink-0 items-center gap-1 rounded-[var(--theme-radius-sm)] border px-2.5 text-xs font-bold self-center"
+                style={{
+                  backgroundColor: 'var(--theme-surface-inset)',
+                  borderColor: 'var(--theme-border)',
+                  color: 'var(--theme-text)',
+                }}
+              >
+                <span>{isGlobalAdmin && !worldState?.recapText?.trim() ? 'Editar' : 'Ler'}</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </button>
+          )}
+
+          {/* 2.3 Ferramentas da Campanha (Mural de Pistas, Mapa, Ordem de Turnos) */}
+          {(onOpenClues || onOpenMap || onOpenTurnOrder) && (
+            <section
+              aria-label="Ferramentas da Campanha"
+              className="theme-card p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide">
+                    Ferramentas da Campanha
+                  </h2>
+                  <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                    {worldState && worldState.turnEntries.length > 0
+                      ? `Rodada ${worldState.turnRound} · Turno atual: ${
+                          worldState.turnEntries[
+                            Math.min(worldState.turnActiveIndex, worldState.turnEntries.length - 1)
+                          ]?.name ?? '—'
+                        }`
+                      : 'Pistas compartilhadas, mapa explorável e ordem de turnos da mesa.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {onOpenClues && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenClues();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Search className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Mural de Pistas</span>
+                    </span>
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+                      {cluesCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenMap && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenMap();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <MapIcon className="h-4 w-4 text-sky-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Mapa Interativo</span>
+                    </span>
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+                      {mapPinsCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenTurnOrder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenTurnOrder();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ListOrdered className="h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Ordem de Turnos</span>
+                    </span>
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+                      {worldState?.turnEntries?.length ?? 0}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
           {/* 2.5 Universe Catalog & Shop */}
           {onOpenSkillShop && (

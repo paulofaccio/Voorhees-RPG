@@ -166,7 +166,20 @@ export interface CidadeRoomDoc {
   winnerMessage: string;
   revealedRoles: CidadeRevealedRole[];
   lobbyOpen: boolean;
+  matchSeq?: number;
+  rankingRecordedSeq?: number;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CidadeRankingEntryDoc {
+  uid: string;
+  displayName: string;
+  avatarPhotoUrl: string;
+  accentColor: string;
+  wins: number;
+  gamesPlayed: number;
+  lastWinAtMs: number;
   updatedAt?: unknown;
 }
 
@@ -704,3 +717,101 @@ export function buildBalancedRoleCounts(
     count: targetCounts[r.id] ?? 0,
   }));
 }
+
+function shuffleLocal<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function buildRandomDiverseRoleCounts(
+  currentRoles: CidadeRoleConfig[],
+  playerCount: number,
+): CidadeRoleConfig[] {
+  const n = Math.max(3, playerCount);
+  const byId = new Map<string, CidadeRoleConfig>();
+  DEFAULT_GUERRA_CIVIL_ROLES.forEach((r) => byId.set(r.id, { ...r, count: 0 }));
+  currentRoles.forEach((r) => byId.set(r.id, { ...r, count: 0 }));
+  const pool = Array.from(byId.values());
+
+  const targetCounts: Record<string, number> = {};
+  pool.forEach((r) => {
+    targetCounts[r.id] = 0;
+  });
+
+  const idealMafia = getRecommendedMafiaCount(n);
+  const killerMafia = shuffleLocal(
+    pool.filter(
+      (r) =>
+        r.team === 'mafia' &&
+        (r.ability === 'serial_killer' || r.ability === 'confectioner'),
+    ),
+  );
+  const otherMafia = shuffleLocal(
+    pool.filter(
+      (r) =>
+        r.team === 'mafia' &&
+        r.ability !== 'serial_killer' &&
+        r.ability !== 'confectioner',
+    ),
+  );
+
+  let mafiaAssigned = 0;
+  if (killerMafia[0] && mafiaAssigned < idealMafia) {
+    targetCounts[killerMafia[0].id] = 1;
+    mafiaAssigned += 1;
+  }
+  const remainingMafiaPool = shuffleLocal([...killerMafia.slice(1), ...otherMafia]);
+  for (const role of remainingMafiaPool) {
+    if (mafiaAssigned >= idealMafia) break;
+    if (targetCounts[role.id] > 0) continue;
+    targetCounts[role.id] = 1;
+    mafiaAssigned += 1;
+  }
+  while (mafiaAssigned < idealMafia) {
+    const fallback = pool.find((r) => r.team === 'mafia');
+    if (!fallback) break;
+    targetCounts[fallback.id] = (targetCounts[fallback.id] ?? 0) + 1;
+    mafiaAssigned += 1;
+  }
+
+  let neutralAssigned = 0;
+  const neutrals = shuffleLocal(pool.filter((r) => r.team === 'neutral'));
+  if (neutrals[0] && n >= 5 && mafiaAssigned + 1 < n - 1 && Math.random() < 0.7) {
+    targetCounts[neutrals[0].id] = 1;
+    neutralAssigned = 1;
+  }
+
+  const civilSlots = Math.max(1, n - mafiaAssigned - neutralAssigned);
+  const specialCivils = shuffleLocal(
+    pool.filter((r) => r.team === 'civil' && r.id !== 'civilian' && r.ability !== 'civilian'),
+  );
+  const maxSpecialCivils =
+    n >= 6 ? Math.max(2, civilSlots - 1) : civilSlots;
+
+  let civilAssigned = 0;
+  for (const role of specialCivils) {
+    if (civilAssigned >= maxSpecialCivils) break;
+    targetCounts[role.id] = 1;
+    civilAssigned += 1;
+  }
+
+  const plainCivil =
+    pool.find((r) => r.id === 'civilian') ??
+    pool.find((r) => r.team === 'civil') ??
+    pool[0];
+
+  if (plainCivil && civilAssigned < civilSlots) {
+    targetCounts[plainCivil.id] =
+      (targetCounts[plainCivil.id] ?? 0) + (civilSlots - civilAssigned);
+  }
+
+  return pool.map((r) => ({
+    ...r,
+    count: targetCounts[r.id] ?? 0,
+  }));
+}
+

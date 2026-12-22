@@ -2,10 +2,14 @@ import { ChangeEvent, useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   HeartHandshake,
+  History,
   RefreshCw,
   Search,
   ShieldCheck,
+  Swords,
   Trash2,
   User as UserIcon,
   Users,
@@ -44,6 +48,7 @@ interface NpcCharactersModalProps {
 interface NpcDraft {
   level: number;
   status: string;
+  reason: string;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -73,6 +78,28 @@ function getLevelAccent(level: number): string {
   return '#ec4899';
 }
 
+function getStandingMeta(avg: number): { label: string; color: string } {
+  if (avg < 2.5) return { label: 'Hostil', color: '#f87171' };
+  if (avg < 4.5) return { label: 'Desconfiado', color: '#fbbf24' };
+  if (avg < 6.5) return { label: 'Neutro', color: '#cbd5e1' };
+  if (avg < 8.5) return { label: 'Aliado', color: '#4ade80' };
+  return { label: 'Prestigioso', color: '#f472b6' };
+}
+
+function formatHistoryDate(atMs: number): string {
+  if (!atMs) return '';
+  try {
+    return new Date(atMs).toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
 export function NpcCharactersModal({
   open,
   currentUserId,
@@ -87,6 +114,8 @@ export function NpcCharactersModal({
   const [selectedTargetUid, setSelectedTargetUid] = useState<string>(currentUserId ?? '');
   const [relationships, setRelationships] = useState<Record<string, NpcRelationshipDoc>>({});
   const [drafts, setDrafts] = useState<Record<string, NpcDraft>>({});
+  const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
+  const [showReputation, setShowReputation] = useState(true);
   const [savingNpcId, setSavingNpcId] = useState<string | null>(null);
   const [uploadingPhotoNpcId, setUploadingPhotoNpcId] = useState<string | null>(null);
   const [selectedGangFilter, setSelectedGangFilter] = useState<RpgGangId | 'all'>('all');
@@ -215,6 +244,24 @@ export function NpcCharactersModal({
     currentUserDisplayName,
   ]);
 
+  const gangReputation = useMemo(() => {
+    return ESCOLA_NPC_GROUPS.map((group) => {
+      const members = ESCOLA_NPCS.filter((n) => n.gangId === group.gangId);
+      const total = members.reduce((acc, npc) => {
+        const saved = relationships[npc.id];
+        const lvl = saved ? Math.min(10, Math.max(1, Math.round(saved.level))) : 1;
+        return acc + lvl;
+      }, 0);
+      const avg = members.length > 0 ? total / members.length : 1;
+      const standing = getStandingMeta(avg);
+      return {
+        group,
+        avg,
+        standing,
+      };
+    });
+  }, [relationships]);
+
   const filteredNpcsByGroup = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return ESCOLA_NPC_GROUPS.filter(
@@ -225,10 +272,12 @@ export function NpcCharactersModal({
           if (npc.gangId !== group.gangId) return false;
           if (!q) return true;
           const relStatus = (relationships[npc.id]?.status || '').toLowerCase();
+          const relReason = (relationships[npc.id]?.reason || '').toLowerCase();
           return (
             npc.name.toLowerCase().includes(q) ||
             group.groupTitle.toLowerCase().includes(q) ||
-            relStatus.includes(q)
+            relStatus.includes(q) ||
+            relReason.includes(q)
           );
         });
         return { group, members };
@@ -245,6 +294,7 @@ export function NpcCharactersModal({
     return {
       level: saved ? Math.min(10, Math.max(1, Math.round(saved.level))) : 1,
       status: saved?.status ?? 'Desconhecido',
+      reason: saved?.reason ?? '',
     };
   };
 
@@ -254,7 +304,12 @@ export function NpcCharactersModal({
     const saved = relationships[npcId];
     const savedLevel = saved ? Math.min(10, Math.max(1, Math.round(saved.level))) : 1;
     const savedStatus = saved?.status ?? 'Desconhecido';
-    return draft.level !== savedLevel || draft.status.trim() !== savedStatus.trim();
+    const savedReason = saved?.reason ?? '';
+    return (
+      draft.level !== savedLevel ||
+      draft.status.trim() !== savedStatus.trim() ||
+      draft.reason.trim() !== savedReason.trim()
+    );
   };
 
   const updateDraft = (npcId: string, patch: Partial<NpcDraft>) => {
@@ -264,12 +319,14 @@ export function NpcCharactersModal({
           ? Math.min(10, Math.max(1, Math.round(relationships[npcId].level)))
           : 1,
         status: relationships[npcId]?.status ?? 'Desconhecido',
+        reason: relationships[npcId]?.reason ?? '',
       };
       return {
         ...prev,
         [npcId]: {
           level: patch.level ?? current.level,
           status: patch.status ?? current.status,
+          reason: patch.reason ?? current.reason,
         },
       };
     });
@@ -278,6 +335,7 @@ export function NpcCharactersModal({
   const handleSaveRelationship = async (npc: EscolaNpcDefinition) => {
     if (!isGlobalAdmin || !effectiveTargetUid) return;
     const current = getEffectiveState(npc.id);
+    const prevHistory = relationships[npc.id]?.history ?? [];
     setSavingNpcId(npc.id);
     try {
       await upsertUserNpcRelationship(
@@ -285,6 +343,8 @@ export function NpcCharactersModal({
         npc.id,
         current.level,
         current.status || 'Desconhecido',
+        current.reason,
+        prevHistory,
       );
       setDrafts((prev) => {
         const next = { ...prev };
@@ -416,7 +476,7 @@ export function NpcCharactersModal({
               <p className="text-xs truncate" style={{ color: 'var(--theme-text-muted)' }}>
                 {isGlobalAdmin
                   ? `Editando medidor individual de: ${selectedTargetLabel}`
-                  : `Seu nível de relacionamento com os grupos do internato`}
+                  : 'Seu nível de relacionamento com os grupos do internato'}
               </p>
             </div>
           </div>
@@ -507,11 +567,25 @@ export function NpcCharactersModal({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar personagem ou status (ex: Aliado, Sylas)..."
+                placeholder="Buscar personagem, status ou motivo (ex: Aliado, Sylas)..."
                 aria-label="Buscar personagem"
                 className="theme-input h-10 w-full pl-9 pr-3 text-xs sm:text-sm"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowReputation((v) => !v)}
+              className="touch-btn theme-btn-ghost flex h-10 shrink-0 items-center justify-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap"
+            >
+              <Swords className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+              <span>Reputação (8)</span>
+              {showReputation ? (
+                <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
           </div>
 
           {/* Gang Filter Buttons */}
@@ -572,8 +646,70 @@ export function NpcCharactersModal({
           </div>
         </div>
 
-        {/* Scrollable Gang Groups & NPC Cards */}
+        {/* Scrollable Gang Reputation Summary + Gang Groups & NPC Cards */}
         <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 space-y-6">
+          {/* Gang Reputation Summary Strip */}
+          {showReputation && (
+            <section
+              aria-label="Reputação por Gangue"
+              className="rounded-xl border p-3.5 space-y-2.5"
+              style={{
+                backgroundColor: 'var(--theme-surface-inset)',
+                borderColor: 'var(--theme-border)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider">
+                  <Swords className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Reputação por Gangue</span>
+                </div>
+                <span className="text-[11px]" style={{ color: 'var(--theme-text-subtle)' }}>
+                  Média dos 3 membros
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {gangReputation.map(({ group, avg, standing }) => {
+                  const selected = selectedGangFilter === group.gangId;
+                  return (
+                    <button
+                      key={group.gangId}
+                      type="button"
+                      onClick={() =>
+                        setSelectedGangFilter((cur) =>
+                          cur === group.gangId ? 'all' : group.gangId,
+                        )
+                      }
+                      className="rounded-lg border p-2 text-left transition-colors hover:bg-white/5"
+                      style={{
+                        borderColor: selected ? group.accentColor : `${group.accentColor}40`,
+                        backgroundColor: selected ? `${group.accentColor}1f` : 'var(--theme-surface)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className="text-[11px] font-bold truncate"
+                          style={{ color: group.accentColor }}
+                        >
+                          {group.groupTitle}
+                        </span>
+                        <span className="font-mono text-[11px] font-extrabold tabular-nums shrink-0">
+                          {avg.toFixed(1)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                        <span className="font-semibold" style={{ color: standing.color }}>
+                          {standing.label}
+                        </span>
+                        <span style={{ color: 'var(--theme-text-subtle)' }}>/10</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {filteredNpcsByGroup.length === 0 ? (
             <div className="theme-card-inset p-8 text-center space-y-1.5">
               <p className="text-sm font-bold">Nenhum personagem encontrado</p>
@@ -608,12 +744,16 @@ export function NpcCharactersModal({
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {members.map((npc) => {
                     const photoUrl = safeProfilePhotoUrl(npcProfiles[npc.id]?.photoUrl);
+                    const savedDoc = relationships[npc.id];
                     const state = getEffectiveState(npc.id);
                     const levelColor = getLevelAccent(state.level);
                     const dirty = isDirty(npc.id);
                     const saving = savingNpcId === npc.id;
                     const uploadingPhoto = uploadingPhotoNpcId === npc.id;
                     const pct = Math.round((state.level / 10) * 100);
+                    const historyEntries = savedDoc?.history ?? [];
+                    const historyOpen = Boolean(expandedHistory[npc.id]);
+                    const savedReason = (savedDoc?.reason || '').trim();
 
                     return (
                       <article
@@ -624,7 +764,7 @@ export function NpcCharactersModal({
                           borderColor: `${group.accentColor}50`,
                         }}
                       >
-                        {/* Top row: Portrait + Name + Brief Status */}
+                        {/* Top row: Portrait (non-clickable) + Name + Brief Status */}
                         <div className="flex items-start gap-3">
                           <div className="relative shrink-0">
                             {photoUrl ? (
@@ -730,6 +870,67 @@ export function NpcCharactersModal({
                           </div>
                         </div>
 
+                        {/* Latest Change Reason & History */}
+                        {(savedReason || historyEntries.length > 0) && (
+                          <div
+                            className="rounded-lg border px-2.5 py-2 text-[11px] space-y-1.5"
+                            style={{
+                              backgroundColor: 'rgba(0, 0, 0, 0.22)',
+                              borderColor: 'var(--theme-divider)',
+                            }}
+                          >
+                            {savedReason && (
+                              <p className="leading-snug break-words" style={{ color: 'var(--theme-text-secondary)' }}>
+                                <span className="font-bold text-amber-300">Motivo: </span>
+                                {savedReason}
+                              </p>
+                            )}
+
+                            {historyEntries.length > 0 && (
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedHistory((prev) => ({
+                                      ...prev,
+                                      [npc.id]: !prev[npc.id],
+                                    }))
+                                  }
+                                  className="flex items-center gap-1 text-[10px] font-bold hover:underline"
+                                  style={{ color: 'var(--theme-text-muted)' }}
+                                >
+                                  <History className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Histórico ({historyEntries.length})</span>
+                                  {historyOpen ? (
+                                    <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                                  ) : (
+                                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                                  )}
+                                </button>
+
+                                {historyOpen && (
+                                  <ul className="mt-1.5 space-y-1 border-t pt-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
+                                    {historyEntries.map((entry, idx) => (
+                                      <li key={`${npc.id}-hist-${idx}`} className="text-[10px] leading-snug" style={{ color: 'var(--theme-text-muted)' }}>
+                                        <span className="font-mono font-bold" style={{ color: getLevelAccent(entry.level) }}>
+                                          {entry.level}/10
+                                        </span>{' '}
+                                        · <span className="font-semibold text-white/90">{entry.status || 'Desconhecido'}</span>
+                                        {entry.atMs ? (
+                                          <span className="opacity-70"> ({formatHistoryDate(entry.atMs)})</span>
+                                        ) : null}
+                                        {entry.reason ? (
+                                          <span className="block opacity-90">{entry.reason}</span>
+                                        ) : null}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* GM Relationship Controls */}
                         {isGlobalAdmin && effectiveTargetUid && (
                           <div
@@ -802,6 +1003,19 @@ export function NpcCharactersModal({
                                 <span>{saving ? '...' : 'Salvar'}</span>
                               </button>
                             </div>
+
+                            {/* Change reason input */}
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={state.reason}
+                              onChange={(e) =>
+                                updateDraft(npc.id, { reason: e.target.value })
+                              }
+                              placeholder="Motivo da mudança (opcional, ex: Ajudou no pátio)"
+                              aria-label={`Motivo da mudança com ${npc.name}`}
+                              className="theme-input h-9 w-full px-2.5 text-xs"
+                            />
 
                             {/* Quick Status Presets */}
                             <div className="flex flex-wrap gap-1">
