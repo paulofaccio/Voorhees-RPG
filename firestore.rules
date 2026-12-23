@@ -637,6 +637,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
           'preLobbyBgMode', 'preLobbyPresetId', 'preLobbyBgImage', 'preLobbyBgOverlay',
+          'preLobbyEffect', 'preLobbySlideDurationSec', 'preLobbySlideCount',
           'activePartyId', 'activePartyName', 'activeLobbyOpen',
           'screamBgMode', 'screamPresetId', 'screamBgImage', 'screamBgOverlay',
           'screamActivePartyId', 'screamActivePartyName', 'screamActiveLobbyOpen',
@@ -649,10 +650,13 @@ service cloud.firestore {
         && data.presetId is string && data.presetId.size() <= 64
         && isValidHomeBgUrl(data.bgImage)
         && data.bgOverlay is int && data.bgOverlay >= 20 && data.bgOverlay <= 90
-        && (!('preLobbyBgMode' in data) || (data.preLobbyBgMode is string && data.preLobbyBgMode in ['default', 'preset', 'upload', 'url']))
+        && (!('preLobbyBgMode' in data) || (data.preLobbyBgMode is string && data.preLobbyBgMode in ['default', 'preset', 'upload', 'url', 'slideshow']))
         && (!('preLobbyPresetId' in data) || (data.preLobbyPresetId is string && data.preLobbyPresetId.size() <= 64))
         && (!('preLobbyBgImage' in data) || isValidHomeBgUrl(data.preLobbyBgImage))
         && (!('preLobbyBgOverlay' in data) || (data.preLobbyBgOverlay is int && data.preLobbyBgOverlay >= 20 && data.preLobbyBgOverlay <= 90))
+        && (!('preLobbyEffect' in data) || (data.preLobbyEffect is string && data.preLobbyEffect in ['none', 'embers', 'fireflies', 'fog', 'rain', 'storm', 'snow', 'magic', 'stars', 'ash']))
+        && (!('preLobbySlideDurationSec' in data) || (data.preLobbySlideDurationSec is int && data.preLobbySlideDurationSec >= 5 && data.preLobbySlideDurationSec <= 60))
+        && (!('preLobbySlideCount' in data) || (data.preLobbySlideCount is int && data.preLobbySlideCount >= 0 && data.preLobbySlideCount <= 10))
         && (!('activePartyId' in data) || (
           data.activePartyId is string
           && data.activePartyId.size() <= 64
@@ -684,6 +688,16 @@ service cloud.firestore {
         && (!('worldWitchCoverImage' in data) || isValidNotificationImage(data.worldWitchCoverImage))
         && (!('worldCidadeCoverImage' in data) || isValidNotificationImage(data.worldCidadeCoverImage))
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PreLobbySlide (up to 10 slideshow images)
+    function isValidPreLobbySlide(data, slideId) {
+      return data.keys().hasAll(['id', 'imageUrl', 'sortOrder', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'imageUrl', 'sortOrder', 'updatedAt'])
+        && data.id is string && data.id == slideId && data.id.size() >= 1 && data.id.size() <= 64 && isValidId(data.id)
+        && isValidHomeBgUrl(data.imageUrl) && data.imageUrl.size() > 0
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 9
         && data.updatedAt is timestamp;
     }
 
@@ -1864,6 +1878,21 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && docId == 'home';
+
+      match /preLobbySlides/{slideId} {
+        allow get: if docId == 'home' && isValidId(slideId);
+        allow list: if docId == 'home';
+
+        allow create, update: if isAdmin()
+          && docId == 'home'
+          && isValidId(slideId)
+          && isValidPreLobbySlide(incoming(), slideId)
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin()
+          && docId == 'home'
+          && isValidId(slideId);
+      }
     }
 
     match /screamCatalog/{entryId} {

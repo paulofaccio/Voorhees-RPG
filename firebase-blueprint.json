@@ -978,7 +978,7 @@
         "bgOverlay": { "type": "integer" },
         "preLobbyBgMode": {
           "type": "string",
-          "enum": ["default", "preset", "upload", "url"]
+          "enum": ["default", "preset", "upload", "url", "slideshow"]
         },
         "preLobbyPresetId": {
           "type": "string",
@@ -989,6 +989,19 @@
           "maxLength": 380000
         },
         "preLobbyBgOverlay": { "type": "integer" },
+        "preLobbyEffect": {
+          "type": "string",
+          "enum": ["none", "embers", "fireflies", "fog", "rain", "storm", "snow", "magic", "stars", "ash"],
+          "description": "Global ambient weather/particle effect displayed on the Pre-Lobby screen for all users."
+        },
+        "preLobbySlideDurationSec": {
+          "type": "integer",
+          "description": "Seconds each Pre-Lobby slideshow image remains visible before crossfading (5..60)."
+        },
+        "preLobbySlideCount": {
+          "type": "integer",
+          "description": "Count of active Pre-Lobby slideshow images (0..10)."
+        },
         "activePartyId": {
           "type": "string",
           "maxLength": 64,
@@ -1861,6 +1874,18 @@
         "lastWinAtMs",
         "updatedAt"
       ]
+    },
+    "PreLobbySlide": {
+      "title": "PreLobbySlide",
+      "description": "Individual Pre-Lobby slideshow image uploaded by the verified admin (up to 10 slides).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "imageUrl": { "type": "string", "maxLength": 380000 },
+        "sortOrder": { "type": "integer", "description": "Zero-based slide index (0..9)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "imageUrl", "sortOrder", "updatedAt"]
     }
   },
   "firestore": {
@@ -1947,6 +1972,10 @@
     "/appConfig/{docId}": {
       "schema": { "$ref": "#/entities/HomeConfig" },
       "description": "Global Home wallpaper configuration editable only by the verified admin."
+    },
+    "/appConfig/{docId}/preLobbySlides/{slideId}": {
+      "schema": { "$ref": "#/entities/PreLobbySlide" },
+      "description": "Publicly readable Pre-Lobby slideshow photos (max 10) controlled exclusively by the verified admin."
     },
     "/screamCatalog/{entryId}": {
       "schema": { "$ref": "#/entities/ScreamCatalogEntry" },

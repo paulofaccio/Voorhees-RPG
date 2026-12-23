@@ -1380,6 +1380,48 @@
   will-change: transform, opacity;
 }
 
+/* === Pre-Lobby Slideshow Slow Zoom & Crossfade (compositor-only) === */
+@keyframes bg-ken-burns-zoom-a {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(-0.8%, -0.5%, 0);
+  }
+}
+
+@keyframes bg-ken-burns-zoom-b {
+  0% {
+    transform: scale(1.01) translate3d(-0.5%, 0.4%, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(0.7%, -0.5%, 0);
+  }
+}
+
+@keyframes bg-slide-fade-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.bg-ken-burns-a {
+  animation:
+    bg-ken-burns-zoom-a var(--slide-zoom-dur, 17s) linear forwards,
+    bg-slide-fade-in 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.bg-ken-burns-b {
+  animation:
+    bg-ken-burns-zoom-b var(--slide-zoom-dur, 17s) linear forwards,
+    bg-slide-fade-in 1.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-delta-float,
   .animate-sheet-up,
@@ -1421,6 +1463,8 @@
   .bg-shooting-star,
   .bg-star,
   .bg-ash,
+  .bg-ken-burns-a,
+  .bg-ken-burns-b,
   .hp-vignette-damage,
   .hp-vignette-heal,
   .hp-vignette-shield,

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AmbientEffectId,
   AnimationIntensity,
@@ -8,6 +8,8 @@ import { WallpaperSceneArt } from './WallpaperSceneArt';
 
 interface AnimatedBackgroundProps {
   imageUrl: string | null;
+  slideshowUrls?: string[];
+  slideDurationSec?: number;
   imageFilter?: string;
   sceneBackdrop?: SceneBackdrop | null;
   overlay: number;
@@ -15,6 +17,23 @@ interface AnimatedBackgroundProps {
   bgBlur?: number;
   bgBrightness?: number;
   intensity?: AnimationIntensity;
+}
+
+interface SlideSlotState {
+  url: string;
+  cycleKey: number;
+  variant: 0 | 1;
+}
+
+function buildShuffledIndices(count: number, excludeIndex?: number): number[] {
+  const arr = Array.from({ length: count }, (_, i) => i).filter(
+    (i) => i !== excludeIndex,
+  );
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
 }
 
 function seeded(index: number, offset: number): number {
@@ -99,6 +118,8 @@ const ASH = Array.from({ length: 28 }, (_, i) => ({
 
 export function AnimatedBackground({
   imageUrl,
+  slideshowUrls,
+  slideDurationSec = 15,
   imageFilter,
   sceneBackdrop,
   overlay,
@@ -107,7 +128,136 @@ export function AnimatedBackground({
   bgBrightness = 100,
   intensity = 'vivid',
 }: AnimatedBackgroundProps) {
-  const hasVisualBg = Boolean(imageUrl || sceneBackdrop);
+  const cleanSlides = useMemo(() => {
+    if (!slideshowUrls || slideshowUrls.length === 0) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of slideshowUrls) {
+      if (typeof raw === 'string' && raw.length > 0 && !seen.has(raw)) {
+        seen.add(raw);
+        out.push(raw);
+        if (out.length >= 10) break;
+      }
+    }
+    return out;
+  }, [slideshowUrls]);
+
+  const isSlideshowActive = cleanSlides.length > 0;
+  const clampedDurationSec = Math.max(5, Math.min(60, Math.round(slideDurationSec || 15)));
+
+  const [slots, setSlots] = useState<[SlideSlotState | null, SlideSlotState | null]>(() =>
+    cleanSlides.length > 0
+      ? [{ url: cleanSlides[0], cycleKey: 1, variant: 0 }, null]
+      : [null, null],
+  );
+  const [activeSlot, setActiveSlot] = useState<0 | 1>(0);
+  const activeSlotRef = useRef<0 | 1>(0);
+  const cycleCounterRef = useRef(1);
+  const currentIdxRef = useRef(0);
+  const queueRef = useRef<number[]>([]);
+  const prevSingleImageRef = useRef<string | null>(imageUrl);
+
+  activeSlotRef.current = activeSlot;
+
+  useEffect(() => {
+    if (cleanSlides.length === 0) {
+      prevSingleImageRef.current = imageUrl;
+      return;
+    }
+
+    const activeUrl = slots[activeSlotRef.current]?.url ?? '';
+    const existingIdx = activeUrl ? cleanSlides.indexOf(activeUrl) : -1;
+    if (existingIdx !== -1) {
+      currentIdxRef.current = existingIdx;
+      queueRef.current = buildShuffledIndices(cleanSlides.length, existingIdx);
+      const nextIdx = queueRef.current[0];
+      if (nextIdx !== undefined && cleanSlides[nextIdx]) {
+        const preload = new window.Image();
+        preload.src = cleanSlides[nextIdx];
+      }
+      return;
+    }
+
+    const handoffIdx = prevSingleImageRef.current
+      ? cleanSlides.indexOf(prevSingleImageRef.current)
+      : -1;
+    const startIdx =
+      handoffIdx !== -1
+        ? handoffIdx
+        : Math.floor(Math.random() * cleanSlides.length);
+
+    currentIdxRef.current = startIdx;
+    queueRef.current = buildShuffledIndices(cleanSlides.length, startIdx);
+    const nextIdx = queueRef.current[0];
+    if (nextIdx !== undefined && cleanSlides[nextIdx]) {
+      const preload = new window.Image();
+      preload.src = cleanSlides[nextIdx];
+    }
+
+    cycleCounterRef.current += 1;
+    const nextKey = cycleCounterRef.current;
+    const nextSlot: 0 | 1 = activeSlotRef.current === 0 ? 1 : 0;
+    const nextVariant: 0 | 1 = nextKey % 2 === 0 ? 0 : 1;
+    setActiveSlot(nextSlot);
+    setSlots((prev) => {
+      const updated: [SlideSlotState | null, SlideSlotState | null] = [...prev];
+      updated[nextSlot] = {
+        url: cleanSlides[startIdx],
+        cycleKey: nextKey,
+        variant: nextVariant,
+      };
+      return updated;
+    });
+  }, [cleanSlides]);
+
+  useEffect(() => {
+    if (cleanSlides.length === 0) {
+      prevSingleImageRef.current = imageUrl;
+    }
+  }, [cleanSlides.length, imageUrl]);
+
+  useEffect(() => {
+    if (cleanSlides.length <= 1) return;
+
+    const timerId = window.setInterval(() => {
+      if (queueRef.current.length === 0) {
+        queueRef.current = buildShuffledIndices(
+          cleanSlides.length,
+          currentIdxRef.current,
+        );
+      }
+      const nextIdx = queueRef.current.shift() ?? 0;
+      currentIdxRef.current = nextIdx;
+
+      if (queueRef.current.length === 0) {
+        queueRef.current = buildShuffledIndices(cleanSlides.length, nextIdx);
+      }
+      const upcomingIdx = queueRef.current[0];
+      if (upcomingIdx !== undefined && cleanSlides[upcomingIdx]) {
+        const preload = new window.Image();
+        preload.src = cleanSlides[upcomingIdx];
+      }
+
+      cycleCounterRef.current += 1;
+      const nextKey = cycleCounterRef.current;
+      const nextSlot: 0 | 1 = activeSlotRef.current === 0 ? 1 : 0;
+      const nextVariant: 0 | 1 = nextKey % 2 === 0 ? 0 : 1;
+      setActiveSlot(nextSlot);
+      setSlots((prev) => {
+        const updated: [SlideSlotState | null, SlideSlotState | null] = [...prev];
+        updated[nextSlot] = {
+          url: cleanSlides[nextIdx],
+          cycleKey: nextKey,
+          variant: nextVariant,
+        };
+        return updated;
+      });
+    }, clampedDurationSec * 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [cleanSlides, clampedDurationSec]);
+
+  const hasVisualBg = Boolean(isSlideshowActive || imageUrl || sceneBackdrop);
   if (!hasVisualBg && effect === 'none') {
     return null;
   }
@@ -127,12 +277,48 @@ export function AnimatedBackground({
     transform: bgBlur > 0 ? 'scale(1.06)' : undefined,
   };
 
+  const slideLayerStyle: CSSProperties = {
+    filter: filterParts.join(' '),
+    transform: bgBlur > 0 ? 'scale(1.06)' : undefined,
+  };
+
+  const zoomDurCss = {
+    '--slide-zoom-dur': `${clampedDurationSec + 2}s`,
+  } as CSSProperties;
+
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#0a0c12]"
     >
-      {imageUrl ? (
+      {isSlideshowActive ? (
+        <div
+          className="absolute inset-0 transition-[filter] duration-200"
+          style={slideLayerStyle}
+        >
+          {slots.map((slot, slotIdx) => {
+            if (!slot) return null;
+            const isActive = slotIdx === activeSlot;
+            const kenBurnsClass =
+              slot.variant === 0 ? 'bg-ken-burns-a' : 'bg-ken-burns-b';
+            return (
+              <img
+                key={`${slotIdx}-${slot.cycleKey}`}
+                src={slot.url}
+                alt=""
+                referrerPolicy="no-referrer"
+                style={{
+                  ...zoomDurCss,
+                  zIndex: isActive ? 2 : 1,
+                }}
+                className={`absolute inset-0 h-full w-full object-cover object-center ${
+                  cleanSlides.length > 1 ? kenBurnsClass : 'animate-bg-breathe'
+                }`}
+              />
+            );
+          })}
+        </div>
+      ) : imageUrl ? (
         <img
           src={imageUrl}
           alt=""
@@ -155,7 +341,7 @@ export function AnimatedBackground({
       {/* Subtle readability scrim (keeps wallpaper clearly visible behind glass UI) */}
       {hasVisualBg && (
         <div
-          className="absolute inset-0 transition-opacity duration-200"
+          className="absolute inset-0 z-[3] transition-opacity duration-200"
           style={{
             backgroundColor: 'var(--theme-bg)',
             opacity: clampedOpacity,
@@ -164,7 +350,7 @@ export function AnimatedBackground({
       )}
 
       {/* Living GIF-like Ambient Animation Layers */}
-      <div className="absolute inset-0 overflow-hidden" style={{ opacity: fxOpacity }}>
+      <div className="absolute inset-0 z-[4] overflow-hidden" style={{ opacity: fxOpacity }}>
         {effect === 'embers' && (
           <>
             {/* Pulsing warm hearth glow */}

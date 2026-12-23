@@ -83,6 +83,7 @@ import {
   PartyChatDoc,
   PartyNotificationDoc,
   PartyPurchasedSkillDoc,
+  PreLobbySlideDoc,
   RpgClueDoc,
   RpgMapPinDoc,
   RpgUniverse,
@@ -155,6 +156,7 @@ import {
   subscribeToPartyNotifications,
   subscribeToPartyPurchasedSkills,
   subscribeToPartyViewers,
+  subscribeToPreLobbySlides,
   subscribeToRpgClues,
   subscribeToRpgMapPins,
   subscribeToRpgWorldState,
@@ -193,6 +195,12 @@ import {
   loadChatReadState,
   saveChatReadState,
 } from './utils/chatReadState';
+import {
+  loadCachedHomeConfig,
+  loadCachedPreLobbySlides,
+  saveCachedHomeConfig,
+  saveCachedPreLobbySlides,
+} from './utils/preLobbyCache';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import { DiceRollResult } from './utils/dice';
@@ -263,6 +271,7 @@ import {
   SessionTimerBanner,
 } from './components/SessionTimerBanner';
 import {
+  AmbientEffectId,
   EffectiveBackground,
   PersonalBackgroundSettings,
   applyPersonalVisuals,
@@ -451,10 +460,56 @@ function resolveHomeHubBackground(
   );
 }
 
+interface ResolvedPreLobbyBackground extends EffectiveBackground {
+  slideshowUrls?: string[];
+  slideDurationSec?: number;
+}
+
 function resolvePreLobbyBackground(
   homeConfig: HomeConfigDoc,
   personalBg: PersonalBackgroundSettings,
-): EffectiveBackground {
+  homeConfigLoaded: boolean,
+  preLobbySlides: PreLobbySlideDoc[],
+): ResolvedPreLobbyBackground {
+  if (!homeConfigLoaded) {
+    return {
+      imageUrl: null,
+      sceneBackdrop: null,
+      overlay: 72,
+      effect: 'none',
+      label: 'Carregando...',
+    };
+  }
+
+  const globalEffect = homeConfig.preLobbyEffect ?? 'none';
+  const resolveEffectiveEffect = (
+    presetDefault?: AmbientEffectId,
+  ): AmbientEffectId => {
+    if (globalEffect !== 'none') return globalEffect;
+    if (personalBg.effect !== 'none') return personalBg.effect;
+    return presetDefault ?? 'none';
+  };
+
+  if (homeConfig.preLobbyBgMode === 'slideshow') {
+    const slideUrls = preLobbySlides
+      .map((s) => s.imageUrl)
+      .filter((url) => typeof url === 'string' && url.length > 0);
+    if (slideUrls.length === 0 && homeConfig.preLobbyBgImage) {
+      slideUrls.push(homeConfig.preLobbyBgImage);
+    }
+    if (slideUrls.length > 0) {
+      return {
+        imageUrl: slideUrls[0],
+        slideshowUrls: slideUrls,
+        slideDurationSec: homeConfig.preLobbySlideDurationSec ?? 15,
+        sceneBackdrop: null,
+        overlay: homeConfig.preLobbyBgOverlay ?? 48,
+        effect: resolveEffectiveEffect('none'),
+        label: 'Slideshow do Pré-Início',
+      };
+    }
+  }
+
   if (homeConfig.preLobbyBgMode === 'preset' && homeConfig.preLobbyPresetId) {
     const preset = getBackgroundPresetById(homeConfig.preLobbyPresetId);
     if (preset) {
@@ -463,10 +518,7 @@ function resolvePreLobbyBackground(
         imageFilter: preset.imageFilter,
         sceneBackdrop: preset.sceneBackdrop ?? null,
         overlay: homeConfig.preLobbyBgOverlay ?? 48,
-        effect:
-          personalBg.effect !== 'none'
-            ? personalBg.effect
-            : preset.defaultEffect,
+        effect: resolveEffectiveEffect(preset.defaultEffect),
         label: preset.title,
       };
     }
@@ -479,7 +531,7 @@ function resolvePreLobbyBackground(
       imageUrl: homeConfig.preLobbyBgImage,
       sceneBackdrop: null,
       overlay: homeConfig.preLobbyBgOverlay ?? 48,
-      effect: personalBg.effect,
+      effect: resolveEffectiveEffect('none'),
       label: 'Fundo global do Pré-Início',
     };
   }
@@ -489,10 +541,7 @@ function resolvePreLobbyBackground(
     imageFilter: defaultPreset?.imageFilter,
     sceneBackdrop: defaultPreset?.sceneBackdrop ?? null,
     overlay: homeConfig.preLobbyBgOverlay ?? 48,
-    effect:
-      personalBg.effect !== 'none'
-        ? personalBg.effect
-        : (defaultPreset?.defaultEffect ?? 'embers'),
+    effect: resolveEffectiveEffect(defaultPreset?.defaultEffect ?? 'embers'),
     label: defaultPreset?.title ?? 'Fogueira do Acampamento',
   };
 }
@@ -618,8 +667,12 @@ export default function App() {
     null,
   );
   const [homeConfig, setHomeConfig] = useState<HomeConfigDoc>(
-    DEFAULT_HOME_CONFIG,
+    () => loadCachedHomeConfig() ?? DEFAULT_HOME_CONFIG,
   );
+  const [homeConfigLoaded, setHomeConfigLoaded] = useState<boolean>(
+    () => loadCachedHomeConfig() !== null,
+  );
+  const [preLobbySlides, setPreLobbySlides] = useState<PreLobbySlideDoc[]>([]);
   const [skillCheckConfig, setSkillCheckConfig] =
     useState<SkillCheckConfigDoc>(DEFAULT_SKILL_CHECK_CONFIG);
   const [skillCheckResults, setSkillCheckResults] = useState<
@@ -817,7 +870,7 @@ export default function App() {
   const liveOwnerReady = useRef(false);
   const prevViewerTurnStatus = useRef<string>('idle');
   const prevOwnerRollSeq = useRef<number>(0);
-  const prevSfxSeqRef = useRef<number | null>(null);
+  const prevSfxBaselineRef = useRef<{ partyId: string; seq: number } | null>(null);
   const prevTopNotifIdRef = useRef<string | null>(null);
   const prevTopGlobalNotifIdRef = useRef<string | null>(null);
   const prevClosedSeqRef = useRef<number | null>(null);
@@ -1164,28 +1217,34 @@ export default function App() {
   };
 
   useEffect(() => {
+    const partyId = liveAudioParty?.partyId ?? '';
     const seq = liveAudioParty?.sfxSeq ?? 0;
     const sfxId = (liveAudioParty?.sfxId ?? '') as SoundEffectId | '';
-    if (prevSfxSeqRef.current === null) {
-      prevSfxSeqRef.current = seq;
+    if (!partyId) {
+      prevSfxBaselineRef.current = null;
       return;
     }
-    if (seq > prevSfxSeqRef.current && sfxId) {
+    const prev = prevSfxBaselineRef.current;
+    if (!prev || prev.partyId !== partyId) {
+      prevSfxBaselineRef.current = { partyId, seq };
+      return;
+    }
+    if (seq > prev.seq && sfxId) {
       soundEngine.playSfx(sfxId);
       const flash = SOUNDBOARD_SFX.find((s) => s.id === sfxId)?.flash;
       if (flash === 'lightning') {
-        setLightningFlashKey((prev) => prev + 1);
+        setLightningFlashKey((p) => p + 1);
       } else if (flash === 'warm') {
-        setWarmFlashKey((prev) => prev + 1);
+        setWarmFlashKey((p) => p + 1);
       } else if (flash === 'jumpscare') {
-        setJumpscareFlashKey((prev) => prev + 1);
+        setJumpscareFlashKey((p) => p + 1);
         triggerShakeAnimation();
       } else if (flash === 'shake') {
         triggerShakeAnimation();
       }
     }
-    prevSfxSeqRef.current = seq;
-  }, [liveAudioParty?.sfxSeq, liveAudioParty?.sfxId]);
+    prevSfxBaselineRef.current = { partyId, seq };
+  }, [liveAudioParty?.partyId, liveAudioParty?.sfxSeq, liveAudioParty?.sfxId]);
 
   useEffect(() => {
     return () => {
@@ -1216,14 +1275,40 @@ export default function App() {
     );
   }, [authReady]);
 
-  // Subscribe to Global Home Start-Screen Config, Scream Catalog & Own User Profile
+  // Subscribe publicly to Global Home Start-Screen Config & Pre-Lobby Slideshow immediately on mount
   useEffect(() => {
-    if (!authReady) return;
-    return subscribeToHomeConfig(
-      (cfg) => setHomeConfig(cfg),
-      () => setHomeConfig(DEFAULT_HOME_CONFIG),
+    let active = true;
+    void loadCachedPreLobbySlides().then((cached) => {
+      if (!active || cached.length === 0) return;
+      setPreLobbySlides((prev) => (prev.length > 0 ? prev : cached));
+    });
+
+    const unsubHome = subscribeToHomeConfig(
+      (cfg) => {
+        setHomeConfig(cfg);
+        setHomeConfigLoaded(true);
+        saveCachedHomeConfig(cfg);
+      },
+      () => {
+        setHomeConfig((prev) => prev);
+        setHomeConfigLoaded(true);
+      },
     );
-  }, [authReady]);
+
+    const unsubSlides = subscribeToPreLobbySlides(
+      (slides) => {
+        setPreLobbySlides(slides);
+        void saveCachedPreLobbySlides(slides);
+      },
+      () => {},
+    );
+
+    return () => {
+      active = false;
+      unsubHome();
+      unsubSlides();
+    };
+  }, []);
 
   useEffect(() => {
     if (!authReady || !user) {
@@ -4472,11 +4557,18 @@ export default function App() {
     (!isLiveViewerMode ? appScreen === 'prelobby' : viewerScreen === 'prelobby');
 
   if (isOnPreLobby) {
-    const preLobbyBg = resolvePreLobbyBackground(homeConfig, personalBg);
+    const preLobbyBg = resolvePreLobbyBackground(
+      homeConfig,
+      personalBg,
+      homeConfigLoaded,
+      preLobbySlides,
+    );
     return (
       <div className={`relative min-h-dvh ${screenShaking ? 'animate-screen-shake' : ''}`}>
         <AnimatedBackground
           imageUrl={preLobbyBg.imageUrl}
+          slideshowUrls={preLobbyBg.slideshowUrls}
+          slideDurationSec={preLobbyBg.slideDurationSec}
           imageFilter={preLobbyBg.imageFilter}
           sceneBackdrop={preLobbyBg.sceneBackdrop}
           overlay={preLobbyBg.overlay}
@@ -4529,6 +4621,7 @@ export default function App() {
         <HomeBackgroundModal
           open={homeBgModalOpen}
           config={homeConfig}
+          preLobbySlides={preLobbySlides}
           adminDisplayName={resolvedDisplayName || 'Admin'}
           initialTab="upload"
           initialTarget={homeBgModalTarget}
@@ -4943,6 +5036,7 @@ export default function App() {
           <HomeBackgroundModal
             open={homeBgModalOpen}
             config={homeConfig}
+            preLobbySlides={preLobbySlides}
             adminDisplayName={resolvedDisplayName || 'Admin'}
             initialTab="upload"
             initialTarget={homeBgModalTarget}
@@ -6188,6 +6282,7 @@ export default function App() {
         <HomeBackgroundModal
           open={homeBgModalOpen}
           config={homeConfig}
+          preLobbySlides={preLobbySlides}
           adminDisplayName={resolvedDisplayName || 'Admin'}
           initialTab="upload"
           initialTarget={homeBgModalTarget}

@@ -44,6 +44,7 @@ import {
   RpgGangId,
   VALID_GANG_IDS,
 } from '../data/escolaBiblicaCatalog';
+import { AmbientEffectId } from '../utils/backgrounds';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
 export type LobbyEventKind = '' | 'damage' | 'heal' | 'shield' | 'levelup';
@@ -172,6 +173,27 @@ export interface UserPresenceProfile {
 }
 
 export type HomeBgMode = 'default' | 'preset' | 'upload' | 'url';
+export type PreLobbyBgMode = HomeBgMode | 'slideshow';
+
+export interface PreLobbySlideDoc {
+  id: string;
+  imageUrl: string;
+  sortOrder: number;
+  updatedAt?: Timestamp;
+}
+
+const VALID_AMBIENT_EFFECT_IDS: AmbientEffectId[] = [
+  'none',
+  'embers',
+  'fireflies',
+  'fog',
+  'rain',
+  'storm',
+  'snow',
+  'magic',
+  'stars',
+  'ash',
+];
 
 export type VoorheesSocialPlatform =
   | 'instagram'
@@ -194,10 +216,13 @@ export interface HomeConfigDoc {
   presetId: string;
   bgImage: string;
   bgOverlay: number;
-  preLobbyBgMode?: HomeBgMode;
+  preLobbyBgMode?: PreLobbyBgMode;
   preLobbyPresetId?: string;
   preLobbyBgImage?: string;
   preLobbyBgOverlay?: number;
+  preLobbyEffect?: AmbientEffectId;
+  preLobbySlideDurationSec?: number;
+  preLobbySlideCount?: number;
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
@@ -229,6 +254,9 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   preLobbyPresetId: '',
   preLobbyBgImage: '',
   preLobbyBgOverlay: 48,
+  preLobbyEffect: 'none',
+  preLobbySlideDurationSec: 15,
+  preLobbySlideCount: 0,
   activePartyId: '',
   activePartyName: '',
   activeLobbyOpen: true,
@@ -2545,12 +2573,17 @@ export function subscribeToHomeConfig(
       }
       const data = snap.data() as Partial<HomeConfigDoc>;
       const validModes: HomeBgMode[] = ['default', 'preset', 'upload', 'url'];
+      const validPreLobbyModes: PreLobbyBgMode[] = [...validModes, 'slideshow'];
       const bgMode: HomeBgMode =
         data.bgMode && validModes.includes(data.bgMode) ? data.bgMode : 'default';
-      const preLobbyBgMode: HomeBgMode =
-        data.preLobbyBgMode && validModes.includes(data.preLobbyBgMode)
+      const preLobbyBgMode: PreLobbyBgMode =
+        data.preLobbyBgMode && validPreLobbyModes.includes(data.preLobbyBgMode)
           ? data.preLobbyBgMode
           : 'default';
+      const preLobbyEffect: AmbientEffectId =
+        data.preLobbyEffect && VALID_AMBIENT_EFFECT_IDS.includes(data.preLobbyEffect)
+          ? data.preLobbyEffect
+          : 'none';
       const screamBgMode: HomeBgMode =
         data.screamBgMode && validModes.includes(data.screamBgMode)
           ? data.screamBgMode
@@ -2567,6 +2600,17 @@ export function subscribeToHomeConfig(
             : '',
         preLobbyBgImage: safeHomeBgImageUrl(data.preLobbyBgImage),
         preLobbyBgOverlay: clamp(data.preLobbyBgOverlay ?? 48, 20, 90),
+        preLobbyEffect,
+        preLobbySlideDurationSec: clamp(
+          Math.round(data.preLobbySlideDurationSec ?? 15),
+          5,
+          60,
+        ),
+        preLobbySlideCount: clamp(
+          Math.round(data.preLobbySlideCount ?? 0),
+          0,
+          10,
+        ),
         activePartyId:
           typeof data.activePartyId === 'string' && isValidPartyCode(data.activePartyId)
             ? data.activePartyId
@@ -2627,10 +2671,13 @@ export async function updateHomeConfig(payload: {
   presetId?: string;
   bgImage?: string;
   bgOverlay?: number;
-  preLobbyBgMode?: HomeBgMode;
+  preLobbyBgMode?: PreLobbyBgMode;
   preLobbyPresetId?: string;
   preLobbyBgImage?: string;
   preLobbyBgOverlay?: number;
+  preLobbyEffect?: AmbientEffectId;
+  preLobbySlideDurationSec?: number;
+  preLobbySlideCount?: number;
   activePartyId?: string;
   activePartyName?: string;
   activeLobbyOpen?: boolean;
@@ -2657,11 +2704,15 @@ export async function updateHomeConfig(payload: {
   }
   const path = 'appConfig/home';
   const validModes: HomeBgMode[] = ['default', 'preset', 'upload', 'url'];
+  const validPreLobbyModes: PreLobbyBgMode[] = [...validModes, 'slideshow'];
   try {
     let prev: Partial<HomeConfigDoc> | null = null;
     const needsPrev =
       payload.bgMode === undefined ||
       payload.preLobbyBgMode === undefined ||
+      payload.preLobbyEffect === undefined ||
+      payload.preLobbySlideDurationSec === undefined ||
+      payload.preLobbySlideCount === undefined ||
       payload.activePartyId === undefined ||
       payload.screamBgMode === undefined ||
       payload.screamActivePartyId === undefined ||
@@ -2700,10 +2751,12 @@ export async function updateHomeConfig(payload: {
         ? clamp(payload.bgOverlay, 20, 90)
         : clamp(prev?.bgOverlay ?? 42, 20, 90);
 
-    const nextPreLobbyBgMode: HomeBgMode =
+    const nextPreLobbyBgMode: PreLobbyBgMode =
       payload.preLobbyBgMode !== undefined
-        ? payload.preLobbyBgMode
-        : prev?.preLobbyBgMode && validModes.includes(prev.preLobbyBgMode)
+        ? validPreLobbyModes.includes(payload.preLobbyBgMode)
+          ? payload.preLobbyBgMode
+          : 'default'
+        : prev?.preLobbyBgMode && validPreLobbyModes.includes(prev.preLobbyBgMode)
           ? prev.preLobbyBgMode
           : 'default';
     const nextPreLobbyPresetId =
@@ -2720,6 +2773,26 @@ export async function updateHomeConfig(payload: {
       payload.preLobbyBgOverlay !== undefined
         ? clamp(payload.preLobbyBgOverlay, 20, 90)
         : clamp(prev?.preLobbyBgOverlay ?? 48, 20, 90);
+    const nextPreLobbyEffect: AmbientEffectId =
+      payload.preLobbyEffect !== undefined
+        ? VALID_AMBIENT_EFFECT_IDS.includes(payload.preLobbyEffect)
+          ? payload.preLobbyEffect
+          : 'none'
+        : prev?.preLobbyEffect && VALID_AMBIENT_EFFECT_IDS.includes(prev.preLobbyEffect)
+          ? prev.preLobbyEffect
+          : 'none';
+    const nextPreLobbySlideDurationSec = clamp(
+      Math.round(
+        payload.preLobbySlideDurationSec ?? prev?.preLobbySlideDurationSec ?? 15,
+      ),
+      5,
+      60,
+    );
+    const nextPreLobbySlideCount = clamp(
+      Math.round(payload.preLobbySlideCount ?? prev?.preLobbySlideCount ?? 0),
+      0,
+      10,
+    );
 
     const nextScreamBgMode: HomeBgMode =
       payload.screamBgMode !== undefined
@@ -2838,6 +2911,9 @@ export async function updateHomeConfig(payload: {
       preLobbyPresetId: nextPreLobbyPresetId,
       preLobbyBgImage: nextPreLobbyBgImage,
       preLobbyBgOverlay: nextPreLobbyBgOverlay,
+      preLobbyEffect: nextPreLobbyEffect,
+      preLobbySlideDurationSec: nextPreLobbySlideDurationSec,
+      preLobbySlideCount: nextPreLobbySlideCount,
       activePartyId: nextPartyId,
       activePartyName: nextPartyName,
       activeLobbyOpen: nextLobbyOpen,
@@ -2932,12 +3008,103 @@ export async function resetHomeConfig(updatedByName?: string): Promise<void> {
   });
 }
 
+export function subscribeToPreLobbySlides(
+  onSlides: (slides: PreLobbySlideDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  const path = 'appConfig/home/preLobbySlides';
+  return onSnapshot(
+    query(collection(db, 'appConfig', 'home', 'preLobbySlides'), orderBy('sortOrder', 'asc'), limit(10)),
+    (snap) => {
+      const list: PreLobbySlideDoc[] = [];
+      for (const docSnap of snap.docs) {
+        const raw = docSnap.data() as Partial<PreLobbySlideDoc>;
+        const safeUrl = safeHomeBgImageUrl(raw.imageUrl);
+        if (!safeUrl) continue;
+        list.push({
+          id: typeof raw.id === 'string' && raw.id ? raw.id : docSnap.id,
+          imageUrl: safeUrl,
+          sortOrder: typeof raw.sortOrder === 'number' ? clamp(Math.round(raw.sortOrder), 0, 9) : list.length,
+          updatedAt: raw.updatedAt,
+        });
+      }
+      list.sort((a, b) => a.sortOrder - b.sortOrder);
+      onSlides(list.slice(0, 10));
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function publishPreLobbySlideshow(payload: {
+  images: string[];
+  effect: AmbientEffectId;
+  overlay: number;
+  durationSec?: number;
+  updatedByName?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas a conta administradora pode editar o slideshow do Pré-Início.');
+  }
+  const cleanImages = payload.images
+    .map((img) => safeHomeBgImageUrl(img))
+    .filter((img) => img.length > 0)
+    .slice(0, 10);
+  if (cleanImages.length === 0) {
+    throw new Error('Adicione pelo menos 1 foto antes de publicar o slideshow.');
+  }
+
+  const slidesCol = collection(db, 'appConfig', 'home', 'preLobbySlides');
+  const slidesPath = 'appConfig/home/preLobbySlides';
+  try {
+    const existingSnap = await getDocs(query(slidesCol, limit(20)));
+    const batch = writeBatch(db);
+    existingSnap.docs.forEach((docSnap) => {
+      batch.delete(docSnap.ref);
+    });
+    cleanImages.forEach((imageUrl, idx) => {
+      const slideId = `slide_${idx + 1}`;
+      batch.set(doc(slidesCol, slideId), {
+        id: slideId,
+        imageUrl,
+        sortOrder: idx,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, slidesPath);
+  }
+
+  await updateHomeConfig({
+    preLobbyBgMode: 'slideshow',
+    preLobbyPresetId: '',
+    preLobbyBgImage: cleanImages[0],
+    preLobbyBgOverlay: clamp(payload.overlay, 20, 90),
+    preLobbyEffect: payload.effect,
+    preLobbySlideDurationSec: clamp(Math.round(payload.durationSec ?? 15), 5, 60),
+    preLobbySlideCount: cleanImages.length,
+    updatedByName: payload.updatedByName,
+  });
+}
+
 export async function resetPreLobbyConfig(updatedByName?: string): Promise<void> {
   return updateHomeConfig({
     preLobbyBgMode: 'default',
     preLobbyPresetId: '',
     preLobbyBgImage: '',
     preLobbyBgOverlay: 48,
+    preLobbyEffect: 'none',
+    preLobbySlideDurationSec: 15,
+    preLobbySlideCount: 0,
     updatedByName,
   });
 }
