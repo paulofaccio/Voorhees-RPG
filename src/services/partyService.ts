@@ -45,6 +45,12 @@ import {
   VALID_GANG_IDS,
 } from '../data/escolaBiblicaCatalog';
 import { AmbientEffectId } from '../utils/backgrounds';
+import {
+  ACHIEVEMENT_BY_ID,
+  AchievementCategory,
+  EventCardCategory,
+  TimelineCategory,
+} from '../data/campaignSystemsCatalog';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
 export type LobbyEventKind = '' | 'damage' | 'heal' | 'shield' | 'levelup';
@@ -110,6 +116,11 @@ export interface LivePartyDoc {
   timerEndsAtMs?: number;
   timerRunning?: boolean;
   timerSeq?: number;
+  liveEventCardSeq?: number;
+  liveEventCardTitle?: string;
+  liveEventCardCategory?: EventCardCategory | '';
+  liveEventCardDesc?: string;
+  liveEventCardColor?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -367,6 +378,7 @@ export interface LiveLobbyCharacter {
   lastEventKind: LobbyEventKind;
   lastEventDelta: number;
   lastEventSeq: number;
+  lastTxId?: string;
   sortOrder: number;
   updatedAt?: Timestamp;
 }
@@ -5562,6 +5574,1059 @@ export async function deleteRpgMapPin(universeId: RpgUniverse, pinId: string): P
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ============================================================================
+// 1) Sistema de Missões e Recompensas (Quests per Universe)
+// ============================================================================
+
+export type RpgQuestKind = 'main' | 'side';
+export type RpgQuestStatus = 'active' | 'completed' | 'failed';
+
+export interface RpgQuestDoc {
+  id: string;
+  universeId: RpgUniverse;
+  title: string;
+  description: string;
+  kind: RpgQuestKind;
+  status: RpgQuestStatus;
+  revealed: boolean;
+  rewardMoney: number;
+  rewardFame: number;
+  rewardItemName: string;
+  rewardNote: string;
+  createdByUid: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function subscribeToRpgQuests(
+  universeId: RpgUniverse,
+  isAdmin: boolean,
+  enabled: boolean,
+  onQuests: (quests: RpgQuestDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onQuests([]);
+    return () => {};
+  }
+  const path = `rpgWorlds/${universeId}/quests`;
+  const q = isAdmin
+    ? query(collection(db, 'rpgWorlds', universeId, 'quests'), limit(80))
+    : query(
+        collection(db, 'rpgWorlds', universeId, 'quests'),
+        where('revealed', '==', true),
+        limit(80),
+      );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as RpgQuestDoc)
+        .sort((a, b) => {
+          const orderRank = (s: RpgQuestStatus) => (s === 'active' ? 0 : s === 'completed' ? 1 : 2);
+          const diff = orderRank(a.status) - orderRank(b.status);
+          if (diff !== 0) return diff;
+          const at = a.updatedAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.updatedAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onQuests(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertRpgQuest(
+  universeId: RpgUniverse,
+  payload: {
+    id?: string;
+    title: string;
+    description: string;
+    kind: RpgQuestKind;
+    status: RpgQuestStatus;
+    revealed: boolean;
+    rewardMoney: number;
+    rewardFame: number;
+    rewardItemName?: string;
+    rewardNote?: string;
+    existingCreatedByUid?: string;
+    existingCreatedAt?: Timestamp;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode gerenciar missões.');
+  }
+  const questId = sanitizeRemoteId(
+    payload.id || `quest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const title = payload.title.trim().slice(0, 80);
+  if (!title) throw new Error('Informe o título da missão.');
+  const kind: RpgQuestKind = payload.kind === 'side' ? 'side' : 'main';
+  const validStatuses: RpgQuestStatus[] = ['active', 'completed', 'failed'];
+  const status: RpgQuestStatus = validStatuses.includes(payload.status) ? payload.status : 'active';
+  const path = `rpgWorlds/${universeId}/quests/${questId}`;
+  try {
+    await setDoc(doc(db, 'rpgWorlds', universeId, 'quests', questId), {
+      id: questId,
+      universeId,
+      title,
+      description: payload.description.trim().slice(0, 800),
+      kind,
+      status,
+      revealed: Boolean(payload.revealed),
+      rewardMoney: clamp(Math.round(payload.rewardMoney || 0), 0, 99999),
+      rewardFame: clamp(Math.round(payload.rewardFame || 0), 0, 99999),
+      rewardItemName: (payload.rewardItemName || '').trim().slice(0, 60),
+      rewardNote: (payload.rewardNote || '').trim().slice(0, 120),
+      createdByUid: payload.existingCreatedByUid || user.uid,
+      createdAt: payload.existingCreatedAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return questId;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar a missão.');
+    }
+  }
+  return questId;
+}
+
+export async function deleteRpgQuest(universeId: RpgUniverse, questId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode excluir missões.');
+  }
+  const safeId = sanitizeRemoteId(questId);
+  const path = `rpgWorlds/${universeId}/quests/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'rpgWorlds', universeId, 'quests', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function completeQuestAndRewardCharacters(params: {
+  universeId: RpgUniverse;
+  questId: string;
+  partyId?: string;
+  targetCharIds: string[];
+}): Promise<{ questTitle: string; rewardedCount: number; rewardMoney: number; rewardFame: number }> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode concluir missões e entregar recompensas.');
+  }
+  const safeQuestId = sanitizeRemoteId(params.questId);
+  const safePartyId = params.partyId ? sanitizeRemoteId(params.partyId) : '';
+  const uniqueCharIds = Array.from(
+    new Set(params.targetCharIds.map((c) => sanitizeRemoteId(c)).filter(Boolean)),
+  ).slice(0, 12);
+
+  const questRef = doc(db, 'rpgWorlds', params.universeId, 'quests', safeQuestId);
+  const path = `rpgWorlds/${params.universeId}/quests/${safeQuestId}`;
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      const questSnap = await tx.get(questRef);
+      if (!questSnap.exists()) {
+        throw new Error('Missão não encontrada.');
+      }
+      const quest = questSnap.data() as RpgQuestDoc;
+      const charDocs: Array<{ ref: ReturnType<typeof doc>; data: LiveLobbyCharacter }> = [];
+      if (safePartyId && uniqueCharIds.length > 0 && (quest.rewardMoney > 0 || quest.rewardFame > 0)) {
+        for (const cid of uniqueCharIds) {
+          const cRef = doc(db, 'parties', safePartyId, 'characters', cid);
+          const cSnap = await tx.get(cRef);
+          if (cSnap.exists()) {
+            charDocs.push({ ref: cRef, data: cSnap.data() as LiveLobbyCharacter });
+          }
+        }
+      }
+
+      tx.update(questRef, {
+        status: 'completed',
+        revealed: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      for (const entry of charDocs) {
+        const nextMoney = clamp((entry.data.money ?? 0) + (quest.rewardMoney || 0), -999999, 999999);
+        const nextFame = clamp((entry.data.fame ?? 0) + (quest.rewardFame || 0), -999999, 999999);
+        tx.update(entry.ref, {
+          money: nextMoney,
+          fame: nextFame,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      return {
+        questTitle: quest.title,
+        rewardedCount: charDocs.length,
+        rewardMoney: quest.rewardMoney || 0,
+        rewardFame: quest.rewardFame || 0,
+      };
+    });
+    return result;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível concluir a missão.');
+    }
+    throw error;
+  }
+}
+
+// ============================================================================
+// 2) Cartas de Evento Aleatório ao Vivo (Deck + Live Party Broadcast)
+// ============================================================================
+
+export interface RpgEventCardDoc {
+  id: string;
+  universeId: RpgUniverse;
+  title: string;
+  category: EventCardCategory;
+  description: string;
+  color: string;
+  createdByUid: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function subscribeToRpgEventCards(
+  universeId: RpgUniverse,
+  enabled: boolean,
+  onCards: (cards: RpgEventCardDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onCards([]);
+    return () => {};
+  }
+  const path = `rpgWorlds/${universeId}/eventCards`;
+  return onSnapshot(
+    query(collection(db, 'rpgWorlds', universeId, 'eventCards'), limit(80)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as RpgEventCardDoc)
+        .sort((a, b) => {
+          const at = a.updatedAt?.toMillis?.() ?? a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.updatedAt?.toMillis?.() ?? b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onCards(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertRpgEventCard(
+  universeId: RpgUniverse,
+  payload: {
+    id?: string;
+    title: string;
+    category: EventCardCategory;
+    description: string;
+    color: string;
+    existingCreatedByUid?: string;
+    existingCreatedAt?: Timestamp;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode gerenciar o baralho de eventos.');
+  }
+  const cardId = sanitizeRemoteId(
+    payload.id || `card_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const title = payload.title.trim().slice(0, 80);
+  if (!title) throw new Error('Informe o título da carta.');
+  const validCategories: EventCardCategory[] = ['weather', 'combat', 'mystery', 'reward', 'twist'];
+  const category = validCategories.includes(payload.category) ? payload.category : 'twist';
+  const cleanColor = safeHexColorOptional(payload.color) || '#f59e0b';
+  const path = `rpgWorlds/${universeId}/eventCards/${cardId}`;
+  try {
+    await setDoc(doc(db, 'rpgWorlds', universeId, 'eventCards', cardId), {
+      id: cardId,
+      universeId,
+      title,
+      category,
+      description: payload.description.trim().slice(0, 320),
+      color: cleanColor,
+      createdByUid: payload.existingCreatedByUid || user.uid,
+      createdAt: payload.existingCreatedAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return cardId;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar a carta.');
+    }
+  }
+  return cardId;
+}
+
+export async function deleteRpgEventCard(universeId: RpgUniverse, cardId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode excluir cartas.');
+  }
+  const safeId = sanitizeRemoteId(cardId);
+  const path = `rpgWorlds/${universeId}/eventCards/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'rpgWorlds', universeId, 'eventCards', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function triggerPartyEventCard(
+  partyId: string,
+  card: {
+    title: string;
+    category: EventCardCategory;
+    description: string;
+    color: string;
+  },
+  currentSeq?: number,
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode sortear cartas ao vivo.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const path = `parties/${safePartyId}`;
+  try {
+    const nextSeq = await runTransaction(db, async (tx) => {
+      const partyRef = doc(db, 'parties', safePartyId);
+      const snap = await tx.get(partyRef);
+      if (!snap.exists()) {
+        throw new Error('Mesa ao vivo não encontrada.');
+      }
+      const existingSeq =
+        typeof snap.data()?.liveEventCardSeq === 'number'
+          ? snap.data().liveEventCardSeq
+          : currentSeq || 0;
+      const computed = Math.min(1000000, Math.max(1, existingSeq + 1));
+      tx.update(partyRef, {
+        liveEventCardSeq: computed,
+        liveEventCardTitle: card.title.trim().slice(0, 80) || 'Evento Inesperado',
+        liveEventCardCategory: card.category || 'twist',
+        liveEventCardDesc: card.description.trim().slice(0, 320),
+        liveEventCardColor: safeHexColorOptional(card.color) || '#f59e0b',
+        updatedAt: serverTimestamp(),
+      });
+      return computed;
+    });
+    return nextSeq;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível revelar a carta na mesa.');
+    }
+    throw error;
+  }
+}
+
+// ============================================================================
+// 3) Linha do Tempo Automática da Sessão (Timeline)
+// ============================================================================
+
+export interface PartyTimelineEntryDoc {
+  id: string;
+  partyId: string;
+  category: TimelineCategory;
+  title: string;
+  detail: string;
+  actorName: string;
+  actorUid: string;
+  accentColor: string;
+  createdAt?: Timestamp;
+}
+
+export function subscribeToPartyTimeline(
+  partyId: string | null,
+  enabled: boolean,
+  onEntries: (entries: PartyTimelineEntryDoc[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!partyId || !enabled) {
+    onEntries([]);
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const path = `parties/${safePartyId}/timeline`;
+  const q = query(
+    collection(db, 'parties', safePartyId, 'timeline'),
+    orderBy('createdAt', 'desc'),
+    limit(60),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onEntries(snap.docs.map((d) => d.data() as PartyTimelineEntryDoc));
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function addPartyTimelineEntry(
+  partyId: string,
+  payload: {
+    category: TimelineCategory;
+    title: string;
+    detail: string;
+    actorName?: string;
+    accentColor?: string;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId) return;
+  const safePartyId = sanitizeRemoteId(partyId);
+  const entryId = sanitizeRemoteId(
+    `tl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const validCategories: TimelineCategory[] = ['dice', 'quest', 'event', 'trade', 'status', 'social'];
+  const category = validCategories.includes(payload.category) ? payload.category : 'event';
+  const title = payload.title.trim().slice(0, 80);
+  if (!title) return;
+  const actorName =
+    (payload.actorName || user.displayName || user.email?.split('@')[0] || 'Jogador')
+      .trim()
+      .slice(0, 80) || 'Jogador';
+  const accentColor = safeHexColorOptional(payload.accentColor || '') || '';
+  const path = `parties/${safePartyId}/timeline/${entryId}`;
+  try {
+    await setDoc(doc(db, 'parties', safePartyId, 'timeline', entryId), {
+      id: entryId,
+      partyId: safePartyId,
+      category,
+      title,
+      detail: payload.detail.trim().slice(0, 240),
+      actorName,
+      actorUid: user.uid,
+      accentColor,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    // Timeline logging is non-blocking auxiliary telemetry; swallow transient rule skips quietly
+    console.warn('Timeline entry skipped:', path, error);
+  }
+}
+
+export async function clearPartyTimeline(partyId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId) return;
+  const safePartyId = sanitizeRemoteId(partyId);
+  const snap = await getDocs(query(collection(db, 'parties', safePartyId, 'timeline'), limit(60)));
+  if (snap.empty) return;
+  const batch = writeBatch(db);
+  snap.docs.forEach((d) => batch.delete(d.ref));
+  await batch.commit();
+}
+
+// ============================================================================
+// 4) Baú do Grupo & Trocas entre Jogadores (Atomic Vault + Trade Offers)
+// ============================================================================
+
+export interface PartyVaultConfigDoc {
+  goldBalance: number;
+  lastActorUid: string;
+  lastActorName: string;
+  lastTxCharId: string;
+  updatedAt?: Timestamp;
+}
+
+export interface PartyVaultItemDoc {
+  id: string;
+  partyId: string;
+  name: string;
+  quantity: number;
+  weight: number;
+  description: string;
+  addedByUid: string;
+  addedByName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type TradeOfferStatus = 'pending' | 'accepted' | 'declined' | 'cancelled';
+
+export interface PartyTradeOfferDoc {
+  id: string;
+  partyId: string;
+  fromUid: string;
+  fromCharId: string;
+  fromName: string;
+  toUid: string;
+  toCharId: string;
+  toName: string;
+  offerMoney: number;
+  itemName: string;
+  itemQty: number;
+  itemDesc: string;
+  status: TradeOfferStatus;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function subscribeToPartyVaultConfig(
+  partyId: string | null,
+  enabled: boolean,
+  onConfig: (cfg: PartyVaultConfigDoc) => void,
+) {
+  if (!partyId || !enabled) {
+    onConfig({ goldBalance: 0, lastActorUid: '', lastActorName: '', lastTxCharId: '' });
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  return onSnapshot(
+    doc(db, 'parties', safePartyId, 'vaultConfig', 'main'),
+    (snap) => {
+      if (!snap.exists()) {
+        onConfig({ goldBalance: 0, lastActorUid: '', lastActorName: '', lastTxCharId: '' });
+        return;
+      }
+      const d = snap.data() as Partial<PartyVaultConfigDoc>;
+      onConfig({
+        goldBalance: typeof d.goldBalance === 'number' ? Math.max(0, Math.round(d.goldBalance)) : 0,
+        lastActorUid: typeof d.lastActorUid === 'string' ? d.lastActorUid : '',
+        lastActorName: typeof d.lastActorName === 'string' ? d.lastActorName : '',
+        lastTxCharId: typeof d.lastTxCharId === 'string' ? d.lastTxCharId : '',
+        updatedAt: d.updatedAt,
+      });
+    },
+    () => {
+      onConfig({ goldBalance: 0, lastActorUid: '', lastActorName: '', lastTxCharId: '' });
+    },
+  );
+}
+
+export function subscribeToPartyVaultItems(
+  partyId: string | null,
+  enabled: boolean,
+  onItems: (items: PartyVaultItemDoc[]) => void,
+) {
+  if (!partyId || !enabled) {
+    onItems([]);
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  return onSnapshot(
+    query(collection(db, 'parties', safePartyId, 'vaultItems'), limit(80)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as PartyVaultItemDoc)
+        .sort((a, b) => a.name.localeCompare(b.name));
+      onItems(list);
+    },
+    () => onItems([]),
+  );
+}
+
+export function subscribeToPartyTradeOffers(
+  partyId: string | null,
+  currentUid: string | null,
+  isPartyAdmin: boolean,
+  enabled: boolean,
+  onTrades: (trades: PartyTradeOfferDoc[]) => void,
+) {
+  if (!partyId || !currentUid || !enabled) {
+    onTrades([]);
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  if (isPartyAdmin) {
+    return onSnapshot(
+      query(collection(db, 'parties', safePartyId, 'tradeOffers'), limit(60)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as PartyTradeOfferDoc)
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        onTrades(list);
+      },
+      () => onTrades([]),
+    );
+  }
+  // Merge incoming and outgoing offers for regular participants to satisfy Firestore security rules list query
+  let incomingList: PartyTradeOfferDoc[] = [];
+  let outgoingList: PartyTradeOfferDoc[] = [];
+  const emit = () => {
+    const merged = new Map<string, PartyTradeOfferDoc>();
+    incomingList.forEach((t) => merged.set(t.id, t));
+    outgoingList.forEach((t) => merged.set(t.id, t));
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0),
+    );
+    onTrades(sorted);
+  };
+  const unsubIn = onSnapshot(
+    query(
+      collection(db, 'parties', safePartyId, 'tradeOffers'),
+      where('toUid', '==', currentUid),
+      limit(30),
+    ),
+    (snap) => {
+      incomingList = snap.docs.map((d) => d.data() as PartyTradeOfferDoc);
+      emit();
+    },
+    () => {},
+  );
+  const unsubOut = onSnapshot(
+    query(
+      collection(db, 'parties', safePartyId, 'tradeOffers'),
+      where('fromUid', '==', currentUid),
+      limit(30),
+    ),
+    (snap) => {
+      outgoingList = snap.docs.map((d) => d.data() as PartyTradeOfferDoc);
+      emit();
+    },
+    () => {},
+  );
+  return () => {
+    unsubIn();
+    unsubOut();
+  };
+}
+
+export async function depositVaultGold(
+  partyId: string,
+  charId: string,
+  amount: number,
+  actorName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para usar o Baú do Grupo.');
+  const cleanAmount = Math.round(amount);
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Informe uma quantia válida maior que zero.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const charRef = doc(db, 'parties', safePartyId, 'characters', safeCharId);
+  const vaultRef = doc(db, 'parties', safePartyId, 'vaultConfig', 'main');
+  try {
+    await runTransaction(db, async (tx) => {
+      const [charSnap, vaultSnap] = await Promise.all([tx.get(charRef), tx.get(vaultRef)]);
+      if (!charSnap.exists()) throw new Error('Ficha do personagem não encontrada no Lobby.');
+      const cData = charSnap.data() as LiveLobbyCharacter;
+      const currentMoney = cData.money ?? 0;
+      if (currentMoney < cleanAmount) {
+        throw new Error('Ouro insuficiente na carteira do personagem.');
+      }
+      const prevGold = vaultSnap.exists()
+        ? Math.max(0, Number(vaultSnap.data()?.goldBalance ?? 0))
+        : 0;
+      tx.update(charRef, {
+        money: currentMoney - cleanAmount,
+        lastTxId: 'vault',
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(vaultRef, {
+        goldBalance: Math.min(9999999, prevGold + cleanAmount),
+        lastActorUid: user.uid,
+        lastActorName: actorName.trim().slice(0, 80) || 'Jogador',
+        lastTxCharId: safeCharId,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível depositar no Baú do Grupo.');
+  }
+}
+
+export async function withdrawVaultGold(
+  partyId: string,
+  charId: string,
+  amount: number,
+  actorName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para retirar do Baú do Grupo.');
+  const cleanAmount = Math.round(amount);
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+    throw new Error('Informe uma quantia válida maior que zero.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const charRef = doc(db, 'parties', safePartyId, 'characters', safeCharId);
+  const vaultRef = doc(db, 'parties', safePartyId, 'vaultConfig', 'main');
+  try {
+    await runTransaction(db, async (tx) => {
+      const [charSnap, vaultSnap] = await Promise.all([tx.get(charRef), tx.get(vaultRef)]);
+      if (!charSnap.exists()) throw new Error('Ficha do personagem não encontrada no Lobby.');
+      if (!vaultSnap.exists()) throw new Error('O Baú do Grupo ainda está vazio.');
+      const prevGold = Math.max(0, Number(vaultSnap.data()?.goldBalance ?? 0));
+      if (prevGold < cleanAmount) {
+        throw new Error('Ouro insuficiente no Baú do Grupo.');
+      }
+      const cData = charSnap.data() as LiveLobbyCharacter;
+      const currentMoney = cData.money ?? 0;
+      tx.update(charRef, {
+        money: Math.min(999999, currentMoney + cleanAmount),
+        lastTxId: 'vault',
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(vaultRef, {
+        goldBalance: prevGold - cleanAmount,
+        lastActorUid: user.uid,
+        lastActorName: actorName.trim().slice(0, 80) || 'Jogador',
+        lastTxCharId: safeCharId,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível retirar do Baú do Grupo.');
+  }
+}
+
+export async function adjustVaultGoldAsGm(
+  partyId: string,
+  newGoldBalance: number,
+  actorName: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode ajustar diretamente o ouro do baú.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const cleanGold = clamp(Math.round(newGoldBalance), 0, 9999999);
+  await setDoc(doc(db, 'parties', safePartyId, 'vaultConfig', 'main'), {
+    goldBalance: cleanGold,
+    lastActorUid: user.uid,
+    lastActorName: actorName.trim().slice(0, 80) || 'Mestre',
+    lastTxCharId: '',
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function depositVaultItem(
+  partyId: string,
+  payload: {
+    name: string;
+    quantity: number;
+    weight?: number;
+    description?: string;
+    addedByName: string;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para guardar itens no Baú.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const name = payload.name.trim().slice(0, 60);
+  if (!name) throw new Error('Informe o nome do item.');
+  const itemId = sanitizeRemoteId(
+    `vitem_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const path = `parties/${safePartyId}/vaultItems/${itemId}`;
+  try {
+    await setDoc(doc(db, 'parties', safePartyId, 'vaultItems', itemId), {
+      id: itemId,
+      partyId: safePartyId,
+      name,
+      quantity: clamp(Math.round(payload.quantity || 1), 1, 999),
+      weight: clampWeight(payload.weight ?? 0),
+      description: (payload.description || '').trim().slice(0, 300),
+      addedByUid: user.uid,
+      addedByName: payload.addedByName.trim().slice(0, 80) || 'Jogador',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível guardar o item no baú.');
+  }
+}
+
+export async function takeVaultItem(
+  partyId: string,
+  item: PartyVaultItemDoc,
+  takeQty: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para pegar itens do Baú.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeItemId = sanitizeRemoteId(item.id);
+  const qty = clamp(Math.round(takeQty || 1), 1, item.quantity);
+  const ref = doc(db, 'parties', safePartyId, 'vaultItems', safeItemId);
+  try {
+    if (qty >= item.quantity) {
+      await deleteDoc(ref);
+    } else {
+      await updateDoc(ref, {
+        quantity: item.quantity - qty,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível retirar o item do baú.');
+  }
+}
+
+export async function createTradeOffer(
+  partyId: string,
+  payload: {
+    fromCharId: string;
+    fromName: string;
+    toUid: string;
+    toCharId: string;
+    toName: string;
+    offerMoney: number;
+    itemName?: string;
+    itemQty?: number;
+    itemDesc?: string;
+  },
+): Promise<string> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para enviar uma proposta de troca.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const tradeId = sanitizeRemoteId(
+    `trade_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+  ).slice(0, 80);
+  const offerMoney = clamp(Math.round(payload.offerMoney || 0), 0, 99999);
+  const itemName = (payload.itemName || '').trim().slice(0, 60);
+  const itemQty = itemName ? clamp(Math.round(payload.itemQty || 1), 1, 999) : 0;
+  if (offerMoney <= 0 && (!itemName || itemQty <= 0)) {
+    throw new Error('Inclua ouro ou um item na troca.');
+  }
+  const path = `parties/${safePartyId}/tradeOffers/${tradeId}`;
+  try {
+    await setDoc(doc(db, 'parties', safePartyId, 'tradeOffers', tradeId), {
+      id: tradeId,
+      partyId: safePartyId,
+      fromUid: user.uid,
+      fromCharId: sanitizeRemoteId(payload.fromCharId),
+      fromName: payload.fromName.trim().slice(0, 60) || 'Remetente',
+      toUid: sanitizeRemoteId(payload.toUid),
+      toCharId: sanitizeRemoteId(payload.toCharId),
+      toName: payload.toName.trim().slice(0, 60) || 'Destinatário',
+      offerMoney,
+      itemName,
+      itemQty,
+      itemDesc: (payload.itemDesc || '').trim().slice(0, 240),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return tradeId;
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível enviar a proposta de troca.');
+  }
+}
+
+export async function acceptTradeOffer(
+  partyId: string,
+  tradeId: string,
+): Promise<PartyTradeOfferDoc> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Faça login para aceitar a troca.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeTradeId = sanitizeRemoteId(tradeId);
+  const tradeRef = doc(db, 'parties', safePartyId, 'tradeOffers', safeTradeId);
+  try {
+    const acceptedTrade = await runTransaction(db, async (tx) => {
+      const tradeSnap = await tx.get(tradeRef);
+      if (!tradeSnap.exists()) throw new Error('Proposta de troca não encontrada.');
+      const tData = tradeSnap.data() as PartyTradeOfferDoc;
+      if (tData.status !== 'pending') {
+        throw new Error('Esta proposta já foi finalizada.');
+      }
+
+      if (tData.offerMoney > 0) {
+        const fromCharRef = doc(db, 'parties', safePartyId, 'characters', tData.fromCharId);
+        const toCharRef = doc(db, 'parties', safePartyId, 'characters', tData.toCharId);
+        const [fromSnap, toSnap] = await Promise.all([tx.get(fromCharRef), tx.get(toCharRef)]);
+        if (!fromSnap.exists() || !toSnap.exists()) {
+          throw new Error('Personagens da troca não estão mais no Lobby.');
+        }
+        const fromMoney = (fromSnap.data() as LiveLobbyCharacter).money ?? 0;
+        const toMoney = (toSnap.data() as LiveLobbyCharacter).money ?? 0;
+        if (fromMoney < tData.offerMoney) {
+          throw new Error(`${tData.fromName} não tem mais $ ${tData.offerMoney} disponível.`);
+        }
+        tx.update(fromCharRef, {
+          money: fromMoney - tData.offerMoney,
+          lastTxId: safeTradeId,
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(toCharRef, {
+          money: Math.min(999999, toMoney + tData.offerMoney),
+          lastTxId: safeTradeId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      tx.update(tradeRef, {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
+      return { ...tData, status: 'accepted' as const };
+    });
+    return acceptedTrade;
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível concluir a troca.');
+  }
+}
+
+export async function declineOrCancelTradeOffer(
+  partyId: string,
+  tradeId: string,
+  nextStatus: 'declined' | 'cancelled',
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeTradeId = sanitizeRemoteId(tradeId);
+  try {
+    await updateDoc(doc(db, 'parties', safePartyId, 'tradeOffers', safeTradeId), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    throw toReadableServiceError(error, 'Não foi possível atualizar a proposta.');
+  }
+}
+
+// ============================================================================
+// 5) Conquistas e Medalhas no Perfil (User Achievements + GM Medals)
+// ============================================================================
+
+export interface UserAchievementDoc {
+  id: string;
+  uid: string;
+  title: string;
+  description: string;
+  category: AchievementCategory;
+  icon: string;
+  color: string;
+  grantedByUid: string;
+  unlockedAt?: Timestamp;
+}
+
+export function subscribeToUserAchievements(
+  uid: string | null,
+  enabled: boolean,
+  onAchievements: (items: UserAchievementDoc[]) => void,
+) {
+  if (!uid || !enabled) {
+    onAchievements([]);
+    return () => {};
+  }
+  const safeUid = sanitizeRemoteId(uid);
+  return onSnapshot(
+    query(collection(db, 'users', safeUid, 'achievements'), limit(60)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as UserAchievementDoc)
+        .sort((a, b) => (b.unlockedAt?.toMillis?.() ?? 0) - (a.unlockedAt?.toMillis?.() ?? 0));
+      onAchievements(list);
+    },
+    () => onAchievements([]),
+  );
+}
+
+const sessionAwardedAchievementsCache = new Set<string>();
+
+export async function unlockStandardAchievement(achievementId: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user) return false;
+  const def = ACHIEVEMENT_BY_ID[achievementId];
+  if (!def || def.category === 'gm') return false;
+  const cacheKey = `${user.uid}::${def.id}`;
+  if (sessionAwardedAchievementsCache.has(cacheKey)) return false;
+  sessionAwardedAchievementsCache.add(cacheKey);
+  const ref = doc(db, 'users', user.uid, 'achievements', def.id);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) return false;
+    await setDoc(ref, {
+      id: def.id,
+      uid: user.uid,
+      title: def.title,
+      description: def.description,
+      category: def.category,
+      icon: def.icon,
+      color: def.color,
+      grantedByUid: user.uid,
+      unlockedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    sessionAwardedAchievementsCache.delete(cacheKey);
+    console.warn('Achievement unlock skipped:', error);
+    return false;
+  }
+}
+
+export async function grantGmAchievement(
+  targetUid: string,
+  payload: {
+    id: string;
+    title: string;
+    description: string;
+    icon: string;
+    color: string;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode conceder medalhas especiais.');
+  }
+  const safeTargetUid = sanitizeRemoteId(targetUid);
+  const safeId = sanitizeRemoteId(payload.id).slice(0, 80);
+  if (!safeTargetUid || !safeId) throw new Error('Jogador inválido.');
+  await setDoc(doc(db, 'users', safeTargetUid, 'achievements', safeId), {
+    id: safeId,
+    uid: safeTargetUid,
+    title: payload.title.trim().slice(0, 60) || 'Medalha do Mestre',
+    description: payload.description.trim().slice(0, 200) || 'Reconhecimento oficial do Mestre.',
+    category: 'gm',
+    icon: payload.icon.trim().slice(0, 32) || 'star',
+    color: safeHexColorOptional(payload.color) || '#c084fc',
+    grantedByUid: user.uid,
+    unlockedAt: serverTimestamp(),
+  });
+}
+
+export async function revokeUserAchievement(targetUid: string, achievementId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode remover medalhas.');
+  }
+  await deleteDoc(
+    doc(db, 'users', sanitizeRemoteId(targetUid), 'achievements', sanitizeRemoteId(achievementId)),
+  );
+}
+
 
 
 

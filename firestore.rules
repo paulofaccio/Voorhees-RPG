@@ -42,6 +42,14 @@ service cloud.firestore {
         && (!('timerSeq' in data) || (data.timerSeq is int && data.timerSeq >= 0 && data.timerSeq <= 1000000));
     }
 
+    function isValidPartyLiveEventCard(data) {
+      return (!('liveEventCardSeq' in data) || (data.liveEventCardSeq is int && data.liveEventCardSeq >= 0 && data.liveEventCardSeq <= 1000000))
+        && (!('liveEventCardTitle' in data) || (data.liveEventCardTitle is string && data.liveEventCardTitle.size() <= 80))
+        && (!('liveEventCardCategory' in data) || (data.liveEventCardCategory is string && data.liveEventCardCategory in ['', 'weather', 'combat', 'mystery', 'reward', 'twist']))
+        && (!('liveEventCardDesc' in data) || (data.liveEventCardDesc is string && data.liveEventCardDesc.size() <= 320))
+        && (!('liveEventCardColor' in data) || (data.liveEventCardColor is string && data.liveEventCardColor.size() <= 7 && data.liveEventCardColor.matches('^(#[0-9a-fA-F]{6})?$')));
+    }
+
     // Validation blueprint: Party dice turn roll (Tier 2a)
     function isValidPartyDiceTurnRoll(data) {
       return data.diceStatus in ['allowed', 'rolled']
@@ -73,7 +81,9 @@ service cloud.firestore {
           'thirstCurrent', 'thirstMax', 'maxWeight', 'notes',
           'createdAt', 'updatedAt'
         ])
-        && data.keys().hasOnly([
+        && data.keys().removeAll([
+          'liveEventCardSeq', 'liveEventCardTitle', 'liveEventCardCategory', 'liveEventCardDesc', 'liveEventCardColor'
+        ]).hasOnly([
           'partyId', 'ownerId', 'ownerName', 'partyName', 'characterName', 'level',
           'themeId', 'customAccent', 'condition', 'possessionLevel',
           'hpCurrent', 'hpMax', 'shield', 'manaCurrent', 'manaMax',
@@ -147,6 +157,7 @@ service cloud.firestore {
         && (!('lobbyClosedSeq' in data) || (data.lobbyClosedSeq is int && data.lobbyClosedSeq >= 0 && data.lobbyClosedSeq <= 1000000))
         && (!('sfxId' in data) || (data.sfxId is string && data.sfxId.size() <= 32))
         && (!('sfxSeq' in data) || (data.sfxSeq is int && data.sfxSeq >= 0 && data.sfxSeq <= 1000000))
+        && isValidPartyLiveEventCard(data)
         && isValidPartyTimer(data)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -342,7 +353,7 @@ service cloud.firestore {
           'avatarType', 'avatarIcon', 'avatarPhotoUrl',
           'assignedPlayerId', 'assignedPlayerName',
           'money', 'fame', 'gangId',
-          'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'sortOrder', 'updatedAt'
+          'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'lastTxId', 'sortOrder', 'updatedAt'
         ])
         && data.id is string && data.id == charId && isValidId(data.id)
         && data.ownerId is string && isValidId(data.ownerId)
@@ -377,6 +388,7 @@ service cloud.firestore {
         && data.lastEventKind is string && data.lastEventKind in ['', 'damage', 'heal', 'shield', 'levelup']
         && data.lastEventDelta is int && data.lastEventDelta >= -9999 && data.lastEventDelta <= 9999
         && data.lastEventSeq is int && data.lastEventSeq >= 0 && data.lastEventSeq <= 1000000
+        && (!('lastTxId' in data) || (data.lastTxId is string && data.lastTxId.size() <= 80 && data.lastTxId.matches('^[a-zA-Z0-9_\\-]*$')))
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 11
         && data.updatedAt is timestamp;
     }
@@ -880,6 +892,169 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+
+    // Validation blueprint: RpgQuest
+    function isValidRpgQuest(data, universeId, questId) {
+      return data.keys().hasAll([
+          'id', 'universeId', 'title', 'description', 'kind', 'status', 'revealed',
+          'rewardMoney', 'rewardFame', 'rewardItemName', 'rewardNote',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'universeId', 'title', 'description', 'kind', 'status', 'revealed',
+          'rewardMoney', 'rewardFame', 'rewardItemName', 'rewardNote',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == questId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.description is string && data.description.size() <= 800
+        && data.kind is string && data.kind in ['main', 'side']
+        && data.status is string && data.status in ['active', 'completed', 'failed']
+        && data.revealed is bool
+        && data.rewardMoney is int && data.rewardMoney >= 0 && data.rewardMoney <= 99999
+        && data.rewardFame is int && data.rewardFame >= 0 && data.rewardFame <= 99999
+        && data.rewardItemName is string && data.rewardItemName.size() <= 60
+        && data.rewardNote is string && data.rewardNote.size() <= 120
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: RpgEventCard
+    function isValidRpgEventCard(data, universeId, cardId) {
+      return data.keys().hasAll([
+          'id', 'universeId', 'title', 'category', 'description', 'color',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'universeId', 'title', 'category', 'description', 'color',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == cardId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.category is string && data.category in ['weather', 'combat', 'mystery', 'reward', 'twist']
+        && data.description is string && data.description.size() <= 320
+        && data.color is string && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyTimelineEntry
+    function isValidPartyTimelineEntry(data, partyId, entryId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'category', 'title', 'detail',
+          'actorName', 'actorUid', 'accentColor', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'category', 'title', 'detail',
+          'actorName', 'actorUid', 'accentColor', 'createdAt'
+        ])
+        && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.category is string && data.category in ['dice', 'quest', 'event', 'trade', 'status', 'social']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.detail is string && data.detail.size() <= 240
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.actorUid is string && isValidId(data.actorUid)
+        && data.accentColor is string && data.accentColor.size() <= 7 && data.accentColor.matches('^(#[0-9a-fA-F]{6})?$')
+        && data.createdAt is timestamp;
+    }
+
+    // Validation blueprint: PartyVaultConfig
+    function isValidPartyVaultConfig(data) {
+      return data.keys().hasAll([
+          'goldBalance', 'lastActorUid', 'lastActorName', 'lastTxCharId', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'goldBalance', 'lastActorUid', 'lastActorName', 'lastTxCharId', 'updatedAt'
+        ])
+        && data.goldBalance is int && data.goldBalance >= 0 && data.goldBalance <= 9999999
+        && data.lastActorUid is string && isValidId(data.lastActorUid)
+        && data.lastActorName is string && data.lastActorName.size() >= 1 && data.lastActorName.size() <= 80
+        && data.lastTxCharId is string && data.lastTxCharId.size() <= 128 && data.lastTxCharId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyVaultItem
+    function isValidPartyVaultItem(data, partyId, itemId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'name', 'quantity', 'weight', 'description',
+          'addedByUid', 'addedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'name', 'quantity', 'weight', 'description',
+          'addedByUid', 'addedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == itemId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 999
+        && data.weight is number && data.weight >= 0 && data.weight <= 999
+        && data.description is string && data.description.size() <= 300
+        && data.addedByUid is string && isValidId(data.addedByUid)
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: PartyTradeOffer
+    function isValidPartyTradeOffer(data, partyId, tradeId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'fromUid', 'fromCharId', 'fromName',
+          'toUid', 'toCharId', 'toName',
+          'offerMoney', 'itemName', 'itemQty', 'itemDesc',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'fromUid', 'fromCharId', 'fromName',
+          'toUid', 'toCharId', 'toName',
+          'offerMoney', 'itemName', 'itemQty', 'itemDesc',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == tradeId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.fromUid is string && isValidId(data.fromUid)
+        && data.fromCharId is string && isValidId(data.fromCharId)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 60
+        && data.toUid is string && isValidId(data.toUid)
+        && data.toCharId is string && isValidId(data.toCharId)
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 60
+        && data.fromUid != data.toUid
+        && data.fromCharId != data.toCharId
+        && data.offerMoney is int && data.offerMoney >= 0 && data.offerMoney <= 99999
+        && data.itemName is string && data.itemName.size() <= 60
+        && data.itemQty is int && data.itemQty >= 0 && data.itemQty <= 999
+        && data.itemDesc is string && data.itemDesc.size() <= 240
+        && (data.offerMoney > 0 || (data.itemName.size() >= 1 && data.itemQty >= 1))
+        && data.status is string && data.status in ['pending', 'accepted', 'declined', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation blueprint: UserAchievement
+    function isValidUserAchievement(data, uid, achievementId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'title', 'description', 'category',
+          'icon', 'color', 'grantedByUid', 'unlockedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'title', 'description', 'category',
+          'icon', 'color', 'grantedByUid', 'unlockedAt'
+        ])
+        && data.id is string && data.id == achievementId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.category is string && data.category in ['cidade', 'rpg', 'social', 'gm']
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 32
+        && data.color is string && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.grantedByUid is string && isValidId(data.grantedByUid)
+        && data.unlockedAt is timestamp;
+    }
+
     // Validation blueprint: CidadeRoom
     function isValidCidadeRoom(data, roomId) {
       return data.keys().hasAll([
@@ -1346,23 +1521,50 @@ service cloud.firestore {
             (isPartyOwner(partyId)
               && (!('gangId' in incoming()) || (incoming().gangId is string && incoming().gangId.size() <= 32 && incoming().gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
               && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
-            || (isValidPartyCharacter(incoming(), charId)
-              && existing().assignedPlayerId == request.auth.uid
+            || (
+              isValidPartyCharacter(incoming(), charId)
               && existing().assignedPlayerId != ''
               && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
               && incoming().id == existing().id
               && incoming().ownerId == existing().ownerId
               && incoming().assignedPlayerId == existing().assignedPlayerId
               && incoming().updatedAt == request.time
-              && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'fame', 'updatedAt'])
-              && incoming().get('money', 0) >= 0
-              && incoming().get('fame', 0) >= 0
               && (
-                (incoming().get('money', 0) < existing().get('money', 0)
-                  && incoming().get('fame', 0) == existing().get('fame', 0))
-                || (incoming().get('fame', 0) < existing().get('fame', 0)
-                  && incoming().get('money', 0) == existing().get('money', 0))
-              ))
+                (existing().assignedPlayerId == request.auth.uid
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'fame', 'updatedAt'])
+                  && incoming().get('money', 0) >= 0
+                  && incoming().get('fame', 0) >= 0
+                  && (
+                    (incoming().get('money', 0) < existing().get('money', 0)
+                      && incoming().get('fame', 0) == existing().get('fame', 0))
+                    || (incoming().get('fame', 0) < existing().get('fame', 0)
+                      && incoming().get('money', 0) == existing().get('money', 0))
+                  ))
+                || (existing().assignedPlayerId == request.auth.uid
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'lastTxId', 'updatedAt'])
+                  && incoming().get('lastTxId', '') == 'vault'
+                  && incoming().get('money', 0) >= 0
+                  && incoming().get('money', 0) != existing().get('money', 0)
+                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/vaultConfig/main).data.lastActorUid == request.auth.uid
+                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/vaultConfig/main).data.lastTxCharId == charId)
+                || (incoming().diff(existing()).affectedKeys().hasOnly(['money', 'lastTxId', 'updatedAt'])
+                  && 'lastTxId' in incoming()
+                  && incoming().lastTxId is string
+                  && incoming().lastTxId.size() >= 1
+                  && incoming().lastTxId != 'vault'
+                  && isValidId(incoming().lastTxId)
+                  && get(/databases/$(database)/documents/parties/$(partyId)/tradeOffers/$(request.resource.data.lastTxId)).data.status == 'pending'
+                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/tradeOffers/$(request.resource.data.lastTxId)).data.status == 'accepted'
+                  && (
+                    get(/databases/$(database)/documents/parties/$(partyId)/tradeOffers/$(request.resource.data.lastTxId)).data.toUid == request.auth.uid
+                    || isPartyOwner(partyId)
+                  )
+                  && (
+                    get(/databases/$(database)/documents/parties/$(partyId)/tradeOffers/$(request.resource.data.lastTxId)).data.fromCharId == charId
+                    || get(/databases/$(database)/documents/parties/$(partyId)/tradeOffers/$(request.resource.data.lastTxId)).data.toCharId == charId
+                  ))
+              )
+            )
           );
 
         allow delete: if isSignedIn()
@@ -1648,6 +1850,215 @@ service cloud.firestore {
           && isValidId(partyId)
           && isValidId(rollId);
       }
+
+      match /timeline/{entryId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(entryId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(entryId)
+          && isValidPartyTimelineEntry(incoming(), partyId, entryId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(entryId)
+          && (isPartyOwner(partyId) || isAdmin());
+      }
+
+      match /vaultConfig/{docId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && docId == 'main'
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && docId == 'main'
+          && isValidPartyVaultConfig(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || (
+              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && incoming().lastActorUid == request.auth.uid
+              && incoming().lastTxCharId != ''
+              && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId))
+              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.assignedPlayerId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.get('lastTxId', '') == 'vault'
+              && incoming().goldBalance ==
+                get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.get('money', 0)
+                - getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.get('money', 0)
+            )
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && docId == 'main'
+          && isValidPartyVaultConfig(incoming())
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || (
+              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && incoming().lastActorUid == request.auth.uid
+              && incoming().lastTxCharId != ''
+              && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId))
+              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.assignedPlayerId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.get('lastTxId', '') == 'vault'
+              && incoming().goldBalance - existing().goldBalance ==
+                get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.get('money', 0)
+                - getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId)).data.get('money', 0)
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && docId == 'main'
+          && (isPartyOwner(partyId) || isAdmin());
+      }
+
+      match /vaultItems/{itemId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && isValidPartyVaultItem(incoming(), partyId, itemId)
+          && incoming().addedByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && isValidPartyVaultItem(incoming(), partyId, itemId)
+          && incoming().id == existing().id
+          && incoming().partyId == existing().partyId
+          && incoming().addedByUid == existing().addedByUid
+          && incoming().addedByName == existing().addedByName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || (
+              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(itemId)
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          );
+      }
+
+      match /tradeOffers/{tradeId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(tradeId)
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || existing().fromUid == request.auth.uid
+            || existing().toUid == request.auth.uid
+          );
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || existing().fromUid == request.auth.uid
+            || existing().toUid == request.auth.uid
+          );
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(tradeId)
+          && isValidPartyTradeOffer(incoming(), partyId, tradeId)
+          && incoming().fromUid == request.auth.uid
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.fromCharId))
+          && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.toCharId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.fromCharId)).data.assignedPlayerId == request.auth.uid
+          )
+          && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.toCharId)).data.assignedPlayerId == incoming().toUid
+          && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.fromCharId)).data.get('money', 0) >= incoming().offerMoney;
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(tradeId)
+          && isValidPartyTradeOffer(incoming(), partyId, tradeId)
+          && existing().status == 'pending'
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && (
+            (incoming().status == 'cancelled' && (existing().fromUid == request.auth.uid || isPartyOwner(partyId) || isAdmin()))
+            || (incoming().status == 'declined' && (existing().toUid == request.auth.uid || isPartyOwner(partyId) || isAdmin()))
+            || (
+              incoming().status == 'accepted'
+              && (existing().toUid == request.auth.uid || isPartyOwner(partyId) || isAdmin())
+              && (
+                existing().offerMoney == 0
+                || (
+                  getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(resource.data.fromCharId)).data.get('money', 0)
+                    == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(resource.data.fromCharId)).data.get('money', 0) - existing().offerMoney
+                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(resource.data.toCharId)).data.get('money', 0)
+                    == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(resource.data.toCharId)).data.get('money', 0) + existing().offerMoney
+                )
+              )
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(tradeId)
+          && (isPartyOwner(partyId) || isAdmin());
+      }
     }
 
     match /users/{uid} {
@@ -1707,6 +2118,37 @@ service cloud.firestore {
         allow delete: if isAdmin()
           && isValidId(uid)
           && isValidId(npcId);
+      }
+
+      match /achievements/{achievementId} {
+        allow get: if isSignedIn()
+          && isValidId(uid)
+          && isValidId(achievementId);
+        allow list: if isSignedIn()
+          && isValidId(uid);
+
+        allow create: if isSignedIn()
+          && isValidId(uid)
+          && isValidId(achievementId)
+          && isValidUserAchievement(incoming(), uid, achievementId)
+          && incoming().grantedByUid == request.auth.uid
+          && incoming().unlockedAt == request.time
+          && (
+            isAdmin()
+            || (uid == request.auth.uid && incoming().category != 'gm')
+          );
+
+        allow update: if isAdmin()
+          && isValidId(uid)
+          && isValidId(achievementId)
+          && isValidUserAchievement(incoming(), uid, achievementId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().unlockedAt == request.time;
+
+        allow delete: if isAdmin()
+          && isValidId(uid)
+          && isValidId(achievementId);
       }
     }
 
@@ -2008,6 +2450,64 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
 
         allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(pinId);
+      }
+
+      match /quests/{questId} {
+        allow get: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && isValidId(questId)
+          && (isAdmin() || existing().revealed == true);
+        allow list: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && (isAdmin() || existing().revealed == true);
+
+        allow create: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(questId)
+          && isValidRpgQuest(incoming(), universeId, questId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(questId)
+          && isValidRpgQuest(incoming(), universeId, questId)
+          && incoming().id == existing().id
+          && incoming().universeId == existing().universeId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(questId);
+      }
+
+      match /eventCards/{cardId} {
+        allow get: if isSignedIn()
+          && universeId in ['escola', 'scream']
+          && isValidId(cardId);
+        allow list: if isSignedIn()
+          && universeId in ['escola', 'scream'];
+
+        allow create: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(cardId)
+          && isValidRpgEventCard(incoming(), universeId, cardId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isAdmin()
+          && universeId in ['escola', 'scream']
+          && isValidId(cardId)
+          && isValidRpgEventCard(incoming(), universeId, cardId)
+          && incoming().id == existing().id
+          && incoming().universeId == existing().universeId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(cardId);
       }
     }
 

@@ -227,6 +227,30 @@
           "type": "integer",
           "description": "Monotonic counter incremented each time GM starts or resets the shared timer."
         },
+        "liveEventCardSeq": {
+          "type": "integer",
+          "description": "Monotonic counter incremented each time GM draws a live random event card."
+        },
+        "liveEventCardTitle": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Title of the active drawn live event card."
+        },
+        "liveEventCardCategory": {
+          "type": "string",
+          "enum": ["", "weather", "combat", "mystery", "reward", "twist"],
+          "description": "Category of the active drawn live event card."
+        },
+        "liveEventCardDesc": {
+          "type": "string",
+          "maxLength": 320,
+          "description": "Narrative effect text of the active drawn live event card."
+        },
+        "liveEventCardColor": {
+          "type": "string",
+          "maxLength": 7,
+          "description": "Hex accent color of the active drawn live event card."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -500,6 +524,11 @@
         },
         "lastEventDelta": { "type": "integer" },
         "lastEventSeq": { "type": "integer" },
+        "lastTxId": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional atomic transaction marker ('vault' or tradeId) for wallet validation."
+        },
         "sortOrder": { "type": "integer" },
         "updatedAt": {
           "type": "string",
@@ -1886,6 +1915,139 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "imageUrl", "sortOrder", "updatedAt"]
+    },
+    "RpgQuest": {
+      "title": "RpgQuest",
+      "description": "Campaign mission or side-quest with status and party rewards.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 800 },
+        "kind": { "type": "string", "enum": ["main", "side"] },
+        "status": { "type": "string", "enum": ["active", "completed", "failed"] },
+        "revealed": { "type": "boolean" },
+        "rewardMoney": { "type": "integer" },
+        "rewardFame": { "type": "integer" },
+        "rewardItemName": { "type": "string", "maxLength": 60 },
+        "rewardNote": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "universeId", "title", "description", "kind", "status", "revealed",
+        "rewardMoney", "rewardFame", "rewardItemName", "rewardNote", "createdByUid", "createdAt", "updatedAt"
+      ]
+    },
+    "RpgEventCard": {
+      "title": "RpgEventCard",
+      "description": "Custom live event card belonging to an RPG universe deck.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["weather", "combat", "mystery", "reward", "twist"] },
+        "description": { "type": "string", "maxLength": 320 },
+        "color": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "universeId", "title", "category", "description", "color", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PartyTimelineEntry": {
+      "title": "PartyTimelineEntry",
+      "description": "Chronological session log entry automatically recording key lobby & campaign moments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["dice", "quest", "event", "trade", "status", "social"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "detail": { "type": "string", "maxLength": 240 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accentColor": { "type": "string", "maxLength": 7 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "partyId", "category", "title", "detail", "actorName", "actorUid", "accentColor", "createdAt"]
+    },
+    "PartyVaultConfig": {
+      "title": "PartyVaultConfig",
+      "description": "Shared party gold vault state and atomic last-transaction metadata.",
+      "type": "object",
+      "properties": {
+        "goldBalance": { "type": "integer" },
+        "lastActorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastActorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastTxCharId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["goldBalance", "lastActorUid", "lastActorName", "lastTxCharId", "updatedAt"]
+    },
+    "PartyVaultItem": {
+      "title": "PartyVaultItem",
+      "description": "Community item stored in the party shared vault.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "quantity": { "type": "integer" },
+        "weight": { "type": "number" },
+        "description": { "type": "string", "maxLength": 300 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "addedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "partyId", "name", "quantity", "weight", "description", "addedByUid", "addedByName", "createdAt", "updatedAt"]
+    },
+    "PartyTradeOffer": {
+      "title": "PartyTradeOffer",
+      "description": "Player-to-player gold and item trade offer resolved atomically.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromCharId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toCharId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "offerMoney": { "type": "integer" },
+        "itemName": { "type": "string", "maxLength": 60 },
+        "itemQty": { "type": "integer" },
+        "itemDesc": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "partyId", "fromUid", "fromCharId", "fromName", "toUid", "toCharId", "toName",
+        "offerMoney", "itemName", "itemQty", "itemDesc", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "UserAchievement": {
+      "title": "UserAchievement",
+      "description": "Unlocked badge or GM medal displayed on a player's profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "type": "string", "enum": ["cidade", "rpg", "social", "gm"] },
+        "icon": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "color": { "type": "string", "maxLength": 7, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "grantedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "unlockedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "title", "description", "category", "icon", "color", "grantedByUid", "unlockedAt"]
     }
   },
   "firestore": {
@@ -1945,9 +2107,29 @@
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Immutable chat messages inside a private or NPC roleplay thread."
     },
+    "/parties/{partyId}/timeline/{entryId}": {
+      "schema": { "$ref": "#/entities/PartyTimelineEntry" },
+      "description": "Chronological session log entries recording dice crits, quests, events, trades, and status moments."
+    },
+    "/parties/{partyId}/vaultConfig/{docId}": {
+      "schema": { "$ref": "#/entities/PartyVaultConfig" },
+      "description": "Shared party gold vault ('main') updated atomically with character balances."
+    },
+    "/parties/{partyId}/vaultItems/{itemId}": {
+      "schema": { "$ref": "#/entities/PartyVaultItem" },
+      "description": "Community items stored in the party shared vault."
+    },
+    "/parties/{partyId}/tradeOffers/{tradeId}": {
+      "schema": { "$ref": "#/entities/PartyTradeOffer" },
+      "description": "Direct player-to-player gold and item trade offers."
+    },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserPresence" },
       "description": "Minimal online presence profile for friend status checks (no PII)."
+    },
+    "/users/{uid}/achievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/UserAchievement" },
+      "description": "Unlocked player achievements and GM special medals."
     },
     "/friendCodes/{code}": {
       "schema": { "$ref": "#/entities/FriendCode" },
@@ -2028,6 +2210,14 @@
     "/rpgWorlds/{universeId}/mapPins/{pinId}": {
       "schema": { "$ref": "#/entities/RpgMapPin" },
       "description": "Interactive map markers belonging to an RPG universe."
+    },
+    "/rpgWorlds/{universeId}/quests/{questId}": {
+      "schema": { "$ref": "#/entities/RpgQuest" },
+      "description": "Campaign missions and side-quests with party rewards per RPG universe."
+    },
+    "/rpgWorlds/{universeId}/eventCards/{cardId}": {
+      "schema": { "$ref": "#/entities/RpgEventCard" },
+      "description": "GM custom live event cards per RPG universe."
     }
   }
 }

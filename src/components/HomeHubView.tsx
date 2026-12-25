@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   ChevronRight,
+  Clock,
   Compass,
   Image as ImageIcon,
   ImagePlus,
@@ -27,6 +28,7 @@ import {
   Type,
   User as UserIcon,
   Users,
+  Vault,
   Volume2,
   VolumeX,
   X,
@@ -91,6 +93,14 @@ interface HomeHubViewProps {
   onOpenMap?: () => void;
   onOpenTurnOrder?: () => void;
   onOpenRecap?: () => void;
+  questsCount?: number;
+  timelineCount?: number;
+  vaultGoldBalance?: number;
+  pendingTradesCount?: number;
+  onOpenQuests?: () => void;
+  onOpenEventDeck?: () => void;
+  onOpenTimeline?: () => void;
+  onOpenVaultTrade?: () => void;
   onBackToPreLobby?: () => void;
   universe?: RpgUniverse;
   screamCounts?: {
@@ -149,6 +159,14 @@ export function HomeHubView({
   onOpenMap,
   onOpenTurnOrder,
   onOpenRecap,
+  questsCount = 0,
+  timelineCount = 0,
+  vaultGoldBalance = 0,
+  pendingTradesCount = 0,
+  onOpenQuests,
+  onOpenEventDeck,
+  onOpenTimeline,
+  onOpenVaultTrade,
   onBackToPreLobby,
   universe = 'escola',
   screamCounts,
@@ -873,8 +891,8 @@ export function HomeHubView({
             </button>
           )}
 
-          {/* 2.3 Ferramentas da Campanha (Mural de Pistas, Mapa, Ordem de Turnos) */}
-          {(onOpenClues || onOpenMap || onOpenTurnOrder) && (
+          {/* 2.3 Ferramentas da Campanha (Mural de Pistas, Mapa, Ordem de Turnos, Missões, Cartas, Linha do Tempo, Baú) */}
+          {(onOpenClues || onOpenMap || onOpenTurnOrder || onOpenQuests || onOpenEventDeck || onOpenTimeline || onOpenVaultTrade) && (
             <section
               aria-label="Ferramentas da Campanha"
               className="theme-card p-5 space-y-3.5"
@@ -891,7 +909,7 @@ export function HomeHubView({
                             Math.min(worldState.turnActiveIndex, worldState.turnEntries.length - 1)
                           ]?.name ?? '—'
                         }`
-                      : 'Pistas compartilhadas, mapa explorável e ordem de turnos da mesa.'}
+                      : 'Pistas, mapa, missões, cartas ao vivo, linha do tempo e economia do grupo.'}
                   </p>
                 </div>
               </div>
@@ -950,6 +968,86 @@ export function HomeHubView({
                     </span>
                     <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
                       {worldState?.turnEntries?.length ?? 0}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenQuests && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenQuests();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Compass className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Missões</span>
+                    </span>
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+                      {questsCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenEventDeck && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenEventDeck();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="h-4 w-4 text-purple-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Cartas de Evento</span>
+                    </span>
+                  </button>
+                )}
+
+                {onOpenTimeline && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenTimeline();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Clock className="h-4 w-4 text-cyan-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Linha do Tempo</span>
+                    </span>
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums">
+                      {timelineCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenVaultTrade && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenVaultTrade();
+                    }}
+                    className="touch-btn theme-btn-ghost sm:col-span-3 flex min-h-[48px] items-center justify-between gap-2 px-3.5 text-xs sm:text-sm font-bold"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Vault className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Baú do Grupo & Trocas Diretas</span>
+                    </span>
+                    <span className="flex items-center gap-2 shrink-0">
+                      {pendingTradesCount > 0 && (
+                        <span className="rounded-md bg-emerald-500 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-black tabular-nums">
+                          {pendingTradesCount} nova{pendingTradesCount === 1 ? '' : 's'}
+                        </span>
+                      )}
+                      <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-[11px] text-amber-200 tabular-nums">
+                        $ {vaultGoldBalance}
+                      </span>
                     </span>
                   </button>
                 )}

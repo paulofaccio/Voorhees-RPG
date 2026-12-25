@@ -13,18 +13,22 @@ import {
 } from 'lucide-react';
 import {
   FriendRequestDoc,
+  UserAchievementDoc,
   UserPresenceProfile,
   getFriendCodeForUid,
   safeHexColorOptional,
   safeProfilePhotoUrl,
   subscribeToFriendProfile,
+  subscribeToUserAchievements,
 } from '../services/partyService';
+import { AchievementsShowcase } from './AchievementsShowcase';
 
 interface PlayerProfileModalProps {
   open: boolean;
   targetUid: string | null;
   fallbackName: string;
   currentUserId: string | null;
+  isGlobalAdmin?: boolean;
   friendRequests: FriendRequestDoc[];
   onSendFriendRequestByUid: (targetUid: string, targetName: string) => Promise<void>;
   onAcceptFriendRequest: (req: FriendRequestDoc) => Promise<void>;
@@ -32,6 +36,7 @@ interface PlayerProfileModalProps {
   onStartChatWithFriend?: (uid: string, name: string) => void;
   onOpenMyProfile?: () => void;
   onSignIn?: () => void;
+  onNotify?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -47,6 +52,7 @@ export function PlayerProfileModal({
   targetUid,
   fallbackName,
   currentUserId,
+  isGlobalAdmin = false,
   friendRequests,
   onSendFriendRequestByUid,
   onAcceptFriendRequest,
@@ -54,9 +60,11 @@ export function PlayerProfileModal({
   onStartChatWithFriend,
   onOpenMyProfile,
   onSignIn,
+  onNotify,
   onClose,
 }: PlayerProfileModalProps) {
   const [profile, setProfile] = useState<UserPresenceProfile | null>(null);
+  const [achievements, setAchievements] = useState<UserAchievementDoc[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,16 +72,21 @@ export function PlayerProfileModal({
   useEffect(() => {
     if (!open || !targetUid || !currentUserId) {
       setProfile(null);
+      setAchievements([]);
       setLoading(false);
       return;
     }
     setError(null);
     setLoading(true);
-    const unsub = subscribeToFriendProfile(targetUid, (next) => {
+    const unsubProfile = subscribeToFriendProfile(targetUid, (next) => {
       setProfile(next);
       setLoading(false);
     });
-    return () => unsub();
+    const unsubAchievements = subscribeToUserAchievements(targetUid, true, setAchievements);
+    return () => {
+      unsubProfile();
+      unsubAchievements();
+    };
   }, [open, targetUid, currentUserId]);
 
   useEffect(() => {
@@ -280,6 +293,17 @@ export function PlayerProfileModal({
               </>
             )}
           </div>
+
+          {currentUserId && (
+            <div className="mt-3">
+              <AchievementsShowcase
+                targetUid={targetUid}
+                achievements={achievements}
+                isGlobalAdmin={isGlobalAdmin}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
           {error && (
             <div className="mt-3 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200">

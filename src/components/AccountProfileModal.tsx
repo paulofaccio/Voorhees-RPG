@@ -25,13 +25,16 @@ import {
   updateAuthDisplayName,
 } from '../firebase';
 import {
+  UserAchievementDoc,
   UserPresenceProfile,
   getFriendCodeForUid,
   safeHexColorOptional,
   safeProfilePhotoUrl,
+  subscribeToUserAchievements,
   upsertMyPresence,
 } from '../services/partyService';
 import { GAME_GALLERY, compressImageFile } from './IconLibrary';
+import { AchievementsShowcase } from './AchievementsShowcase';
 
 interface AccountProfileModalProps {
   open: boolean;
@@ -133,6 +136,15 @@ export function AccountProfileModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [achievements, setAchievements] = useState<UserAchievementDoc[]>([]);
+
+  useEffect(() => {
+    if (!open || !user) {
+      setAchievements([]);
+      return;
+    }
+    return subscribeToUserAchievements(user.uid, true, setAchievements);
+  }, [open, user]);
 
   useEffect(() => {
     if (!open) return;
@@ -1067,6 +1079,15 @@ export function AccountProfileModal({
                   }}
                 />
               </div>
+
+              {user && (
+                <AchievementsShowcase
+                  targetUid={user.uid}
+                  achievements={achievements}
+                  isGlobalAdmin={isGlobalAdmin}
+                  onNotify={onNotify}
+                />
+              )}
 
               <div className="flex items-center justify-between gap-2 pt-1">
                 <button

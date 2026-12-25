@@ -83,9 +83,15 @@ import {
   PartyChatDoc,
   PartyNotificationDoc,
   PartyPurchasedSkillDoc,
+  PartyTimelineEntryDoc,
+  PartyTradeOfferDoc,
+  PartyVaultConfigDoc,
+  PartyVaultItemDoc,
   PreLobbySlideDoc,
   RpgClueDoc,
+  RpgEventCardDoc,
   RpgMapPinDoc,
+  RpgQuestDoc,
   RpgUniverse,
   RpgWorldStateDoc,
   SKILL_CHECK_SPEED_META,
@@ -155,20 +161,28 @@ import {
   subscribeToPartyChats,
   subscribeToPartyNotifications,
   subscribeToPartyPurchasedSkills,
+  subscribeToPartyTimeline,
+  subscribeToPartyTradeOffers,
+  subscribeToPartyVaultConfig,
+  subscribeToPartyVaultItems,
   subscribeToPartyViewers,
   subscribeToPreLobbySlides,
   subscribeToRpgClues,
+  subscribeToRpgEventCards,
   subscribeToRpgMapPins,
+  subscribeToRpgQuests,
   subscribeToRpgWorldState,
   subscribeToScreamCatalog,
   subscribeToSkillCheckConfig,
   subscribeToSkillCheckResults,
   subscribeToTugDuel,
   subscribeToUserNpcRelationships,
+  addPartyTimelineEntry,
   syncPartyScalars,
   triggerLiveSkillCheck,
   triggerLiveTugDuel,
   triggerLobbySfx,
+  unlockStandardAchievement,
   updateHomeConfig,
   updateLobbyAmbient,
   updateLobbyCharacterEconomy,
@@ -182,6 +196,8 @@ import {
   upsertRemoteLobbyCharacter,
   upsertRemoteSpell,
 } from './services/partyService';
+import { subscribeToCidadeRanking } from './services/cidadeDormeService';
+import { EventCardCategory } from './data/campaignSystemsCatalog';
 import {
   ALL_PURCHASABLE_SKILLS_BY_ID,
   RPG_GANGS_BY_ID,
@@ -255,6 +271,14 @@ import { CampaignCluesModal } from './components/CampaignCluesModal';
 import { CampaignMapModal } from './components/CampaignMapModal';
 import { TurnOrderModal } from './components/TurnOrderModal';
 import { CampaignRecapModal } from './components/CampaignRecapModal';
+import { CampaignQuestsModal } from './components/CampaignQuestsModal';
+import { PartyTimelineModal } from './components/PartyTimelineModal';
+import { EventDeckModal } from './components/EventDeckModal';
+import { PartyVaultTradeModal } from './components/PartyVaultTradeModal';
+import {
+  ActiveLiveEventCard,
+  LiveEventCardOverlay,
+} from './components/LiveEventCardOverlay';
 import {
   ActiveSkillCheckInstance,
   SkillCheckOverlay,
@@ -831,11 +855,31 @@ export default function App() {
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [turnOrderModalOpen, setTurnOrderModalOpen] = useState(false);
   const [recapModalOpen, setRecapModalOpen] = useState(false);
+  const [questsModalOpen, setQuestsModalOpen] = useState(false);
+  const [eventDeckModalOpen, setEventDeckModalOpen] = useState(false);
+  const [timelineModalOpen, setTimelineModalOpen] = useState(false);
+  const [vaultTradeModalOpen, setVaultTradeModalOpen] = useState(false);
   const [worldState, setWorldState] = useState<RpgWorldStateDoc>(() =>
     createDefaultRpgWorldState('escola'),
   );
   const [rpgClues, setRpgClues] = useState<RpgClueDoc[]>([]);
   const [rpgMapPins, setRpgMapPins] = useState<RpgMapPinDoc[]>([]);
+  const [rpgQuests, setRpgQuests] = useState<RpgQuestDoc[]>([]);
+  const [rpgEventCards, setRpgEventCards] = useState<RpgEventCardDoc[]>([]);
+  const [partyTimeline, setPartyTimeline] = useState<PartyTimelineEntryDoc[]>([]);
+  const [vaultConfig, setVaultConfig] = useState<PartyVaultConfigDoc>({
+    goldBalance: 0,
+    lastActorUid: '',
+    lastActorName: '',
+    lastTxCharId: '',
+  });
+  const [vaultItems, setVaultItems] = useState<PartyVaultItemDoc[]>([]);
+  const [tradeOffers, setTradeOffers] = useState<PartyTradeOfferDoc[]>([]);
+  const [activeLiveEventCard, setActiveLiveEventCard] =
+    useState<ActiveLiveEventCard | null>(null);
+  const prevEventCardBaselineRef = useRef<{ partyId: string; seq: number } | null>(
+    null,
+  );
   const [myNpcRelationships, setMyNpcRelationships] = useState<
     Record<string, NpcRelationshipDoc>
   >({});
@@ -1246,6 +1290,40 @@ export default function App() {
     prevSfxBaselineRef.current = { partyId, seq };
   }, [liveAudioParty?.partyId, liveAudioParty?.sfxSeq, liveAudioParty?.sfxId]);
 
+  // Live Event Card overlay reveal (guards against replay on first connect / refresh)
+  useEffect(() => {
+    const partyId = liveAudioParty?.partyId ?? '';
+    const seq = liveAudioParty?.liveEventCardSeq ?? 0;
+    const title = liveAudioParty?.liveEventCardTitle ?? '';
+    if (!partyId) {
+      prevEventCardBaselineRef.current = null;
+      return;
+    }
+    const prev = prevEventCardBaselineRef.current;
+    if (!prev || prev.partyId !== partyId) {
+      prevEventCardBaselineRef.current = { partyId, seq };
+      return;
+    }
+    if (seq > prev.seq && title) {
+      soundEngine.playCue('levelup');
+      setActiveLiveEventCard({
+        seq,
+        title,
+        category: (liveAudioParty?.liveEventCardCategory || 'twist') as EventCardCategory,
+        description: liveAudioParty?.liveEventCardDesc ?? '',
+        color: liveAudioParty?.liveEventCardColor || '#f59e0b',
+      });
+    }
+    prevEventCardBaselineRef.current = { partyId, seq };
+  }, [
+    liveAudioParty?.partyId,
+    liveAudioParty?.liveEventCardSeq,
+    liveAudioParty?.liveEventCardTitle,
+    liveAudioParty?.liveEventCardCategory,
+    liveAudioParty?.liveEventCardDesc,
+    liveAudioParty?.liveEventCardColor,
+  ]);
+
   useEffect(() => {
     return () => {
       soundEngine.stopAllLoops();
@@ -1337,12 +1415,14 @@ export default function App() {
         : 'escola'
       : activeUniverse;
 
-  // Subscribe to Universe Campaign Tools (Clues, Interactive Map, Turn Order, Recap)
+  // Subscribe to Universe Campaign Tools (Clues, Interactive Map, Turn Order, Recap, Quests, Event Cards)
   useEffect(() => {
     if (!authReady || !user) {
       setWorldState(createDefaultRpgWorldState(currentCampaignUniverse));
       setRpgClues([]);
       setRpgMapPins([]);
+      setRpgQuests([]);
+      setRpgEventCards([]);
       return;
     }
     setWorldState(createDefaultRpgWorldState(currentCampaignUniverse));
@@ -1363,12 +1443,99 @@ export default function App() {
       true,
       setRpgMapPins,
     );
+    const unsubQuests = subscribeToRpgQuests(
+      currentCampaignUniverse,
+      isGlobalAdmin,
+      true,
+      setRpgQuests,
+    );
+    const unsubEventCards = subscribeToRpgEventCards(
+      currentCampaignUniverse,
+      true,
+      setRpgEventCards,
+    );
     return () => {
       unsubWorld();
       unsubClues();
       unsubPins();
+      unsubQuests();
+      unsubEventCards();
     };
   }, [authReady, user, currentCampaignUniverse, isGlobalAdmin]);
+
+  const effectiveCampaignPartyId = isLiveViewerMode
+    ? effectiveWatchPartyId
+    : confirmedOwnedPartyId;
+
+  // Subscribe to Party Timeline, Shared Vault & Player Trade Offers
+  useEffect(() => {
+    if (!authReady || !user || !effectiveCampaignPartyId) {
+      setPartyTimeline([]);
+      setVaultConfig({
+        goldBalance: 0,
+        lastActorUid: '',
+        lastActorName: '',
+        lastTxCharId: '',
+      });
+      setVaultItems([]);
+      setTradeOffers([]);
+      return;
+    }
+    const unsubTimeline = subscribeToPartyTimeline(
+      effectiveCampaignPartyId,
+      true,
+      setPartyTimeline,
+    );
+    const unsubVaultCfg = subscribeToPartyVaultConfig(
+      effectiveCampaignPartyId,
+      true,
+      setVaultConfig,
+    );
+    const unsubVaultItems = subscribeToPartyVaultItems(
+      effectiveCampaignPartyId,
+      true,
+      setVaultItems,
+    );
+    const unsubTrades = subscribeToPartyTradeOffers(
+      effectiveCampaignPartyId,
+      user.uid,
+      isGlobalAdmin,
+      true,
+      setTradeOffers,
+    );
+    return () => {
+      unsubTimeline();
+      unsubVaultCfg();
+      unsubVaultItems();
+      unsubTrades();
+    };
+  }, [authReady, user, effectiveCampaignPartyId, isGlobalAdmin]);
+
+  // Sync Cidade Dorme ranking milestones into Profile Achievements automatically
+  useEffect(() => {
+    if (!authReady || !user?.uid) return;
+    return subscribeToCidadeRanking((entries) => {
+      const myEntry = entries.find((e) => e.uid === user.uid);
+      if (!myEntry) return;
+      if (myEntry.wins >= 1) void unlockStandardAchievement('cidade_first_win');
+      if (myEntry.wins >= 5) void unlockStandardAchievement('cidade_5_wins');
+      if (myEntry.gamesPlayed >= 10) void unlockStandardAchievement('cidade_10_games');
+    });
+  }, [authReady, user?.uid]);
+
+  // Sync completed campaign quest milestones for players participating in the party
+  useEffect(() => {
+    if (!authReady || !user?.uid || rpgQuests.length === 0) return;
+    const hasCharInParty =
+      isGlobalAdmin ||
+      watchedCharacters.some((c) => c.assignedPlayerId === user.uid);
+    if (!hasCharInParty) return;
+    const completedVisibleCount = rpgQuests.filter(
+      (q) => q.status === 'completed' && q.revealed,
+    ).length;
+    if (completedVisibleCount >= 1) void unlockStandardAchievement('rpg_quest_first');
+    if (completedVisibleCount >= 3) void unlockStandardAchievement('rpg_quest_3');
+  }, [authReady, user?.uid, isGlobalAdmin, rpgQuests, watchedCharacters]);
 
   // Track non-admin player's NPC relationship updates & discreet notification badge
   useEffect(() => {
@@ -3022,11 +3189,140 @@ export default function App() {
     await updateHomeConfig({ [field]: coverDataUrl });
   };
 
-  const campaignPartyCharacters = (
-    isLiveViewerMode
-      ? watchedCharacters
-      : roster.map((r) => ({ id: r.id, name: r.character.name }))
-  ).map((c) => ({ id: c.id, name: c.name }));
+  const campaignLobbyCharacters: LiveLobbyCharacter[] = isLiveViewerMode
+    ? watchedCharacters
+    : ownerRemoteChars.length > 0
+      ? ownerRemoteChars
+      : roster.map((entry, idx) => ({
+          id: entry.id,
+          ownerId: user?.uid ?? 'owner',
+          name: entry.character.name,
+          level: entry.character.level ?? 1,
+          condition: entry.character.condition,
+          possessionLevel: entry.character.possessionLevel,
+          hpCurrent: entry.character.hp.current,
+          hpMax: entry.character.hp.max,
+          shield: entry.character.shield ?? 0,
+          manaCurrent: entry.character.mana.current,
+          manaMax: entry.character.mana.max,
+          showMana: entry.character.enabledStats?.mana !== false,
+          staminaCurrent: entry.character.stamina.current,
+          staminaMax: entry.character.stamina.max,
+          hungerCurrent: entry.character.hunger.current,
+          hungerMax: entry.character.hunger.max,
+          showHunger: entry.character.enabledStats?.hunger !== false,
+          thirstCurrent: entry.character.thirst.current,
+          thirstMax: entry.character.thirst.max,
+          showThirst: entry.character.enabledStats?.thirst !== false,
+          avatarType: entry.character.avatar?.visualType ?? 'icon',
+          avatarIcon: entry.character.avatar?.icon ?? 'crown',
+          avatarPhotoUrl: entry.character.avatar?.photoDataUrl ?? '',
+          assignedPlayerId: entry.assignedPlayerId,
+          assignedPlayerName: entry.assignedPlayerName,
+          money: entry.character.money ?? 0,
+          fame: entry.character.fame ?? 0,
+          lastEventKind: entry.lastEventKind,
+          lastEventDelta: entry.lastEventDelta,
+          lastEventSeq: entry.lastEventSeq,
+          sortOrder: idx,
+        }));
+
+  const campaignPartyCharacters = campaignLobbyCharacters.map((c) => ({
+    id: c.id,
+    name: c.name,
+  }));
+
+  const campaignAccentColor =
+    currentCampaignUniverse === 'scream' ? '#ef4444' : '#f59e0b';
+
+  const activeCampaignPartyName =
+    liveAudioParty?.partyName ||
+    groupName.trim() ||
+    (currentCampaignUniverse === 'scream' ? 'Mesa Scream' : 'Mesa da Campanha');
+
+  const pendingIncomingTradesCount = user?.uid
+    ? tradeOffers.filter((t) => t.status === 'pending' && t.toUid === user.uid)
+        .length
+    : 0;
+
+  const activeQuestsVisibleCount = rpgQuests.filter(
+    (q) => q.status === 'active' && (isGlobalAdmin || q.revealed),
+  ).length;
+
+  const handleReceiveVaultOrTradeItem = (incoming: {
+    name: string;
+    quantity: number;
+    weight: number;
+    description: string;
+  }) => {
+    const cleanName = incoming.name.trim();
+    const cleanQty = Math.max(1, Math.round(incoming.quantity || 1));
+    if (!cleanName) return;
+    setCharacter((prev) => {
+      const existing = prev.inventory.items.find(
+        (it) => it.name.trim().toLowerCase() === cleanName.toLowerCase(),
+      );
+      if (existing) {
+        return {
+          ...prev,
+          inventory: {
+            ...prev.inventory,
+            items: prev.inventory.items.map((it) =>
+              it.id === existing.id
+                ? { ...it, quantity: clamp(it.quantity + cleanQty, 1, 999) }
+                : it,
+            ),
+          },
+        };
+      }
+      const created: InventoryItem = {
+        id: createLocalId('item'),
+        name: cleanName,
+        quantity: clamp(cleanQty, 1, 999),
+        weight: clampWeight(incoming.weight || 0),
+        description: incoming.description || '',
+        visualType: 'icon',
+        icon: 'backpack',
+        photoDataUrl: null,
+      };
+      return {
+        ...prev,
+        inventory: {
+          ...prev.inventory,
+          items: [...prev.inventory.items, created],
+        },
+      };
+    });
+  };
+
+  const handleRemoveVaultItemQty = (itemName: string, qty: number) => {
+    const cleanName = itemName.trim().toLowerCase();
+    const cleanQty = Math.max(1, Math.round(qty || 1));
+    if (!cleanName) return;
+    setCharacter((prev) => {
+      let remaining = cleanQty;
+      const nextItems: InventoryItem[] = [];
+      for (const it of prev.inventory.items) {
+        if (remaining > 0 && it.name.trim().toLowerCase() === cleanName) {
+          if (it.quantity > remaining) {
+            nextItems.push({ ...it, quantity: it.quantity - remaining });
+            remaining = 0;
+          } else {
+            remaining -= it.quantity;
+          }
+        } else {
+          nextItems.push(it);
+        }
+      }
+      return {
+        ...prev,
+        inventory: {
+          ...prev.inventory,
+          items: nextItems,
+        },
+      };
+    });
+  };
 
   const campaignModalsEl = (
     <>
@@ -3064,6 +3360,94 @@ export default function App() {
         onClose={() => setRecapModalOpen(false)}
         onNotify={showToast}
       />
+      <CampaignQuestsModal
+        open={questsModalOpen}
+        universe={currentCampaignUniverse}
+        quests={rpgQuests}
+        isGlobalAdmin={isGlobalAdmin}
+        activePartyId={effectiveCampaignPartyId}
+        lobbyCharacters={campaignLobbyCharacters}
+        onClose={() => setQuestsModalOpen(false)}
+        onNotify={showToast}
+        onQuestCompleted={(info) => {
+          if (effectiveCampaignPartyId) {
+            void addPartyTimelineEntry(effectiveCampaignPartyId, {
+              category: 'quest',
+              title: `Missão concluída: ${info.questTitle}`,
+              detail: `${info.rewardedCount} personagem(ns) receberam +$${info.rewardMoney} e +${info.rewardFame} Fama.`,
+              actorName: resolvedDisplayName || 'Mestre',
+              accentColor: '#4ade80',
+            });
+          }
+        }}
+      />
+      <EventDeckModal
+        open={eventDeckModalOpen}
+        universe={currentCampaignUniverse}
+        customCards={rpgEventCards}
+        partyId={effectiveCampaignPartyId}
+        party={liveAudioParty ?? null}
+        isGlobalAdmin={isGlobalAdmin}
+        onClose={() => setEventDeckModalOpen(false)}
+        onNotify={showToast}
+        onCardDrawn={(card) => {
+          if (effectiveCampaignPartyId) {
+            void addPartyTimelineEntry(effectiveCampaignPartyId, {
+              category: 'event',
+              title: `Carta de Evento: ${card.title}`,
+              detail: card.description,
+              actorName: resolvedDisplayName || 'Mestre',
+              accentColor: card.color,
+            });
+          }
+        }}
+      />
+      <PartyTimelineModal
+        open={timelineModalOpen}
+        partyId={effectiveCampaignPartyId}
+        partyName={activeCampaignPartyName}
+        entries={partyTimeline}
+        isGlobalAdmin={isGlobalAdmin}
+        accentColor={campaignAccentColor}
+        onClose={() => setTimelineModalOpen(false)}
+        onNotify={showToast}
+      />
+      <PartyVaultTradeModal
+        open={vaultTradeModalOpen}
+        partyId={effectiveCampaignPartyId}
+        partyName={activeCampaignPartyName}
+        currentUid={user?.uid ?? null}
+        currentDisplayName={resolvedDisplayName || 'Jogador'}
+        isGlobalAdmin={isGlobalAdmin}
+        lobbyCharacters={campaignLobbyCharacters}
+        localInventoryItems={character.inventory.items}
+        vaultConfig={vaultConfig}
+        vaultItems={vaultItems}
+        tradeOffers={tradeOffers}
+        accentColor={campaignAccentColor}
+        onClose={() => setVaultTradeModalOpen(false)}
+        onNotify={showToast}
+        onReceiveLocalItem={handleReceiveVaultOrTradeItem}
+        onRemoveLocalItemQty={handleRemoveVaultItemQty}
+        onEconomyActivity={({ kind, title, detail }) => {
+          if (effectiveCampaignPartyId) {
+            void addPartyTimelineEntry(effectiveCampaignPartyId, {
+              category: 'trade',
+              title,
+              detail,
+              actorName: resolvedDisplayName || 'Jogador',
+              accentColor: '#38bdf8',
+            });
+          }
+          void unlockStandardAchievement(
+            kind === 'vault' ? 'rpg_vault_contributor' : 'rpg_trade_generous',
+          );
+        }}
+      />
+      <LiveEventCardOverlay
+        card={activeLiveEventCard}
+        onDismiss={() => setActiveLiveEventCard(null)}
+      />
     </>
   );
 
@@ -3073,6 +3457,7 @@ export default function App() {
       targetUid={inspectedPlayer?.uid ?? null}
       fallbackName={inspectedPlayer?.name ?? 'Jogador'}
       currentUserId={user?.uid ?? null}
+      isGlobalAdmin={isGlobalAdmin}
       friendRequests={friendRequests}
       onSendFriendRequestByUid={handleSendFriendRequestByUid}
       onAcceptFriendRequest={handleAcceptFriend}
@@ -3080,6 +3465,7 @@ export default function App() {
       onStartChatWithFriend={(uid, name) => void handleStartChatWithFriend(uid, name)}
       onOpenMyProfile={() => setAccountModalOpen(true)}
       onSignIn={() => setAccountModalOpen(true)}
+      onNotify={showToast}
       onClose={() => setInspectedPlayer(null)}
     />
   );
@@ -3978,18 +4364,34 @@ export default function App() {
       : result.isCritFailure
         ? 'fail'
         : '';
+    const breakdown = formatRollBreakdown(result);
     try {
       await broadcastOwnerDiceRoll(
         targetPartyId,
         {
           expression: result.expression,
           total: result.total,
-          breakdown: formatRollBreakdown(result),
+          breakdown,
           flag,
         },
         user.displayName || 'Mestre',
         ownerLiveParty?.diceLastSeq ?? watchedParty?.diceLastSeq ?? 0,
       );
+      if (result.isCritSuccess && result.terms.some((t) => t.sides === 20)) {
+        void unlockStandardAchievement('rpg_nat20');
+      }
+      if (flag) {
+        void addPartyTimelineEntry(targetPartyId, {
+          category: 'dice',
+          title:
+            flag === 'crit'
+              ? `Crítico na mesa! (${result.total})`
+              : `Falha Crítica! (${result.total})`,
+          detail: `${result.expression} — ${breakdown}`,
+          actorName: user.displayName || 'Mestre',
+          accentColor: flag === 'crit' ? '#fbbf24' : '#f87171',
+        });
+      }
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : '';
       showToast(
@@ -4009,18 +4411,35 @@ export default function App() {
       : result.isCritFailure
         ? 'fail'
         : '';
+    const breakdown = formatRollBreakdown(result);
+    const rollerName = resolvedDisplayName || user.displayName || 'Jogador';
     try {
       await submitTurnDiceRoll(
         effectiveWatchPartyId,
         {
           expression: result.expression,
           total: result.total,
-          breakdown: formatRollBreakdown(result),
+          breakdown,
           flag,
         },
-        resolvedDisplayName || user.displayName || 'Jogador',
+        rollerName,
         watchedParty.diceLastSeq ?? 0,
       );
+      if (result.isCritSuccess && result.terms.some((t) => t.sides === 20)) {
+        void unlockStandardAchievement('rpg_nat20');
+      }
+      if (flag) {
+        void addPartyTimelineEntry(effectiveWatchPartyId, {
+          category: 'dice',
+          title:
+            flag === 'crit'
+              ? `${rollerName} tirou Crítico! (${result.total})`
+              : `${rollerName} tirou Falha Crítica (${result.total})`,
+          detail: `${result.expression} — ${breakdown}`,
+          actorName: rollerName,
+          accentColor: flag === 'crit' ? '#fbbf24' : '#f87171',
+        });
+      }
       showToast('Rolagem enviada para a mesa!');
     } catch (err) {
       const msg =
@@ -4915,10 +5334,18 @@ export default function App() {
             worldState={worldState}
             cluesCount={rpgClues.length}
             mapPinsCount={rpgMapPins.length}
+            questsCount={activeQuestsVisibleCount}
+            timelineCount={partyTimeline.length}
+            vaultGoldBalance={vaultConfig.goldBalance}
+            pendingTradesCount={pendingIncomingTradesCount}
             onOpenClues={() => setCluesModalOpen(true)}
             onOpenMap={() => setMapModalOpen(true)}
             onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
             onOpenRecap={() => setRecapModalOpen(true)}
+            onOpenQuests={() => setQuestsModalOpen(true)}
+            onOpenEventDeck={() => setEventDeckModalOpen(true)}
+            onOpenTimeline={() => setTimelineModalOpen(true)}
+            onOpenVaultTrade={() => setVaultTradeModalOpen(true)}
             universe={activeUniverse}
             screamCounts={screamCounts}
           />
@@ -5383,10 +5810,18 @@ export default function App() {
           worldState={worldState}
           cluesCount={rpgClues.length}
           mapPinsCount={rpgMapPins.length}
+          questsCount={activeQuestsVisibleCount}
+          timelineCount={partyTimeline.length}
+          vaultGoldBalance={vaultConfig.goldBalance}
+          pendingTradesCount={pendingIncomingTradesCount}
           onOpenClues={() => setCluesModalOpen(true)}
           onOpenMap={() => setMapModalOpen(true)}
           onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
           onOpenRecap={() => setRecapModalOpen(true)}
+          onOpenQuests={() => setQuestsModalOpen(true)}
+          onOpenEventDeck={() => setEventDeckModalOpen(true)}
+          onOpenTimeline={() => setTimelineModalOpen(true)}
+          onOpenVaultTrade={() => setVaultTradeModalOpen(true)}
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -5696,10 +6131,18 @@ export default function App() {
           worldState={worldState}
           cluesCount={rpgClues.length}
           mapPinsCount={rpgMapPins.length}
+          questsCount={activeQuestsVisibleCount}
+          timelineCount={partyTimeline.length}
+          vaultGoldBalance={vaultConfig.goldBalance}
+          pendingTradesCount={pendingIncomingTradesCount}
           onOpenClues={() => setCluesModalOpen(true)}
           onOpenMap={() => setMapModalOpen(true)}
           onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
           onOpenRecap={() => setRecapModalOpen(true)}
+          onOpenQuests={() => setQuestsModalOpen(true)}
+          onOpenEventDeck={() => setEventDeckModalOpen(true)}
+          onOpenTimeline={() => setTimelineModalOpen(true)}
+          onOpenVaultTrade={() => setVaultTradeModalOpen(true)}
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -6162,10 +6605,18 @@ export default function App() {
           worldState={worldState}
           cluesCount={rpgClues.length}
           mapPinsCount={rpgMapPins.length}
+          questsCount={activeQuestsVisibleCount}
+          timelineCount={partyTimeline.length}
+          vaultGoldBalance={vaultConfig.goldBalance}
+          pendingTradesCount={pendingIncomingTradesCount}
           onOpenClues={() => setCluesModalOpen(true)}
           onOpenMap={() => setMapModalOpen(true)}
           onOpenTurnOrder={() => setTurnOrderModalOpen(true)}
           onOpenRecap={() => setRecapModalOpen(true)}
+          onOpenQuests={() => setQuestsModalOpen(true)}
+          onOpenEventDeck={() => setEventDeckModalOpen(true)}
+          onOpenTimeline={() => setTimelineModalOpen(true)}
+          onOpenVaultTrade={() => setVaultTradeModalOpen(true)}
           universe={activeUniverse}
           screamCounts={ownerScreamCounts}
         />
@@ -7184,6 +7635,11 @@ export default function App() {
       />
 
       {playerProfileModalEl}
+
+      <LiveEventCardOverlay
+        card={activeLiveEventCard}
+        onDismiss={() => setActiveLiveEventCard(null)}
+      />
 
       <SkillCheckOverlay
         activeCheck={activeSkillCheck}

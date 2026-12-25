@@ -6,7 +6,9 @@ import {
   Bell,
   BookOpen,
   CheckCircle2,
+  Clock,
   Coins,
+  Compass,
   Dices,
   Droplets,
   Eye,
@@ -37,6 +39,7 @@ import {
   Trash2,
   Users,
   Utensils,
+  Vault,
   Volume2,
   VolumeX,
   X,
@@ -187,6 +190,14 @@ interface LobbyViewProps {
   onOpenMap?: () => void;
   onOpenTurnOrder?: () => void;
   onOpenRecap?: () => void;
+  questsCount?: number;
+  timelineCount?: number;
+  vaultGoldBalance?: number;
+  pendingTradesCount?: number;
+  onOpenQuests?: () => void;
+  onOpenEventDeck?: () => void;
+  onOpenTimeline?: () => void;
+  onOpenVaultTrade?: () => void;
   onExit: () => void;
 }
 
@@ -878,6 +889,14 @@ export function LobbyView({
   onOpenMap,
   onOpenTurnOrder,
   onOpenRecap,
+  questsCount = 0,
+  timelineCount = 0,
+  vaultGoldBalance = 0,
+  pendingTradesCount = 0,
+  onOpenQuests,
+  onOpenEventDeck,
+  onOpenTimeline,
+  onOpenVaultTrade,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -1130,7 +1149,7 @@ export function LobbyView({
         </header>
 
         {/* Quick Campaign Tools Bar & Live Turn Strip */}
-        {(onOpenClues || onOpenMap || onOpenTurnOrder || onOpenRecap) && (
+        {(onOpenClues || onOpenMap || onOpenTurnOrder || onOpenRecap || onOpenQuests || onOpenEventDeck || onOpenTimeline || onOpenVaultTrade) && (
           <section
             aria-label="Ferramentas rápidas da campanha no lobby"
             className="theme-card p-3 sm:p-3.5 space-y-2.5"
@@ -1185,6 +1204,78 @@ export function LobbyView({
                     {(worldState?.turnEntries?.length ?? 0) > 0 && (
                       <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200 tabular-nums">
                         R{worldState?.turnRound ?? 1}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {onOpenQuests && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenQuests();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Compass className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    <span>Missões</span>
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                      {questsCount}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenEventDeck && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenEventDeck();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
+                    <span>Cartas</span>
+                  </button>
+                )}
+
+                {onOpenTimeline && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenTimeline();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                    <span>Linha do Tempo</span>
+                    {timelineCount > 0 && (
+                      <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                        {timelineCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {onOpenVaultTrade && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenVaultTrade();
+                    }}
+                    className="touch-btn theme-btn-ghost flex min-h-[40px] items-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Vault className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                    <span>Baú & Trocas</span>
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-200 tabular-nums">
+                      $ {vaultGoldBalance}
+                    </span>
+                    {pendingTradesCount > 0 && (
+                      <span className="rounded bg-emerald-500 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-black tabular-nums">
+                        +{pendingTradesCount}
                       </span>
                     )}
                   </button>
