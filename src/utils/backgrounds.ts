@@ -1340,3 +1340,47 @@ export function resolveEffectiveBackground(
     label: 'Padrão do tema',
   };
 }
+
+export interface GlobalUniverseBgOverride {
+  mode?: 'default' | 'preset' | 'upload' | 'url';
+  presetId?: string;
+  imageUrl?: string;
+  overlay?: number;
+  customLabel?: string;
+}
+
+export function resolveEffectiveBackgroundWithGlobal(
+  personal: PersonalBackgroundSettings,
+  tableBgImage: string | null,
+  tableBgOverlay: number,
+  defaultPresetId?: string,
+  globalOverride?: GlobalUniverseBgOverride | null,
+): EffectiveBackground {
+  if (globalOverride && globalOverride.mode === 'preset' && globalOverride.presetId) {
+    const preset = getBackgroundPresetById(globalOverride.presetId);
+    if (preset) {
+      return {
+        imageUrl: preset.imageUrl,
+        imageFilter: preset.imageFilter,
+        sceneBackdrop: preset.sceneBackdrop ?? null,
+        overlay: clampInt(globalOverride.overlay ?? preset.defaultOverlay, 50, 20, 90),
+        effect: personal.effect !== 'none' ? personal.effect : preset.defaultEffect,
+        label: preset.title,
+      };
+    }
+  }
+  if (
+    globalOverride &&
+    (globalOverride.mode === 'upload' || globalOverride.mode === 'url') &&
+    globalOverride.imageUrl
+  ) {
+    return {
+      imageUrl: globalOverride.imageUrl,
+      sceneBackdrop: null,
+      overlay: clampInt(globalOverride.overlay ?? 50, 50, 20, 90),
+      effect: personal.effect,
+      label: globalOverride.customLabel || 'Fundo global',
+    };
+  }
+  return resolveEffectiveBackground(personal, tableBgImage, tableBgOverlay, defaultPresetId);
+}

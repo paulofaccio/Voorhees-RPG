@@ -742,6 +742,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation blueprint: HomeWallpaper (dedicated wallpaper doc per slot)
+    function isValidHomeWallpaper(data, slotId) {
+      return data.keys().hasAll(['id', 'imageUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'imageUrl', 'updatedAt'])
+        && data.id is string
+        && data.id == slotId
+        && data.id in [
+          'home', 'prelobby', 'scream', 'yellowjackets',
+          'cover_escola', 'cover_scream', 'cover_witch', 'cover_cidade', 'cover_yellowjackets'
+        ]
+        && isValidHomeBgUrl(data.imageUrl)
+        && data.imageUrl.size() > 0
+        && data.updatedAt is timestamp;
+    }
+
     // Validation blueprint: ScreamCatalogEntry
     function isValidScreamCatalogEntry(data, entryId) {
       return data.keys().hasAll([
@@ -2593,6 +2608,21 @@ service cloud.firestore {
         allow delete: if isAdmin()
           && docId == 'home'
           && isValidId(slideId);
+      }
+
+      match /wallpapers/{slotId} {
+        allow get: if docId == 'home' && isValidId(slotId);
+        allow list: if docId == 'home';
+
+        allow create, update: if isAdmin()
+          && docId == 'home'
+          && isValidId(slotId)
+          && isValidHomeWallpaper(incoming(), slotId)
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin()
+          && docId == 'home'
+          && isValidId(slotId);
       }
     }
 

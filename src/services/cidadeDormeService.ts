@@ -48,6 +48,7 @@ import {
   publishHomeActiveCidadeRoom,
   safeHexColorOptional,
   safeProfilePhotoUrl,
+  toReadableServiceError,
 } from './partyService';
 
 function sanitizeId(raw: string): string {
@@ -171,13 +172,21 @@ export async function closeCidadeRoom(
   currentHomeConfig?: HomeConfigDoc,
 ): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !isGlobalAdminUser(user) || !isValidCidadeRoomCode(roomId)) return;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre (Admin) pode encerrar a sala.');
+  }
+  const roomRef = isValidCidadeRoomCode(roomId) ? doc(db, 'cidadeRooms', roomId) : null;
   try {
-    await updateDoc(doc(db, 'cidadeRooms', roomId), {
-      lobbyOpen: false,
-      timerPaused: true,
-      updatedAt: serverTimestamp(),
-    });
+    if (roomRef) {
+      const snap = await getDoc(roomRef);
+      if (snap.exists()) {
+        await updateDoc(roomRef, {
+          lobbyOpen: false,
+          timerPaused: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
     await publishHomeActiveCidadeRoom({
       roomId: '',
       open: false,
@@ -185,7 +194,14 @@ export async function closeCidadeRoom(
       updatedByName: user.displayName || 'Mestre',
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cidadeRooms/${roomId}`);
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, `cidadeRooms/${roomId}`);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível encerrar a sala de Cidade Dorme.',
+      );
+    }
   }
 }
 

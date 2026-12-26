@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useState } from 'react';
+import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import {
   Check,
   CloudRain,
@@ -25,6 +25,7 @@ import {
   resetScreamHomeConfig,
   resetYellowjacketsHomeConfig,
   safeHomeBgImageUrl,
+  toReadableServiceError,
   updateHomeConfig,
 } from '../services/partyService';
 import {
@@ -165,11 +166,19 @@ export function HomeBackgroundModal({
     }
   };
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
-    setTarget(initialTarget);
-    syncFormForTarget(initialTarget);
-  }, [open, config, initialTab, initialTarget, preLobbySlides]);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setTarget(initialTarget);
+      syncFormForTarget(initialTarget);
+    }
+  }, [open, initialTarget]);
 
   useEffect(() => {
     if (!open) return;
@@ -390,9 +399,7 @@ export function HomeBackgroundModal({
       onClose();
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível publicar o fundo selecionado.',
+        toReadableServiceError(err, 'Não foi possível publicar o fundo selecionado.').message,
       );
     } finally {
       setBusy(false);
@@ -418,9 +425,7 @@ export function HomeBackgroundModal({
       }
       onClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Erro ao restaurar padrão.',
-      );
+      setError(toReadableServiceError(err, 'Erro ao restaurar padrão.').message);
     } finally {
       setBusy(false);
     }

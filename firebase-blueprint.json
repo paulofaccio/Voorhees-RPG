@@ -1122,6 +1122,36 @@
         "updatedAt"
       ]
     },
+    "HomeWallpaper": {
+      "title": "HomeWallpaper",
+      "description": "Dedicated single-image document for global universe wallpapers and Pre-Lobby world cover images (avoids 1 MiB limit on appConfig/home).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "home",
+            "prelobby",
+            "scream",
+            "yellowjackets",
+            "cover_escola",
+            "cover_scream",
+            "cover_witch",
+            "cover_cidade",
+            "cover_yellowjackets"
+          ]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 380000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "imageUrl", "updatedAt"]
+    },
     "FriendCode": {
       "title": "FriendCode",
       "description": "Lookup record mapping a shareable 8-char friend code to a UID and display name (zero PII).",
@@ -2240,6 +2270,10 @@
     "/appConfig/{docId}/preLobbySlides/{slideId}": {
       "schema": { "$ref": "#/entities/PreLobbySlide" },
       "description": "Publicly readable Pre-Lobby slideshow photos (max 10) controlled exclusively by the verified admin."
+    },
+    "/appConfig/{docId}/wallpapers/{slotId}": {
+      "schema": { "$ref": "#/entities/HomeWallpaper" },
+      "description": "Publicly readable dedicated wallpaper documents per universe and world cover controlled exclusively by the verified admin."
     },
     "/screamCatalog/{entryId}": {
       "schema": { "$ref": "#/entities/ScreamCatalogEntry" },

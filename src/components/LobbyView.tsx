@@ -21,6 +21,7 @@ import {
   HeartPulse,
   Home,
   Image as ImageIcon,
+  ImagePlus,
   ListOrdered,
   Lock,
   LogIn,
@@ -61,6 +62,7 @@ import {
   DUEL_KIND_LABELS,
   DiceRollResultDoc,
   DuelKind,
+  HomeConfigDoc,
   LiveLobbyCharacter,
   LivePartyDoc,
   LiveViewer,
@@ -96,7 +98,7 @@ import { AnimatedBackground } from './AnimatedBackground';
 import { AudioUnlockBanner } from './SessionTimerBanner';
 import {
   PersonalBackgroundSettings,
-  resolveEffectiveBackground,
+  resolveEffectiveBackgroundWithGlobal,
 } from '../utils/backgrounds';
 import { soundEngine } from '../utils/soundEngine';
 
@@ -110,6 +112,7 @@ interface LobbyViewProps {
   isPreview?: boolean;
   isGlobalAdmin?: boolean;
   personalBg: PersonalBackgroundSettings;
+  homeConfig?: HomeConfigDoc;
   soundEnabled: boolean;
   unreadNotifications?: number;
   unreadChatCount?: number;
@@ -126,6 +129,7 @@ interface LobbyViewProps {
   onLeaveClosedRoom?: () => void;
   onToggleSound: () => void;
   onOpenBackground: () => void;
+  onOpenEditHomeBackground?: () => void;
   onOpenHome: () => void;
   onOpenChats: () => void;
   onOpenNotifications?: () => void;
@@ -860,6 +864,7 @@ export function LobbyView({
   isPreview = false,
   isGlobalAdmin = false,
   personalBg,
+  homeConfig,
   soundEnabled,
   unreadNotifications = 0,
   unreadChatCount = 0,
@@ -876,6 +881,7 @@ export function LobbyView({
   onLeaveClosedRoom,
   onToggleSound,
   onOpenBackground,
+  onOpenEditHomeBackground,
   onOpenHome,
   onOpenChats,
   onOpenNotifications,
@@ -981,11 +987,23 @@ export function LobbyView({
   const hasLastRoll = (party.diceLastSeq ?? 0) > 0 && Boolean(party.diceLastExpression);
   const sessionClosedForPlayer = !lobbyOpen && !isGlobalAdmin && !isPreview;
 
-  const effectiveBg = resolveEffectiveBackground(
+  const yjGlobalBgOverride =
+    party.universe === 'yellowjackets' && homeConfig
+      ? {
+          mode: homeConfig.yellowjacketsBgMode,
+          presetId: homeConfig.yellowjacketsPresetId,
+          imageUrl: homeConfig.yellowjacketsBgImage,
+          overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
+          customLabel: 'Fundo global de Yellowjackets',
+        }
+      : null;
+
+  const effectiveBg = resolveEffectiveBackgroundWithGlobal(
     personalBg,
     party.bgImage || null,
     party.bgOverlay ?? 58,
     party.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
+    yjGlobalBgOverride,
   );
 
   const universeLabel =
@@ -1134,6 +1152,16 @@ export function LobbyView({
                 </span>
               )}
             </button>
+            {isGlobalAdmin && onOpenEditHomeBackground && party.universe === 'yellowjackets' && (
+              <button
+                type="button"
+                onClick={onOpenEditHomeBackground}
+                className="touch-btn flex h-10 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
+              >
+                <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                Fundo Global
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenBackground}

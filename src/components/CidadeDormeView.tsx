@@ -356,6 +356,7 @@ export function CidadeDormeView({
   const [roomTitleDraft, setRoomTitleDraft] = useState('Cidade Dorme · Guerra Civil');
   const [joinCodeDraft, setJoinCodeDraft] = useState('');
   const [creatingRoom, setCreatingRoom] = useState(false);
+  const [closingRoom, setClosingRoom] = useState(false);
 
   // Role privacy & GM spoiler shield
   const [cardHidden, setCardHidden] = useState(false);
@@ -1183,12 +1184,25 @@ export function CidadeDormeView({
             {isGlobalAdmin && (
               <button
                 type="button"
+                disabled={closingRoom}
                 onClick={async () => {
-                  await closeCidadeRoom(room.roomId, homeConfig);
-                  onSelectRoom(null);
-                  onToast('Sala de Cidade Dorme encerrada.');
+                  if (closingRoom) return;
+                  setClosingRoom(true);
+                  try {
+                    await closeCidadeRoom(room.roomId, homeConfig);
+                    onSelectRoom(null);
+                    onToast('Sala de Cidade Dorme encerrada.');
+                  } catch (err) {
+                    onToast(
+                      err instanceof Error
+                        ? err.message
+                        : 'Não foi possível encerrar a sala de Cidade Dorme.',
+                    );
+                  } finally {
+                    setClosingRoom(false);
+                  }
                 }}
-                className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold"
+                className="touch-btn flex h-9 items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 text-xs font-bold disabled:opacity-60"
                 style={{
                   backgroundColor: 'var(--danger-bg)',
                   color: 'var(--danger-text)',
@@ -1196,7 +1210,7 @@ export function CidadeDormeView({
                 }}
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                Fechar Sala
+                {closingRoom ? 'Fechando...' : 'Fechar Sala'}
               </button>
             )}
           </div>

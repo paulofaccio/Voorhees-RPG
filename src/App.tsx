@@ -73,6 +73,7 @@ import {
   GlobalChatMessageDoc,
   GlobalNotificationDoc,
   HomeConfigDoc,
+  HomeWallpaperMap,
   LiveLobbyCharacter,
   LivePartyDoc,
   LiveViewer,
@@ -138,6 +139,7 @@ import {
   incrementTugDuelTaps,
   isCompetitionDuelMode,
   livePartyToCharacterState,
+  mergeHomeConfigWithWallpapers,
   parseLivePartyIdFromHash,
   publishHomeActiveParty,
   purchaseLobbySkill,
@@ -157,6 +159,7 @@ import {
   subscribeToGlobalChat,
   subscribeToGlobalNotifications,
   subscribeToHomeConfig,
+  subscribeToHomeWallpapers,
   subscribeToLiveParty,
   subscribeToMyDirectChats,
   subscribeToMyFriendRequests,
@@ -187,6 +190,7 @@ import {
   subscribeToYellowjacketsCatalog,
   addPartyTimelineEntry,
   syncPartyScalars,
+  toReadableServiceError,
   triggerLiveSkillCheck,
   triggerLiveTugDuel,
   triggerLobbySfx,
@@ -314,6 +318,7 @@ import {
   getBackgroundPresetById,
   loadPersonalBackground,
   resolveEffectiveBackground,
+  resolveEffectiveBackgroundWithGlobal,
   savePersonalBackground,
 } from './utils/backgrounds';
 import {
@@ -786,9 +791,11 @@ export default function App() {
   const [userProfile, setUserProfile] = useState<UserPresenceProfile | null>(
     null,
   );
-  const [homeConfig, setHomeConfig] = useState<HomeConfigDoc>(
+  const [rawHomeConfig, setRawHomeConfig] = useState<HomeConfigDoc>(
     () => loadCachedHomeConfig() ?? DEFAULT_HOME_CONFIG,
   );
+  const [homeWallpapers, setHomeWallpapers] = useState<HomeWallpaperMap>({});
+  const homeConfig = mergeHomeConfigWithWallpapers(rawHomeConfig, homeWallpapers);
   const [homeConfigLoaded, setHomeConfigLoaded] = useState<boolean>(
     () => loadCachedHomeConfig() !== null,
   );
@@ -1479,14 +1486,21 @@ export default function App() {
 
     const unsubHome = subscribeToHomeConfig(
       (cfg) => {
-        setHomeConfig(cfg);
+        setRawHomeConfig(cfg);
         setHomeConfigLoaded(true);
         saveCachedHomeConfig(cfg);
       },
       () => {
-        setHomeConfig((prev) => prev);
+        setRawHomeConfig((prev) => prev);
         setHomeConfigLoaded(true);
       },
+    );
+
+    const unsubWallpapers = subscribeToHomeWallpapers(
+      (wallpapers) => {
+        setHomeWallpapers(wallpapers);
+      },
+      () => {},
     );
 
     const unsubSlides = subscribeToPreLobbySlides(
@@ -1500,6 +1514,7 @@ export default function App() {
     return () => {
       active = false;
       unsubHome();
+      unsubWallpapers();
       unsubSlides();
     };
   }, []);
@@ -2730,7 +2745,19 @@ export default function App() {
       metaTheme.setAttribute('content', preset.metaThemeColor);
     }
 
-    const resolvedForGlass = resolveEffectiveBackground(
+    const yjGlobalGlassOverride =
+      activeUniverse === 'yellowjackets' &&
+      (onYjHub || previewLobby || (isLiveViewerMode && viewerScreen === 'lobby'))
+        ? {
+            mode: homeConfig.yellowjacketsBgMode,
+            presetId: homeConfig.yellowjacketsPresetId,
+            imageUrl: homeConfig.yellowjacketsBgImage,
+            overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
+            customLabel: 'Fundo global de Yellowjackets',
+          }
+        : null;
+
+    const resolvedForGlass = resolveEffectiveBackgroundWithGlobal(
       personalBg,
       isLiveViewerMode
         ? watchedParty?.bgImage || null
@@ -2739,6 +2766,7 @@ export default function App() {
         ? watchedParty?.bgOverlay ?? 58
         : activeCharacter.theme?.backgroundOverlay ?? 58,
       'cozy-campfire',
+      yjGlobalGlassOverride,
     );
     applyPersonalVisuals(
       personalBg,
@@ -2760,6 +2788,10 @@ export default function App() {
     previewLobby,
     previewViewer,
     viewerInspectChar,
+    homeConfig.yellowjacketsBgMode,
+    homeConfig.yellowjacketsPresetId,
+    homeConfig.yellowjacketsBgImage,
+    homeConfig.yellowjacketsBgOverlay,
   ]);
 
   // Auto-save locally and flush pending cloud syncs when leaving/closing/hiding the app
@@ -3032,7 +3064,8 @@ export default function App() {
     const direct =
       confirmedOwnedPartyId ||
       activePartyId ||
-      effectiveWatchPartyId;
+      effectiveWatchPartyId ||
+      (publishedUniversePartyId || null);
     if (direct) return direct;
     const owned = await findMyOwnedParties(user.uid, activeUniverse).catch(() => []);
     if (owned.length > 0) {
@@ -3075,40 +3108,73 @@ export default function App() {
     if (closingSession) return;
     setClosingSession(true);
     try {
-      const targetPartyId = await resolveAdminPartyId(false);
-      if (!targetPartyId) {
-        showToast('Nenhuma mesa ativa encontrada para encerrar.');
-        return;
-      }
+      let targetPartyId = await resolveAdminPartyId(false);
       const partyLabel =
         groupName.trim() ||
         ownerLiveParty?.partyName ||
         watchedParty?.partyName ||
-        'Lobby de RPG';
-      const targetUniverse: RpgUniverse = resolveSafeUniverse(
+        getDefaultUniversePartyName(activeUniverse, 'Lobby de RPG');
+      let targetUniverse: RpgUniverse = resolveSafeUniverse(
         ownerLiveParty?.universe ?? activeUniverse,
       );
-      await closeLobbySession(
-        targetPartyId,
-        ownerLiveParty?.lobbyClosedSeq ?? watchedParty?.lobbyClosedSeq ?? 0,
-        partyLabel,
-      );
+
+      if (!targetPartyId) {
+        targetPartyId = await resolveAdminPartyId(true);
+      }
+
+      if (targetPartyId) {
+        const res = await closeLobbySession(
+          targetPartyId,
+          ownerLiveParty?.lobbyClosedSeq ?? watchedParty?.lobbyClosedSeq ?? 0,
+          partyLabel,
+        );
+        if (res === 'not_found') {
+          setOwnerLiveParty(null);
+          setActivePartyId(null);
+          liveOwnerReady.current = false;
+          const owned = await findMyOwnedParties(user.uid, activeUniverse).catch(() => []);
+          const fallbackParty = owned.find((p) => p.partyId !== targetPartyId) ?? null;
+          if (fallbackParty) {
+            targetPartyId = fallbackParty.partyId;
+            setActivePartyId(targetPartyId);
+            liveOwnerReady.current = true;
+            await closeLobbySession(
+              targetPartyId,
+              fallbackParty.lobbyClosedSeq ?? 0,
+              fallbackParty.partyName || partyLabel,
+            );
+          } else {
+            targetPartyId = await createLiveParty(partyLabel, character, targetUniverse);
+            setActivePartyId(targetPartyId);
+            setGroupName(partyLabel);
+            setSyncStatus('synced');
+            liveOwnerReady.current = true;
+            roster.forEach((entry, idx) => {
+              void upsertRemoteLobbyCharacter(targetPartyId!, entry, idx).catch(() => {});
+            });
+            await closeLobbySession(targetPartyId, 0, partyLabel);
+          }
+        }
+      }
+
+      if (!targetPartyId) {
+        showToast('Nenhuma mesa ativa encontrada para encerrar.');
+        return;
+      }
+
       lastPublishedHomeRef.current = `${targetUniverse}|${targetPartyId}|${partyLabel}|false`;
-      void publishHomeActiveParty({
+      await publishHomeActiveParty({
         partyId: targetPartyId,
         partyName: partyLabel,
         lobbyOpen: false,
         universe: targetUniverse,
         currentConfig: homeConfig,
         updatedByName: user.displayName || 'Mestre',
-      }).catch(() => {});
+      });
       showToast('Sessão encerrada! A sala foi travada e os dados continuam salvos.');
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : '';
       showToast(
-        rawMsg && !rawMsg.startsWith('{')
-          ? rawMsg
-          : 'Não foi possível encerrar a sessão.',
+        toReadableServiceError(err, 'Não foi possível encerrar a sessão.').message,
       );
     } finally {
       setClosingSession(false);
@@ -3121,37 +3187,56 @@ export default function App() {
       showToast('Entre com a conta do Mestre para reabrir a sessão.');
       return;
     }
-    const targetPartyId = await resolveAdminPartyId(false);
-    if (!targetPartyId) {
-      showToast('Nenhuma mesa salva encontrada para reabrir.');
-      return;
-    }
     const partyLabel =
       groupName.trim() ||
       ownerLiveParty?.partyName ||
       watchedParty?.partyName ||
-      'Lobby de RPG';
+      getDefaultUniversePartyName(activeUniverse, 'Lobby de RPG');
     const targetUniverse: RpgUniverse = resolveSafeUniverse(
       ownerLiveParty?.universe ?? activeUniverse,
     );
     try {
-      await reopenLobbySession(targetPartyId, partyLabel);
+      let targetPartyId = await resolveAdminPartyId(false);
+      if (!targetPartyId) {
+        targetPartyId = await resolveAdminPartyId(true);
+      }
+      if (!targetPartyId) {
+        showToast('Nenhuma mesa salva encontrada para reabrir.');
+        return;
+      }
+      const res = await reopenLobbySession(targetPartyId, partyLabel);
+      if (res === 'not_found') {
+        setOwnerLiveParty(null);
+        setActivePartyId(null);
+        liveOwnerReady.current = false;
+        const owned = await findMyOwnedParties(user.uid, activeUniverse).catch(() => []);
+        const fallbackParty = owned.find((p) => p.partyId !== targetPartyId) ?? null;
+        if (fallbackParty) {
+          targetPartyId = fallbackParty.partyId;
+          setActivePartyId(targetPartyId);
+          liveOwnerReady.current = true;
+          await reopenLobbySession(targetPartyId, fallbackParty.partyName || partyLabel);
+        } else {
+          targetPartyId = await createLiveParty(partyLabel, character, targetUniverse);
+          setActivePartyId(targetPartyId);
+          setGroupName(partyLabel);
+          setSyncStatus('synced');
+          liveOwnerReady.current = true;
+        }
+      }
       lastPublishedHomeRef.current = `${targetUniverse}|${targetPartyId}|${partyLabel}|true`;
-      void publishHomeActiveParty({
+      await publishHomeActiveParty({
         partyId: targetPartyId,
         partyName: partyLabel,
         lobbyOpen: true,
         universe: targetUniverse,
         currentConfig: homeConfig,
         updatedByName: user.displayName || 'Mestre',
-      }).catch(() => {});
+      });
       showToast('Sessão reaberta! Os jogadores já podem entrar.');
     } catch (err) {
-      const rawMsg = err instanceof Error ? err.message : '';
       showToast(
-        rawMsg && !rawMsg.startsWith('{')
-          ? rawMsg
-          : 'Não foi possível reabrir a sessão.',
+        toReadableServiceError(err, 'Não foi possível reabrir a sessão.').message,
       );
     }
   };
@@ -5449,11 +5534,20 @@ export default function App() {
       );
     }
 
-    const viewerEffectiveBg = resolveEffectiveBackground(
+    const viewerEffectiveBg = resolveEffectiveBackgroundWithGlobal(
       personalBg,
       watchedParty.bgImage || null,
       watchedParty.bgOverlay ?? 58,
       watchedParty.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
+      watchedParty.universe === 'yellowjackets'
+        ? {
+            mode: homeConfig.yellowjacketsBgMode,
+            presetId: homeConfig.yellowjacketsPresetId,
+            imageUrl: homeConfig.yellowjacketsBgImage,
+            overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
+            customLabel: 'Fundo global de Yellowjackets',
+          }
+        : null,
     );
     const viewerHomeBg =
       activeUniverse === 'scream'
@@ -6013,6 +6107,7 @@ export default function App() {
           viewerJoined={viewerJoined}
           isGlobalAdmin={isGlobalAdmin}
           personalBg={personalBg}
+          homeConfig={homeConfig}
           soundEnabled={soundPrefs.enabled}
           unreadNotifications={unreadNotifications}
           unreadChatCount={unreadPrivateCount}
@@ -6029,6 +6124,20 @@ export default function App() {
           onLeaveClosedRoom={handleViewerLeaveClosedRoom}
           onToggleSound={handleToggleSound}
           onOpenBackground={() => openPersonalModal('bg')}
+          onOpenEditHomeBackground={
+            isGlobalAdmin
+              ? () => {
+                  setHomeBgModalTarget(
+                    watchedParty.universe === 'yellowjackets'
+                      ? 'yellowjackets'
+                      : watchedParty.universe === 'scream'
+                        ? 'scream'
+                        : 'home',
+                  );
+                  setHomeBgModalOpen(true);
+                }
+              : undefined
+          }
           onOpenHome={() => setViewerScreen('home')}
           onOpenChats={() => setViewerScreen('chats')}
           onOpenNotifications={handleOpenNotifications}
@@ -6166,6 +6275,16 @@ export default function App() {
           isGlobalAdmin={isGlobalAdmin}
           userProfile={userProfile}
           onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <HomeBackgroundModal
+          open={homeBgModalOpen}
+          config={homeConfig}
+          preLobbySlides={preLobbySlides}
+          adminDisplayName={resolvedDisplayName || 'Admin'}
+          initialTab="upload"
+          initialTarget={homeBgModalTarget}
+          onClose={() => setHomeBgModalOpen(false)}
           onNotify={showToast}
         />
         {playerProfileModalEl}
@@ -6329,6 +6448,7 @@ export default function App() {
           isPreview
           isGlobalAdmin={isGlobalAdmin}
           personalBg={personalBg}
+          homeConfig={homeConfig}
           soundEnabled={soundPrefs.enabled}
           unreadNotifications={unreadNotifications}
           unreadChatCount={unreadPrivateCount}
@@ -6344,6 +6464,20 @@ export default function App() {
           onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
           onToggleSound={handleToggleSound}
           onOpenBackground={() => openPersonalModal('bg')}
+          onOpenEditHomeBackground={
+            isGlobalAdmin
+              ? () => {
+                  setHomeBgModalTarget(
+                    previewParty.universe === 'yellowjackets'
+                      ? 'yellowjackets'
+                      : previewParty.universe === 'scream'
+                        ? 'scream'
+                        : 'home',
+                  );
+                  setHomeBgModalOpen(true);
+                }
+              : undefined
+          }
           onOpenHome={() => {
             setPreviewLobby(false);
             setAppScreen('home');
@@ -6499,6 +6633,16 @@ export default function App() {
           isGlobalAdmin={isGlobalAdmin}
           userProfile={userProfile}
           onClose={() => setAccountModalOpen(false)}
+          onNotify={showToast}
+        />
+        <HomeBackgroundModal
+          open={homeBgModalOpen}
+          config={homeConfig}
+          preLobbySlides={preLobbySlides}
+          adminDisplayName={resolvedDisplayName || 'Admin'}
+          initialTab="upload"
+          initialTarget={homeBgModalTarget}
+          onClose={() => setHomeBgModalOpen(false)}
           onNotify={showToast}
         />
         {playerProfileModalEl}

@@ -312,6 +312,19 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   updatedByName: 'Admin',
 };
 
+export type HomeWallpaperSlotId =
+  | 'home'
+  | 'prelobby'
+  | 'scream'
+  | 'yellowjackets'
+  | 'cover_escola'
+  | 'cover_scream'
+  | 'cover_witch'
+  | 'cover_cidade'
+  | 'cover_yellowjackets';
+
+export type HomeWallpaperMap = Partial<Record<HomeWallpaperSlotId, string>>;
+
 export type FriendRequestStatus = 'pending' | 'accepted';
 
 export interface FriendRequestDoc {
@@ -1099,22 +1112,36 @@ export interface TurnRollPayload {
   flag: '' | 'crit' | 'fail';
 }
 
-function toReadableServiceError(
+export function toReadableServiceError(
   error: unknown,
   fallbackMessage: string,
 ): Error {
   if (error instanceof Error) {
     const msg = error.message || '';
+    const lower = msg.toLowerCase();
+    if (lower.includes('maximum allowed size') || lower.includes('too large')) {
+      return new Error('A imagem escolhida ultrapassa o limite permitido. Tente uma foto menor.');
+    }
+    if (lower.includes('not-found') || lower.includes('no document to update')) {
+      return new Error('O registro da mesa não foi encontrado no servidor.');
+    }
     if (!msg.startsWith('{') && !msg.includes('"authInfo"')) {
-      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+      if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
         return new Error('Permissão negada para realizar esta ação na mesa.');
       }
       return error;
     }
     try {
       const parsed = JSON.parse(msg) as { error?: string };
-      if (parsed?.error?.includes('permission-denied') || parsed?.error?.includes('insufficient permissions')) {
+      const inner = (parsed?.error || '').toLowerCase();
+      if (inner.includes('permission-denied') || inner.includes('insufficient permissions')) {
         return new Error('Permissão negada para realizar esta ação na mesa.');
+      }
+      if (inner.includes('maximum allowed size') || inner.includes('too large')) {
+        return new Error('A imagem escolhida ultrapassa o limite permitido. Tente uma foto menor.');
+      }
+      if (inner.includes('not-found') || inner.includes('no document to update')) {
+        return new Error('O registro da mesa não foi encontrado no servidor.');
       }
     } catch {
       // ignore parse errors
@@ -2257,7 +2284,7 @@ export async function closeLobbySession(
   partyId: string,
   prevClosedSeq: number,
   partyName: string,
-): Promise<void> {
+): Promise<'closed' | 'not_found'> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Entre com a conta administradora para encerrar a sessão.');
@@ -2266,16 +2293,35 @@ export async function closeLobbySession(
     throw new Error('Nenhuma mesa ativa encontrada para encerrar.');
   }
   const path = `parties/${partyId}`;
+  const partyRef = doc(db, 'parties', partyId);
   try {
-    await updateDoc(doc(db, 'parties', partyId), {
+    const snap = await getDoc(partyRef);
+    if (!snap.exists()) {
+      return 'not_found';
+    }
+    const existingData = snap.data() as Partial<LivePartyDoc>;
+    const existingClosedSeq =
+      typeof existingData.lobbyClosedSeq === 'number' &&
+      Number.isFinite(existingData.lobbyClosedSeq)
+        ? Math.round(existingData.lobbyClosedSeq)
+        : 0;
+    const baseSeq = Math.max(Math.round(prevClosedSeq || 0), existingClosedSeq);
+    const safeTimerSeq =
+      typeof existingData.timerSeq === 'number' &&
+      Number.isFinite(existingData.timerSeq)
+        ? clamp(Math.round(existingData.timerSeq), 0, 1000000)
+        : 0;
+
+    await updateDoc(partyRef, {
       lobbyOpen: false,
-      lobbyClosedSeq: Math.min(1000000, Math.max(0, Math.round(prevClosedSeq) + 1)),
+      lobbyClosedSeq: clamp(baseSeq + 1, 1, 1000000),
       diceActivePlayerId: '',
       diceActivePlayerName: '',
       diceStatus: 'idle',
       timerRunning: false,
       timerDurationSec: 0,
       timerEndsAtMs: 0,
+      timerSeq: safeTimerSeq,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -2299,12 +2345,13 @@ export async function closeLobbySession(
   } catch {
     // Notification is best-effort and must not fail session closure
   }
+  return 'closed';
 }
 
 export async function reopenLobbySession(
   partyId: string,
   partyName: string,
-): Promise<void> {
+): Promise<'reopened' | 'not_found'> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Entre com a conta administradora para reabrir a sessão.');
@@ -2313,9 +2360,35 @@ export async function reopenLobbySession(
     throw new Error('Nenhuma mesa ativa encontrada para reabrir.');
   }
   const path = `parties/${partyId}`;
+  const partyRef = doc(db, 'parties', partyId);
   try {
-    await updateDoc(doc(db, 'parties', partyId), {
+    const snap = await getDoc(partyRef);
+    if (!snap.exists()) {
+      return 'not_found';
+    }
+    const existingData = snap.data() as Partial<LivePartyDoc>;
+    const safeTimerDuration =
+      typeof existingData.timerDurationSec === 'number' &&
+      Number.isFinite(existingData.timerDurationSec)
+        ? clamp(Math.round(existingData.timerDurationSec), 0, 3600)
+        : 0;
+    const safeTimerEndsAtMs =
+      typeof existingData.timerEndsAtMs === 'number' &&
+      Number.isFinite(existingData.timerEndsAtMs)
+        ? Math.max(0, Math.round(existingData.timerEndsAtMs))
+        : 0;
+    const safeTimerSeq =
+      typeof existingData.timerSeq === 'number' &&
+      Number.isFinite(existingData.timerSeq)
+        ? clamp(Math.round(existingData.timerSeq), 0, 1000000)
+        : 0;
+
+    await updateDoc(partyRef, {
       lobbyOpen: true,
+      timerRunning: Boolean(existingData.timerRunning),
+      timerDurationSec: safeTimerDuration,
+      timerEndsAtMs: safeTimerEndsAtMs,
+      timerSeq: safeTimerSeq,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -2339,6 +2412,7 @@ export async function reopenLobbySession(
   } catch {
     // Notification is best-effort and must not fail session reopen
   }
+  return 'reopened';
 }
 
 // ============================================================================
@@ -2735,6 +2809,81 @@ export function subscribeToHomeConfig(
   );
 }
 
+const VALID_WALLPAPER_SLOTS: HomeWallpaperSlotId[] = [
+  'home',
+  'prelobby',
+  'scream',
+  'yellowjackets',
+  'cover_escola',
+  'cover_scream',
+  'cover_witch',
+  'cover_cidade',
+  'cover_yellowjackets',
+];
+
+export function subscribeToHomeWallpapers(
+  onWallpapers: (wallpapers: HomeWallpaperMap) => void,
+  onError?: (err: unknown) => void,
+) {
+  const path = 'appConfig/home/wallpapers';
+  return onSnapshot(
+    query(collection(db, 'appConfig', 'home', 'wallpapers'), limit(20)),
+    (snap) => {
+      const next: HomeWallpaperMap = {};
+      for (const docSnap of snap.docs) {
+        const slot = docSnap.id as HomeWallpaperSlotId;
+        if (!VALID_WALLPAPER_SLOTS.includes(slot)) continue;
+        const raw = docSnap.data() as { imageUrl?: string };
+        const safeUrl = safeHomeBgImageUrl(raw.imageUrl);
+        if (safeUrl) {
+          next[slot] = safeUrl;
+        }
+      }
+      onWallpapers(next);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export function mergeHomeConfigWithWallpapers(
+  config: HomeConfigDoc,
+  wallpapers: HomeWallpaperMap,
+): HomeConfigDoc {
+  return {
+    ...config,
+    bgImage:
+      config.bgMode === 'upload'
+        ? wallpapers.home || config.bgImage
+        : config.bgImage || wallpapers.home || '',
+    preLobbyBgImage:
+      config.preLobbyBgMode === 'upload' || config.preLobbyBgMode === 'slideshow'
+        ? wallpapers.prelobby || config.preLobbyBgImage || ''
+        : config.preLobbyBgImage || wallpapers.prelobby || '',
+    screamBgImage:
+      config.screamBgMode === 'upload'
+        ? wallpapers.scream || config.screamBgImage || ''
+        : config.screamBgImage || wallpapers.scream || '',
+    yellowjacketsBgImage:
+      config.yellowjacketsBgMode === 'upload'
+        ? wallpapers.yellowjackets || config.yellowjacketsBgImage || ''
+        : config.yellowjacketsBgImage || wallpapers.yellowjackets || '',
+    worldEscolaCoverImage: wallpapers.cover_escola || config.worldEscolaCoverImage || '',
+    worldScreamCoverImage: wallpapers.cover_scream || config.worldScreamCoverImage || '',
+    worldWitchCoverImage: wallpapers.cover_witch || config.worldWitchCoverImage || '',
+    worldCidadeCoverImage: wallpapers.cover_cidade || config.worldCidadeCoverImage || '',
+    worldYellowjacketsCoverImage:
+      wallpapers.cover_yellowjackets || config.worldYellowjacketsCoverImage || '',
+  };
+}
+
 export async function updateHomeConfig(payload: {
   bgMode?: HomeBgMode;
   presetId?: string;
@@ -3036,14 +3185,103 @@ export async function updateHomeConfig(payload: {
           ? prev.yellowjacketsActiveLobbyOpen
           : true;
 
+    // Offload heavy data:image/... strings to dedicated appConfig/home/wallpapers/{slotId} docs
+    // so appConfig/home stays lightweight (< 10 KB) and never exceeds Firestore's 1 MiB doc limit.
+    const resolveAndPersistSlot = async (
+      slotId: HomeWallpaperSlotId,
+      explicitValue: string | undefined,
+      prevValue: string,
+      maxAllowedFn: (v?: string | null) => string,
+    ): Promise<string> => {
+      const candidate =
+        explicitValue !== undefined ? maxAllowedFn(explicitValue) : maxAllowedFn(prevValue);
+      if (candidate.startsWith('data:image/')) {
+        const safeWallpaper = safeHomeBgImageUrl(candidate);
+        if (safeWallpaper) {
+          await setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
+            id: slotId,
+            imageUrl: safeWallpaper,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return '';
+      }
+      if (explicitValue !== undefined) {
+        await deleteDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId)).catch(() => {});
+      }
+      return candidate;
+    };
+
+    const [
+      persistedBgImage,
+      persistedPreLobbyBgImage,
+      persistedScreamBgImage,
+      persistedYjBgImage,
+      persistedCoverEscola,
+      persistedCoverScream,
+      persistedCoverWitch,
+      persistedCoverCidade,
+      persistedCoverYj,
+    ] = await Promise.all([
+      resolveAndPersistSlot('home', payload.bgImage, nextBgImage, safeHomeBgImageUrl),
+      resolveAndPersistSlot(
+        'prelobby',
+        payload.preLobbyBgImage,
+        nextPreLobbyBgImage,
+        safeHomeBgImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'scream',
+        payload.screamBgImage,
+        nextScreamBgImage,
+        safeHomeBgImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'yellowjackets',
+        payload.yellowjacketsBgImage,
+        nextYjBgImage,
+        safeHomeBgImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'cover_escola',
+        payload.worldEscolaCoverImage,
+        nextWorldEscolaCoverImage,
+        safeNotificationImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'cover_scream',
+        payload.worldScreamCoverImage,
+        nextWorldScreamCoverImage,
+        safeNotificationImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'cover_witch',
+        payload.worldWitchCoverImage,
+        nextWorldWitchCoverImage,
+        safeNotificationImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'cover_cidade',
+        payload.worldCidadeCoverImage,
+        nextWorldCidadeCoverImage,
+        safeNotificationImageUrl,
+      ),
+      resolveAndPersistSlot(
+        'cover_yellowjackets',
+        payload.worldYellowjacketsCoverImage,
+        nextWorldYellowjacketsCoverImage,
+        safeNotificationImageUrl,
+      ),
+    ]);
+
     await setDoc(doc(db, 'appConfig', 'home'), {
       bgMode: nextBgMode,
       presetId: nextPresetId,
-      bgImage: nextBgImage,
+      bgImage: persistedBgImage,
       bgOverlay: nextBgOverlay,
       preLobbyBgMode: nextPreLobbyBgMode,
       preLobbyPresetId: nextPreLobbyPresetId,
-      preLobbyBgImage: nextPreLobbyBgImage,
+      preLobbyBgImage: persistedPreLobbyBgImage,
       preLobbyBgOverlay: nextPreLobbyBgOverlay,
       preLobbyEffect: nextPreLobbyEffect,
       preLobbySlideDurationSec: nextPreLobbySlideDurationSec,
@@ -3053,7 +3291,7 @@ export async function updateHomeConfig(payload: {
       activeLobbyOpen: nextLobbyOpen,
       screamBgMode: nextScreamBgMode,
       screamPresetId: nextScreamPresetId,
-      screamBgImage: nextScreamBgImage,
+      screamBgImage: persistedScreamBgImage,
       screamBgOverlay: nextScreamBgOverlay,
       screamActivePartyId: nextScreamPartyId,
       screamActivePartyName: nextScreamPartyName,
@@ -3062,15 +3300,15 @@ export async function updateHomeConfig(payload: {
       activeCidadeOpen: nextCidadeOpen,
       voorheesBio: nextVoorheesBio,
       voorheesSocials: nextVoorheesSocials,
-      worldEscolaCoverImage: nextWorldEscolaCoverImage,
-      worldScreamCoverImage: nextWorldScreamCoverImage,
-      worldWitchCoverImage: nextWorldWitchCoverImage,
-      worldCidadeCoverImage: nextWorldCidadeCoverImage,
-      worldYellowjacketsCoverImage: nextWorldYellowjacketsCoverImage,
+      worldEscolaCoverImage: persistedCoverEscola,
+      worldScreamCoverImage: persistedCoverScream,
+      worldWitchCoverImage: persistedCoverWitch,
+      worldCidadeCoverImage: persistedCoverCidade,
+      worldYellowjacketsCoverImage: persistedCoverYj,
       yellowjacketsUnlocked: nextYjUnlocked,
       yellowjacketsBgMode: nextYjBgMode,
       yellowjacketsPresetId: nextYjPresetId,
-      yellowjacketsBgImage: nextYjBgImage,
+      yellowjacketsBgImage: persistedYjBgImage,
       yellowjacketsBgOverlay: nextYjBgOverlay,
       yellowjacketsActivePartyId: nextYjPartyId,
       yellowjacketsActivePartyName: nextYjPartyName,
@@ -3079,7 +3317,14 @@ export async function updateHomeConfig(payload: {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível salvar a configuração global.',
+      );
+    }
   }
 }
 
