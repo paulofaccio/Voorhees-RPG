@@ -5,10 +5,34 @@ export type YellowjacketsCatalogKind =
   | 'item'
   | 'recipe'
   | 'building'
+  | 'sewing'
   | 'mechanic'
   | 'trauma';
 
-export type YellowjacketsCraftKind = 'item' | 'weapon' | 'building' | 'recipe';
+export type YellowjacketsCraftKind = 'item' | 'weapon' | 'building' | 'recipe' | 'sewing';
+
+export type YjClothingSlot = 'head' | 'torso' | 'legs' | 'feet' | 'accessory';
+
+export const YJ_CLOTHING_SLOTS: {
+  id: YjClothingSlot;
+  label: string;
+  shortLabel: string;
+  hint: string;
+}[] = [
+  { id: 'head', label: 'Cabeça', shortLabel: 'Cabeça', hint: 'Gorros, capuzes e toucas térmicas' },
+  { id: 'torso', label: 'Torso', shortLabel: 'Torso', hint: 'Casacos, jaquetas e suéteres pesados' },
+  { id: 'legs', label: 'Calças', shortLabel: 'Calças', hint: 'Calças forradas e perneiras de frio' },
+  { id: 'feet', label: 'Pés', shortLabel: 'Pés', hint: 'Botas forradas e meias de lã' },
+  { id: 'accessory', label: 'Acessório', shortLabel: 'Acessório', hint: 'Luvas, cachecóis e mantas' },
+];
+
+export const YJ_SEASON_PRESETS: string[] = [
+  'Primavera',
+  'Verão',
+  'Outono',
+  'Inverno',
+  'Nevasca Severa',
+];
 
 export type YellowjacketsGeneralTabId = 'class' | 'backpack' | 'animal' | 'mechanic' | 'trauma';
 
@@ -30,6 +54,8 @@ export interface YellowjacketsStarterTemplate {
   galleryImages: string[];
   requirements: YellowjacketsRequirement[];
   outputQty: number;
+  clothingSlot?: YjClothingSlot | '';
+  warmthBonus?: number;
   sortOrder: number;
 }
 
@@ -47,9 +73,9 @@ export const YELLOWJACKETS_TAB_META: {
   },
   {
     id: 'backpack',
-    label: 'Mochila',
+    label: 'Mochila & Vestuário',
     shortLabel: 'Mochila',
-    description: 'Recursos, alimentos e equipamentos carregados por cada sobrevivente.',
+    description: 'Recursos da sobrevivente e slots fixos de roupas para segurar o frio.',
   },
   {
     id: 'animal',
@@ -73,9 +99,9 @@ export const YELLOWJACKETS_TAB_META: {
 
 export const YELLOWJACKETS_CRAFT_TAB_META = {
   id: 'craft' as const,
-  label: 'Craft',
+  label: 'Área de Craft',
   shortLabel: 'Craft',
-  description: 'Crie itens, armas, construções e receitas gastando automaticamente os materiais da mochila.',
+  description: 'Costure roupas térmicas, cozinhe, construa abrigos e crie armas gastando materiais da mochila.',
 };
 
 export const YELLOWJACKETS_CRAFT_FILTERS: {
@@ -84,10 +110,11 @@ export const YELLOWJACKETS_CRAFT_FILTERS: {
   singularLabel: string;
 }[] = [
   { id: 'all', label: 'Todos', singularLabel: 'Craft' },
-  { id: 'item', label: 'Itens', singularLabel: 'Item' },
-  { id: 'weapon', label: 'Armas', singularLabel: 'Arma' },
-  { id: 'building', label: 'Construções', singularLabel: 'Construção' },
+  { id: 'sewing', label: 'Costurar', singularLabel: 'Roupa' },
   { id: 'recipe', label: 'Cozinhar', singularLabel: 'Receita' },
+  { id: 'building', label: 'Construções', singularLabel: 'Construção' },
+  { id: 'weapon', label: 'Armas', singularLabel: 'Arma' },
+  { id: 'item', label: 'Itens', singularLabel: 'Item' },
 ];
 
 export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
@@ -284,6 +311,122 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     ],
     outputQty: 1,
     sortOrder: 70,
+  },
+  {
+    id: 'yj_item_tecido',
+    kind: 'item',
+    name: 'Retalhos & Pele',
+    subtitle: 'Recurso Base · Costura',
+    description: 'Tecido grosso de uniformes, mantas do avião e couro tratado de caça para costurar roupas térmicas.',
+    attributes: 'Tipo: Material de Costura',
+    passive: 'Indispensável na estação Costurar para produzir peças que somam temperatura.',
+    weakness: 'Precisa secar longe da chuva antes de costurar.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 55,
+  },
+
+  // Costurar (Roupas Térmicas com Slot Fixo e Bônus de Temperatura)
+  {
+    id: 'yj_sewing_calca',
+    kind: 'sewing',
+    name: 'Calça Térmica Forrada',
+    subtitle: 'Slot: Calças · +5 °C de Temperatura',
+    description: 'Calça reforçada com forro duplo de tecido e pele costurada para barrar o vento gelado nas pernas.',
+    attributes: 'Proteção Térmica: +5 °C · Slot Fixo: Calças',
+    passive: 'Soma +5 pontos no medidor de temperatura ao equipar no vestuário.',
+    weakness: 'Só funciona quando equipada no slot Calças.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [
+      { itemName: 'Retalhos & Pele', qty: 2 },
+      { itemName: 'Corda de Nylon', qty: 1 },
+    ],
+    outputQty: 1,
+    clothingSlot: 'legs',
+    warmthBonus: 5,
+    sortOrder: 10,
+  },
+  {
+    id: 'yj_sewing_casaco',
+    kind: 'sewing',
+    name: 'Casaco de Pele Costurado',
+    subtitle: 'Slot: Torso · +8 °C de Temperatura',
+    description: 'Jaqueta pesada remendada com couro tratado e camadas de lã para segurar o calor vital no tronco.',
+    attributes: 'Proteção Térmica: +8 °C · Slot Fixo: Torso',
+    passive: 'Principal camada contra nevascas ao equipar no slot Torso.',
+    weakness: 'Exige bastante material de costura.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [
+      { itemName: 'Retalhos & Pele', qty: 3 },
+      { itemName: 'Corda de Nylon', qty: 2 },
+    ],
+    outputQty: 1,
+    clothingSlot: 'torso',
+    warmthBonus: 8,
+    sortOrder: 20,
+  },
+  {
+    id: 'yj_sewing_botas',
+    kind: 'sewing',
+    name: 'Botas Forradas para Neve',
+    subtitle: 'Slot: Pés · +5 °C de Temperatura',
+    description: 'Botas vedadas com tiras de nylon e palmilha grossa para impedir queimaduras de gelo nos pés.',
+    attributes: 'Proteção Térmica: +5 °C · Slot Fixo: Pés',
+    passive: 'Soma +5 pontos de temperatura quando equipada no slot Pés.',
+    weakness: 'Precisa ser reparada após trilhas longas na lama.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [
+      { itemName: 'Retalhos & Pele', qty: 2 },
+      { itemName: 'Corda de Nylon', qty: 1 },
+    ],
+    outputQty: 1,
+    clothingSlot: 'feet',
+    warmthBonus: 5,
+    sortOrder: 30,
+  },
+  {
+    id: 'yj_sewing_gorro',
+    kind: 'sewing',
+    name: 'Gorro de Lã Grossa',
+    subtitle: 'Slot: Cabeça · +3 °C de Temperatura',
+    description: 'Touca costurada à mão que cobre as orelhas e reduz a perda de calor pela cabeça.',
+    attributes: 'Proteção Térmica: +3 °C · Slot Fixo: Cabeça',
+    passive: 'Leve e fácil de costurar para completar a meta do clima.',
+    weakness: '',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [
+      { itemName: 'Retalhos & Pele', qty: 1 },
+      { itemName: 'Corda de Nylon', qty: 1 },
+    ],
+    outputQty: 1,
+    clothingSlot: 'head',
+    warmthBonus: 3,
+    sortOrder: 40,
+  },
+  {
+    id: 'yj_sewing_luvas',
+    kind: 'sewing',
+    name: 'Cachecol & Luvas de Lã',
+    subtitle: 'Slot: Acessório · +4 °C de Temperatura',
+    description: 'Conjunto térmico para aquecer pescoço e dedos sem perder firmeza para segurar ferramentas.',
+    attributes: 'Proteção Térmica: +4 °C · Slot Fixo: Acessório',
+    passive: 'Complementa o vestuário até atingir a temperatura exigida pela estação.',
+    weakness: '',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [
+      { itemName: 'Retalhos & Pele', qty: 2 },
+    ],
+    outputQty: 1,
+    clothingSlot: 'accessory',
+    warmthBonus: 4,
+    sortOrder: 50,
   },
 
   // Receitas (Cozinhar)

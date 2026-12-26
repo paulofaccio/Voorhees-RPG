@@ -510,7 +510,12 @@ service cloud.firestore {
       return url is string && (
         url.size() == 0
         || (url.size() <= 200 && url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
-        || (url.size() <= 220000 && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        || (url.size() >= 26 && url.size() <= 220000 && (
+          url[0:23] == 'data:image/jpeg;base64,'
+          || url[0:22] == 'data:image/jpg;base64,'
+          || url[0:22] == 'data:image/png;base64,'
+          || url[0:23] == 'data:image/webp;base64,'
+        ))
       );
     }
 
@@ -569,7 +574,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'friendCode', 'isOnline', 'statusText', 'avatarPhotoUrl', 'bio',
           'accentColor', 'bannerColor', 'bannerImage', 'profileTitle', 'characterClass',
-          'lastSeen', 'updatedAt'
+          'currentLobbyPartyId', 'lastSeen', 'updatedAt'
         ])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
@@ -583,6 +588,7 @@ service cloud.firestore {
         && (!('bannerImage' in data) || isValidNotificationImage(data.bannerImage))
         && (!('profileTitle' in data) || (data.profileTitle is string && data.profileTitle.size() <= 40))
         && (!('characterClass' in data) || (data.characterClass is string && data.characterClass.size() <= 32))
+        && (!('currentLobbyPartyId' in data) || (data.currentLobbyPartyId is string && data.currentLobbyPartyId.size() <= 64 && data.currentLobbyPartyId.matches('^[a-zA-Z0-9_\\-]*$')))
         && data.lastSeen is timestamp
         && data.updatedAt is timestamp;
     }
@@ -616,7 +622,12 @@ service cloud.firestore {
         url.size() == 0
         || (url.size() <= 200 && url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
         || (url.size() <= 1000 && url.matches('^https://[^\\s]+$'))
-        || (url.size() <= 380000 && url.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        || (url.size() >= 26 && url.size() <= 380000 && (
+          url[0:23] == 'data:image/jpeg;base64,'
+          || url[0:22] == 'data:image/jpg;base64,'
+          || url[0:22] == 'data:image/png;base64,'
+          || url[0:23] == 'data:image/webp;base64,'
+        ))
       );
     }
 
@@ -683,11 +694,7 @@ service cloud.firestore {
     // Validation blueprint: HomeConfig
     function isValidHomeConfig(data) {
       return data.keys().hasAll(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
-        && data.keys().removeAll([
-          'yellowjacketsUnlocked', 'yellowjacketsBgMode', 'yellowjacketsPresetId', 'yellowjacketsBgImage',
-          'yellowjacketsBgOverlay', 'yellowjacketsActivePartyId', 'yellowjacketsActivePartyName',
-          'yellowjacketsActiveLobbyOpen', 'worldYellowjacketsCoverImage'
-        ]).hasOnly([
+        && data.keys().hasOnly([
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
           'preLobbyBgMode', 'preLobbyPresetId', 'preLobbyBgImage', 'preLobbyBgOverlay',
           'preLobbyEffect', 'preLobbySlideDurationSec', 'preLobbySlideCount',
@@ -697,6 +704,10 @@ service cloud.firestore {
           'activeCidadeRoomId', 'activeCidadeOpen',
           'voorheesBio', 'voorheesSocials',
           'worldEscolaCoverImage', 'worldScreamCoverImage', 'worldWitchCoverImage', 'worldCidadeCoverImage',
+          'worldYellowjacketsCoverImage',
+          'yellowjacketsUnlocked', 'yellowjacketsBgMode', 'yellowjacketsPresetId', 'yellowjacketsBgImage',
+          'yellowjacketsBgOverlay', 'yellowjacketsActivePartyId', 'yellowjacketsActivePartyName',
+          'yellowjacketsActiveLobbyOpen',
           'updatedByName', 'updatedAt'
         ])
         && data.bgMode is string && data.bgMode in ['default', 'preset', 'upload', 'url']
@@ -827,10 +838,11 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'kind', 'name', 'subtitle', 'description', 'attributes', 'passive', 'weakness',
-          'imageUrl', 'galleryImages', 'requirements', 'outputQty', 'sortOrder', 'createdAt', 'updatedAt'
+          'imageUrl', 'galleryImages', 'requirements', 'outputQty', 'clothingSlot', 'warmthBonus',
+          'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.kind is string && data.kind in ['class', 'animal', 'weapon', 'item', 'recipe', 'building', 'mechanic', 'trauma']
+        && data.kind is string && data.kind in ['class', 'animal', 'weapon', 'item', 'recipe', 'building', 'sewing', 'mechanic', 'trauma']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.subtitle is string && data.subtitle.size() <= 80
         && data.description is string && data.description.size() <= 1200
@@ -841,6 +853,8 @@ service cloud.firestore {
         && isValidYjGalleryList(data.galleryImages)
         && isValidYjRequirementsList(data.requirements)
         && data.outputQty is int && data.outputQty >= 1 && data.outputQty <= 99
+        && (!('clothingSlot' in data) || (data.clothingSlot is string && data.clothingSlot in ['', 'head', 'torso', 'legs', 'feet', 'accessory']))
+        && (!('warmthBonus' in data) || (data.warmthBonus is int && data.warmthBonus >= 0 && data.warmthBonus <= 100))
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -849,23 +863,54 @@ service cloud.firestore {
     function isValidYjBackpackItem(item) {
       return item is map
         && item.keys().hasAll(['id', 'name', 'quantity', 'category', 'imageUrl', 'notes'])
-        && item.keys().hasOnly(['id', 'name', 'quantity', 'category', 'imageUrl', 'notes'])
+        && item.keys().hasOnly([
+          'id', 'name', 'quantity', 'category', 'imageUrl', 'notes',
+          'clothingSlot', 'warmthBonus', 'craftedFromSewing', 'catalogId'
+        ])
         && item.id is string && item.id.size() >= 1 && item.id.size() <= 80 && isValidId(item.id)
         && item.name is string && item.name.size() >= 1 && item.name.size() <= 60
         && item.quantity is int && item.quantity >= 1 && item.quantity <= 999
-        && item.category is string && item.category in ['resource', 'food', 'weapon', 'item']
+        && item.category is string && item.category in ['resource', 'food', 'weapon', 'item', 'clothing']
         && isValidHomeBgUrl(item.imageUrl)
-        && item.notes is string && item.notes.size() <= 240;
+        && item.notes is string && item.notes.size() <= 240
+        && (!('clothingSlot' in item) || (item.clothingSlot is string && item.clothingSlot in ['', 'head', 'torso', 'legs', 'feet', 'accessory']))
+        && (!('warmthBonus' in item) || (item.warmthBonus is int && item.warmthBonus >= 0 && item.warmthBonus <= 100))
+        && (!('craftedFromSewing' in item) || item.craftedFromSewing is bool)
+        && (!('catalogId' in item) || (item.catalogId is string && item.catalogId.size() <= 80 && (item.catalogId == '' || isValidId(item.catalogId))));
+    }
+
+    function isValidYjEquippedSlotEntry(entry, expectedSlot) {
+      return entry is map
+        && entry.keys().hasAll(['itemId', 'name', 'slot', 'warmthBonus', 'imageUrl', 'catalogId', 'craftedFromSewing'])
+        && entry.keys().hasOnly(['itemId', 'name', 'slot', 'warmthBonus', 'imageUrl', 'catalogId', 'craftedFromSewing'])
+        && entry.itemId is string && entry.itemId.size() >= 1 && entry.itemId.size() <= 80 && isValidId(entry.itemId)
+        && entry.name is string && entry.name.size() >= 1 && entry.name.size() <= 60
+        && entry.slot is string && entry.slot == expectedSlot && entry.slot in ['head', 'torso', 'legs', 'feet', 'accessory']
+        && entry.warmthBonus is int && entry.warmthBonus >= 0 && entry.warmthBonus <= 100
+        && isValidHomeBgUrl(entry.imageUrl)
+        && entry.catalogId is string && entry.catalogId.size() >= 1 && entry.catalogId.size() <= 80 && isValidId(entry.catalogId)
+        && entry.craftedFromSewing == true;
+    }
+
+    function isValidYjEquippedClothing(equipped) {
+      return equipped is map
+        && equipped.keys().hasOnly(['head', 'torso', 'legs', 'feet', 'accessory'])
+        && (!('head' in equipped) || equipped.head == null || isValidYjEquippedSlotEntry(equipped.head, 'head'))
+        && (!('torso' in equipped) || equipped.torso == null || isValidYjEquippedSlotEntry(equipped.torso, 'torso'))
+        && (!('legs' in equipped) || equipped.legs == null || isValidYjEquippedSlotEntry(equipped.legs, 'legs'))
+        && (!('feet' in equipped) || equipped.feet == null || isValidYjEquippedSlotEntry(equipped.feet, 'feet'))
+        && (!('accessory' in equipped) || equipped.accessory == null || isValidYjEquippedSlotEntry(equipped.accessory, 'accessory'));
     }
 
     function isValidYjBackpack(data, partyId, charId) {
       return data.keys().hasAll(['charId', 'partyId', 'items', 'updatedAt'])
-        && data.keys().hasOnly(['charId', 'partyId', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['charId', 'partyId', 'items', 'equippedClothing', 'updatedAt'])
         && data.charId is string && data.charId == charId && isValidId(data.charId)
         && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
         && data.items is list && data.items.size() <= 30
         && (data.items.size() == 0 || isValidYjBackpackItem(data.items[0]))
         && (data.items.size() <= 1 || isValidYjBackpackItem(data.items[data.items.size() - 1]))
+        && (!('equippedClothing' in data) || isValidYjEquippedClothing(data.equippedClothing))
         && data.updatedAt is timestamp;
     }
 
@@ -985,6 +1030,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'universeId', 'recapEpisode', 'recapTitle', 'recapText', 'recapUpdatedAtMs',
           'mapTitle', 'mapImageUrl', 'turnRound', 'turnActiveIndex', 'turnEntries',
+          'seasonName', 'requiredTemperature',
           'updatedByUid', 'updatedAt'
         ])
         && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream', 'yellowjackets']
@@ -997,6 +1043,8 @@ service cloud.firestore {
         && data.turnRound is int && data.turnRound >= 1 && data.turnRound <= 999
         && data.turnActiveIndex is int && data.turnActiveIndex >= 0 && data.turnActiveIndex <= 16
         && isValidTurnEntryList(data.turnEntries)
+        && (!('seasonName' in data) || (data.seasonName is string && data.seasonName.size() <= 40))
+        && (!('requiredTemperature' in data) || (data.requiredTemperature is int && data.requiredTemperature >= 0 && data.requiredTemperature <= 100))
         && data.updatedByUid is string && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
@@ -1598,13 +1646,10 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(partyId)
           && isValidId(viewerUid)
-          && (viewerUid == request.auth.uid
-            || isPartyOwner(partyId)
-            || exists(/databases/$(database)/documents/parties/$(partyId)/viewers/$(request.auth.uid)));
+          && exists(/databases/$(database)/documents/parties/$(partyId));
         allow list: if isSignedIn()
           && isValidId(partyId)
-          && (isPartyOwner(partyId)
-            || exists(/databases/$(database)/documents/parties/$(partyId)/viewers/$(request.auth.uid)));
+          && exists(/databases/$(database)/documents/parties/$(partyId));
 
         allow create: if isSignedIn()
           && isValidId(partyId)
@@ -2250,7 +2295,7 @@ service cloud.firestore {
               get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
               && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId))
               && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'equippedClothing', 'updatedAt'])
             )
           );
 
@@ -2357,7 +2402,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'isOnline', 'statusText', 'avatarPhotoUrl', 'bio',
           'accentColor', 'bannerColor', 'bannerImage', 'profileTitle', 'characterClass',
-          'lastSeen', 'updatedAt'
+          'currentLobbyPartyId', 'lastSeen', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn()
@@ -2851,11 +2896,18 @@ service cloud.firestore {
 
       allow update: if isAdmin()
         && isValidId(roomId)
-        && isValidCidadeRoom(incoming(), roomId)
         && incoming().roomId == existing().roomId
         && incoming().hostUid == existing().hostUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isValidCidadeRoom(incoming(), roomId)
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['lobbyOpen', 'timerPaused', 'updatedAt'])
+            && incoming().lobbyOpen is bool
+            && incoming().timerPaused is bool
+          )
+        );
 
       allow delete: if isAdmin() && isValidId(roomId);
 

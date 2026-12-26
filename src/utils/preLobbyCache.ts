@@ -87,6 +87,39 @@ export function loadCachedHomeConfig(): HomeConfigDoc | null {
         typeof parsed.worldCidadeCoverImage === 'string'
           ? parsed.worldCidadeCoverImage
           : '',
+      worldYellowjacketsCoverImage:
+        typeof parsed.worldYellowjacketsCoverImage === 'string'
+          ? parsed.worldYellowjacketsCoverImage
+          : '',
+      yellowjacketsUnlocked:
+        typeof parsed.yellowjacketsUnlocked === 'boolean'
+          ? parsed.yellowjacketsUnlocked
+          : false,
+      yellowjacketsBgMode: parsed.yellowjacketsBgMode ?? 'default',
+      yellowjacketsPresetId:
+        typeof parsed.yellowjacketsPresetId === 'string'
+          ? parsed.yellowjacketsPresetId
+          : '',
+      yellowjacketsBgImage:
+        typeof parsed.yellowjacketsBgImage === 'string'
+          ? parsed.yellowjacketsBgImage
+          : '',
+      yellowjacketsBgOverlay:
+        typeof parsed.yellowjacketsBgOverlay === 'number'
+          ? parsed.yellowjacketsBgOverlay
+          : 50,
+      yellowjacketsActivePartyId:
+        typeof parsed.yellowjacketsActivePartyId === 'string'
+          ? parsed.yellowjacketsActivePartyId
+          : '',
+      yellowjacketsActivePartyName:
+        typeof parsed.yellowjacketsActivePartyName === 'string'
+          ? parsed.yellowjacketsActivePartyName
+          : '',
+      yellowjacketsActiveLobbyOpen:
+        typeof parsed.yellowjacketsActiveLobbyOpen === 'boolean'
+          ? parsed.yellowjacketsActiveLobbyOpen
+          : true,
       updatedByName:
         typeof parsed.updatedByName === 'string' ? parsed.updatedByName : 'Admin',
     };
@@ -105,9 +138,15 @@ export function saveCachedHomeConfig(config: HomeConfigDoc): void {
       const compact: HomeConfigDoc = {
         ...serializable,
         bgImage: serializable.bgImage.startsWith('data:') ? '' : serializable.bgImage,
+        preLobbyBgImage: serializable.preLobbyBgImage?.startsWith('data:')
+          ? ''
+          : serializable.preLobbyBgImage,
         screamBgImage: serializable.screamBgImage?.startsWith('data:')
           ? ''
           : serializable.screamBgImage,
+        yellowjacketsBgImage: serializable.yellowjacketsBgImage?.startsWith('data:')
+          ? ''
+          : serializable.yellowjacketsBgImage,
         worldEscolaCoverImage: serializable.worldEscolaCoverImage?.startsWith('data:')
           ? ''
           : serializable.worldEscolaCoverImage,
@@ -120,6 +159,9 @@ export function saveCachedHomeConfig(config: HomeConfigDoc): void {
         worldCidadeCoverImage: serializable.worldCidadeCoverImage?.startsWith('data:')
           ? ''
           : serializable.worldCidadeCoverImage,
+        worldYellowjacketsCoverImage: serializable.worldYellowjacketsCoverImage?.startsWith('data:')
+          ? ''
+          : serializable.worldYellowjacketsCoverImage,
       };
       window.localStorage.setItem(HOME_CONFIG_CACHE_KEY, JSON.stringify(compact));
     } catch {

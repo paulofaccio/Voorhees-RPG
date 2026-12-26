@@ -36,16 +36,21 @@ import {
   Shield,
   ShieldCheck,
   Skull,
+  Snowflake,
   Sparkles,
   Star,
   StopCircle,
   Swords,
+  Thermometer,
   Trash2,
   Users,
   Utensils,
   Vault,
   Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
+  Wrench,
   X,
   XCircle,
   Zap,
@@ -80,12 +85,13 @@ import {
   YjBackpackDoc,
   YjBuildingDoc,
   YjTraumaDoc,
+  computeSurvivorWarmth,
   isCompetitionDuelMode,
   safeProfilePhotoUrl,
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
 import { ScreamCatalogPanel } from './ScreamCatalog';
-import { YellowjacketsCatalogPanel } from './YellowjacketsCatalog';
+import { YellowjacketsCatalogPanel, YjClimateBar } from './YellowjacketsCatalog';
 import { GmLobbyStickyBar, GmLobbySectionKey } from './GmLobbyStickyBar';
 import {
   RPG_GANGS,
@@ -215,6 +221,7 @@ interface LobbyViewProps {
   yjBackpacksByChar?: Record<string, YjBackpackDoc>;
   yjBuildings?: YjBuildingDoc[];
   yjTraumasByChar?: Record<string, YjTraumaDoc>;
+  onSaveYjClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
   onExit: () => void;
 }
 
@@ -240,6 +247,7 @@ function LobbyCharacterCard({
   assignedPlayerPhotoUrl = null,
   purchasedSkillCount = 0,
   activeTrauma = null,
+  temperatureInfo = null,
   onAdjustEconomy,
   onAssignGang,
   onClick,
@@ -251,6 +259,11 @@ function LobbyCharacterCard({
   assignedPlayerPhotoUrl?: string | null;
   purchasedSkillCount?: number;
   activeTrauma?: YjTraumaDoc | null;
+  temperatureInfo?: {
+    current: number;
+    target: number;
+    seasonName: string;
+  } | null;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
   onAssignGang?: (gangId: RpgGangId | '') => Promise<void>;
   onClick?: () => void;
@@ -631,6 +644,50 @@ function LobbyCharacterCard({
         </div>
       )}
 
+      {temperatureInfo && (() => {
+        const target = Math.max(0, Math.round(temperatureInfo.target));
+        const current = Math.max(0, Math.round(temperatureInfo.current));
+        const protectedOk = current >= target;
+        const missing = Math.max(0, target - current);
+        const ratio = target > 0 ? Math.min(1, current / target) : 1;
+        return (
+          <div className="space-y-1 border-t pt-1.5" style={{ borderColor: 'var(--theme-divider)' }}>
+            <div className="flex items-center justify-between text-[10px]">
+              <span
+                className="inline-flex items-center gap-1 font-semibold"
+                style={{ color: protectedOk ? '#6ee7b7' : '#7dd3fc' }}
+              >
+                {protectedOk ? (
+                  <Thermometer className="h-3 w-3 shrink-0 text-emerald-300" aria-hidden="true" />
+                ) : (
+                  <Snowflake className="h-3 w-3 shrink-0 text-sky-300" aria-hidden="true" />
+                )}
+                <span>Temp.</span>
+              </span>
+              <span className="font-mono font-bold tabular-nums">
+                <span style={{ color: protectedOk ? '#6ee7b7' : '#bae6fd' }}>{current}°</span>
+                <span style={{ color: 'var(--theme-text-subtle)' }}>/{target}°</span>
+                <span className="ml-1.5 font-sans text-[10px] font-bold">
+                  {protectedOk ? 'Aquecida' : `-${missing}°`}
+                </span>
+              </span>
+            </div>
+            <div
+              className="h-1.5 w-full overflow-hidden rounded-full"
+              style={{ backgroundColor: 'var(--theme-track)' }}
+            >
+              <div
+                className="h-full w-full origin-left rounded-full transition-[transform,background-color] duration-200"
+                style={{
+                  transform: `scaleX(${ratio})`,
+                  backgroundColor: protectedOk ? '#34d399' : '#38bdf8',
+                }}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
       {activeTrauma && (
         <div
           className="flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-200"
@@ -932,6 +989,7 @@ export function LobbyView({
   yjBackpacksByChar = {},
   yjBuildings = [],
   yjTraumasByChar = {},
+  onSaveYjClimate,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -955,6 +1013,7 @@ export function LobbyView({
     universe: false,
     players: false,
   });
+  const [yjCraftSectionOpen, setYjCraftSectionOpen] = useState(false);
 
   const toggleGmSection = (key: GmLobbySectionKey) => {
     setGmSectionsOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -973,6 +1032,118 @@ export function LobbyView({
   useEffect(() => {
     setScPromptDraft(skillCheckConfig.prompt);
   }, [skillCheckConfig.prompt]);
+
+  const [presenceNowMs, setPresenceNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setPresenceNowMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  type RoomPresenceKind = 'in_room' | 'in_app' | 'absent';
+  interface RoomPresenceEntry {
+    uid: string;
+    displayName: string;
+    seatNumber?: number;
+    isGm: boolean;
+    statusKind: RoomPresenceKind;
+    statusLabel: string;
+    assignedCharName: string;
+    avatarPhotoUrl: string | null;
+  }
+
+  const resolvePresenceStatus = (
+    uid: string,
+  ): { statusKind: RoomPresenceKind; statusLabel: string } => {
+    const prof = assignedPlayerProfiles[uid];
+    const lastMs = prof?.lastSeen?.toMillis ? prof.lastSeen.toMillis() : 0;
+    const isFresh = Boolean(
+      prof?.isOnline && (!lastMs || presenceNowMs - lastMs < 150000),
+    );
+    const isCurrentUserHere = Boolean(currentUserId && uid === currentUserId);
+    if (
+      isCurrentUserHere ||
+      (isFresh && prof?.currentLobbyPartyId === party.partyId)
+    ) {
+      return { statusKind: 'in_room', statusLabel: 'Online na sala' };
+    }
+    if (isFresh) {
+      return { statusKind: 'in_app', statusLabel: 'No app' };
+    }
+    return { statusKind: 'absent', statusLabel: 'Ausente' };
+  };
+
+  const roomPresenceEntries: RoomPresenceEntry[] = (() => {
+    const byUid = new Map<string, RoomPresenceEntry>();
+    const charByPlayerUid = new Map<string, string>();
+    for (const c of characters) {
+      const pid = (c.assignedPlayerId || '').trim();
+      if (pid && !charByPlayerUid.has(pid)) {
+        charByPlayerUid.set(pid, c.name || 'Personagem');
+      }
+    }
+
+    if (party.ownerId) {
+      const st = resolvePresenceStatus(party.ownerId);
+      const prof = assignedPlayerProfiles[party.ownerId];
+      byUid.set(party.ownerId, {
+        uid: party.ownerId,
+        displayName: prof?.displayName || party.ownerName || 'Mestre',
+        isGm: true,
+        statusKind: st.statusKind,
+        statusLabel: st.statusLabel,
+        assignedCharName: charByPlayerUid.get(party.ownerId) || 'Mestre da mesa',
+        avatarPhotoUrl: safeProfilePhotoUrl(prof?.avatarPhotoUrl) || null,
+      });
+    }
+
+    for (const v of viewers) {
+      if (!v.viewerId || byUid.has(v.viewerId)) continue;
+      const st = resolvePresenceStatus(v.viewerId);
+      const prof = assignedPlayerProfiles[v.viewerId];
+      byUid.set(v.viewerId, {
+        uid: v.viewerId,
+        displayName: prof?.displayName || v.displayName || 'Jogador',
+        seatNumber: v.seatNumber,
+        isGm: false,
+        statusKind: st.statusKind,
+        statusLabel: st.statusLabel,
+        assignedCharName: charByPlayerUid.get(v.viewerId) || 'Sem ficha',
+        avatarPhotoUrl: safeProfilePhotoUrl(prof?.avatarPhotoUrl) || null,
+      });
+    }
+
+    for (const c of characters) {
+      const pid = (c.assignedPlayerId || '').trim();
+      if (!pid || byUid.has(pid)) continue;
+      const st = resolvePresenceStatus(pid);
+      const prof = assignedPlayerProfiles[pid];
+      byUid.set(pid, {
+        uid: pid,
+        displayName: prof?.displayName || c.assignedPlayerName || 'Jogador',
+        isGm: false,
+        statusKind: st.statusKind,
+        statusLabel: st.statusLabel,
+        assignedCharName: c.name || 'Personagem',
+        avatarPhotoUrl: safeProfilePhotoUrl(prof?.avatarPhotoUrl) || null,
+      });
+    }
+
+    const orderRank: Record<RoomPresenceKind, number> = {
+      in_room: 0,
+      in_app: 1,
+      absent: 2,
+    };
+    return Array.from(byUid.values()).sort((a, b) => {
+      if (orderRank[a.statusKind] !== orderRank[b.statusKind]) {
+        return orderRank[a.statusKind] - orderRank[b.statusKind];
+      }
+      if (a.isGm !== b.isGm) return a.isGm ? -1 : 1;
+      return (a.seatNumber ?? 99) - (b.seatNumber ?? 99);
+    });
+  })();
+
+  const inRoomCount = roomPresenceEntries.filter((e) => e.statusKind === 'in_room').length;
+  const absentCount = roomPresenceEntries.filter((e) => e.statusKind === 'absent').length;
   const diceStatus = party.diceStatus ?? 'idle';
   const lobbyOpen = party.lobbyOpen !== false;
   const activePlayerId = party.diceActivePlayerId ?? '';
@@ -987,8 +1158,13 @@ export function LobbyView({
   const hasLastRoll = (party.diceLastSeq ?? 0) > 0 && Boolean(party.diceLastExpression);
   const sessionClosedForPlayer = !lobbyOpen && !isGlobalAdmin && !isPreview;
 
+  const isYellowjacketsParty =
+    party.universe === 'yellowjackets' ||
+    (Boolean(homeConfig?.yellowjacketsActivePartyId) &&
+      party.partyId === homeConfig?.yellowjacketsActivePartyId);
+
   const yjGlobalBgOverride =
-    party.universe === 'yellowjackets' && homeConfig
+    isYellowjacketsParty && homeConfig
       ? {
           mode: homeConfig.yellowjacketsBgMode,
           presetId: homeConfig.yellowjacketsPresetId,
@@ -1239,6 +1415,146 @@ export function LobbyView({
             )}
           </div>
         </header>
+
+        {/* Compact Live Room Presence Bar (Visible to Everyone in All RPGs) */}
+        <section
+          aria-label="Jogadores online na sala do lobby"
+          className="theme-card p-3 sm:px-4 sm:py-3 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-w-0">
+              <span className="inline-flex items-center gap-1.5 font-bold" style={{ color: 'var(--theme-text)' }}>
+                <Users className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
+                <span>Presença na sala</span>
+              </span>
+              <span aria-hidden="true" style={{ color: 'var(--theme-text-subtle)' }}>·</span>
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-300 tabular-nums">
+                <Wifi className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>{inRoomCount} online na sala</span>
+              </span>
+              <span aria-hidden="true" style={{ color: 'var(--theme-text-subtle)' }}>·</span>
+              <span className="tabular-nums" style={{ color: 'var(--theme-text-muted)' }}>
+                {absentCount} {absentCount === 1 ? 'ausente' : 'ausentes'}
+              </span>
+              <span aria-hidden="true" style={{ color: 'var(--theme-text-subtle)' }}>·</span>
+              <span className="font-mono tabular-nums" style={{ color: 'var(--theme-text-muted)' }}>
+                {viewers.length}/{MAX_LOBBY_PLAYERS} vagas
+              </span>
+            </div>
+
+            {!isGlobalAdmin && !isPreview && !viewerJoined && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  onConfirmPresence();
+                }}
+                className="touch-btn theme-btn-primary flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap shrink-0"
+              >
+                <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                Confirmar entrada
+              </button>
+            )}
+          </div>
+
+          {roomPresenceEntries.length === 0 ? (
+            <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+              Aguardando jogadores entrarem na sala.
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-stretch gap-2">
+              {roomPresenceEntries.map((entry) => {
+                const isInRoom = entry.statusKind === 'in_room';
+                const isInApp = entry.statusKind === 'in_app';
+                const borderColor = isInRoom
+                  ? 'rgba(52, 211, 153, 0.45)'
+                  : isInApp
+                    ? 'rgba(251, 191, 36, 0.4)'
+                    : 'var(--theme-border)';
+                const statusColor = isInRoom
+                  ? '#6ee7b7'
+                  : isInApp
+                    ? '#fcd34d'
+                    : 'var(--theme-text-subtle)';
+                const content = (
+                  <div className="flex items-center gap-2 min-w-0">
+                    {entry.avatarPhotoUrl ? (
+                      <img
+                        src={entry.avatarPhotoUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="h-7 w-7 shrink-0 rounded-full object-cover border border-white/15"
+                      />
+                    ) : (
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold"
+                        style={{
+                          backgroundColor: isInRoom
+                            ? 'rgba(16, 185, 129, 0.22)'
+                            : 'var(--theme-surface-elevated)',
+                          color: isInRoom ? '#6ee7b7' : 'var(--theme-text-muted)',
+                        }}
+                      >
+                        {entry.isGm ? 'M' : (entry.seatNumber ?? entry.displayName.slice(0, 1).toUpperCase())}
+                      </span>
+                    )}
+                    <div className="min-w-0 text-left leading-tight">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="truncate text-xs font-semibold max-w-[130px]"
+                          style={{ color: isInRoom ? 'var(--theme-text)' : 'var(--theme-text-muted)' }}
+                        >
+                          {entry.displayName}
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] font-semibold shrink-0"
+                          style={{ color: statusColor }}
+                        >
+                          {isInRoom ? (
+                            <Wifi className="h-2.5 w-2.5" aria-hidden="true" />
+                          ) : isInApp ? (
+                            <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                          ) : (
+                            <WifiOff className="h-2.5 w-2.5" aria-hidden="true" />
+                          )}
+                          <span>{entry.statusLabel}</span>
+                        </span>
+                      </div>
+                      <p
+                        className="truncate text-[10px] max-w-[200px]"
+                        style={{ color: 'var(--theme-text-muted)' }}
+                      >
+                        {entry.assignedCharName}
+                      </p>
+                    </div>
+                  </div>
+                );
+
+                return onOpenPlayerProfile ? (
+                  <button
+                    key={entry.uid}
+                    type="button"
+                    onClick={() => onOpenPlayerProfile(entry.uid, entry.displayName)}
+                    title={`${entry.displayName} · ${entry.statusLabel} · ${entry.assignedCharName}`}
+                    className="touch-btn theme-card-inset flex min-h-[42px] items-center px-2.5 py-1.5 transition-colors hover:opacity-90 cursor-pointer"
+                    style={{ borderColor }}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <div
+                    key={entry.uid}
+                    title={`${entry.displayName} · ${entry.statusLabel} · ${entry.assignedCharName}`}
+                    className="theme-card-inset flex min-h-[42px] items-center px-2.5 py-1.5"
+                    style={{ borderColor }}
+                  >
+                    {content}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* Sticky Fixed GM Action Bar */}
         {isGlobalAdmin && (
@@ -2568,58 +2884,78 @@ export function LobbyView({
           </div>
 
           {showCharactersContent && (
-            characters.length === 0 ? (
-              <div className="theme-card p-6 text-center text-sm" style={{ color: 'var(--theme-text-muted)' }}>
-                O Mestre ainda não adicionou personagens à lista do lobby.
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
-                {characters.map((char) => {
-                  const assignedProf = char.assignedPlayerId
-                    ? assignedPlayerProfiles[char.assignedPlayerId]
-                    : undefined;
-                  const charSkillCount = purchasedSkills.filter(
-                    (ps) => ps.charId === char.id,
-                  ).length;
-                  const charTrauma =
-                    party.universe === 'yellowjackets' ? (yjTraumasByChar[char.id] ?? null) : null;
-                  return (
-                    <LobbyCharacterCard
-                      key={char.id}
-                      char={char}
-                      isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
-                      isGlobalAdmin={isGlobalAdmin}
-                      hideGang={party.universe === 'scream' || party.universe === 'yellowjackets'}
-                      assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
-                      purchasedSkillCount={charSkillCount}
-                      activeTrauma={charTrauma}
-                      onAdjustEconomy={
-                        isGlobalAdmin && onAdjustCharacterEconomy
-                          ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
-                          : undefined
-                      }
-                      onAssignGang={
-                        party.universe !== 'scream' &&
-                        party.universe !== 'yellowjackets' &&
-                        isGlobalAdmin &&
-                        onAssignCharacterGang
-                          ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
-                          : undefined
-                      }
-                      onClick={
-                        onInspectCharacter && !sessionClosedForPlayer
-                          ? () => onInspectCharacter(char)
-                          : undefined
-                      }
-                    />
-                  );
-                })}
-              </div>
-            )
+            <div className="space-y-3">
+              {isYellowjacketsParty && (
+                <YjClimateBar
+                  seasonName={worldState?.seasonName || 'Outono'}
+                  requiredTemperature={worldState?.requiredTemperature ?? 20}
+                  isGlobalAdmin={isGlobalAdmin}
+                  onSaveClimate={onSaveYjClimate}
+                  compact
+                />
+              )}
+
+              {characters.length === 0 ? (
+                <div className="theme-card p-6 text-center text-sm" style={{ color: 'var(--theme-text-muted)' }}>
+                  O Mestre ainda não adicionou personagens à lista do lobby.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
+                  {characters.map((char) => {
+                    const assignedProf = char.assignedPlayerId
+                      ? assignedPlayerProfiles[char.assignedPlayerId]
+                      : undefined;
+                    const charSkillCount = purchasedSkills.filter(
+                      (ps) => ps.charId === char.id,
+                    ).length;
+                    const charTrauma =
+                      isYellowjacketsParty ? (yjTraumasByChar[char.id] ?? null) : null;
+                    const charTempInfo = isYellowjacketsParty
+                      ? {
+                          current: computeSurvivorWarmth(yjBackpacksByChar[char.id]),
+                          target: worldState?.requiredTemperature ?? 20,
+                          seasonName: worldState?.seasonName || 'Outono',
+                        }
+                      : null;
+                    return (
+                      <LobbyCharacterCard
+                        key={char.id}
+                        char={char}
+                        isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
+                        isGlobalAdmin={isGlobalAdmin}
+                        hideGang={party.universe === 'scream' || isYellowjacketsParty}
+                        assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
+                        purchasedSkillCount={charSkillCount}
+                        activeTrauma={charTrauma}
+                        temperatureInfo={charTempInfo}
+                        onAdjustEconomy={
+                          isGlobalAdmin && onAdjustCharacterEconomy
+                            ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
+                            : undefined
+                        }
+                        onAssignGang={
+                          party.universe !== 'scream' &&
+                          !isYellowjacketsParty &&
+                          isGlobalAdmin &&
+                          onAssignCharacterGang
+                            ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
+                            : undefined
+                        }
+                        onClick={
+                          onInspectCharacter && !sessionClosedForPlayer
+                            ? () => onInspectCharacter(char)
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </section>
 
-        {/* Fixed In-Lobby Universe Systems (Escola / Scream / Yellowjackets) */}
+        {/* Fixed In-Lobby Universe Systems (Escola / Scream / Yellowjackets General + Separate Craft Block) */}
         {(() => {
           const assignedCharacter = currentUserId
             ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
@@ -2628,101 +2964,188 @@ export function LobbyView({
             ? (assignedPlayerProfiles[assignedCharacter.assignedPlayerId] ?? null)
             : null;
           const isScreamParty = party.universe === 'scream';
-          const isYjParty = party.universe === 'yellowjackets';
+          const isYjParty = isYellowjacketsParty;
+          const showYjCraftContent = !isGlobalAdmin || yjCraftSectionOpen;
           return (
-            <section
-              id="gm-section-universe"
-              className="theme-card p-3 sm:p-4 space-y-3 scroll-mt-20"
-              aria-label={
-                isYjParty
-                  ? 'Abas de Sobrevivência de Yellowjackets'
-                  : isScreamParty
-                    ? 'Loja de Habilidades, Classes e Itens de Scream'
-                    : 'Loja de Habilidades, Classes, Itens e Gangues'
-              }
-            >
-              {isGlobalAdmin && (
-                <button
-                  type="button"
-                  onClick={() => toggleGmSection('universe')}
-                  className="flex w-full items-center justify-between gap-2 text-left"
-                >
-                  <div className="min-w-0">
-                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
-                      Abas do Universo · {universeLabel}
-                    </h2>
-                    {!showUniverseContent && (
-                      <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+            <>
+              <section
+                id="gm-section-universe"
+                className="theme-card p-3 sm:p-4 space-y-3 scroll-mt-20"
+                aria-label={
+                  isYjParty
+                    ? 'Guias, Mochila e Vestuário de Yellowjackets'
+                    : isScreamParty
+                      ? 'Loja de Habilidades, Classes e Itens de Scream'
+                      : 'Loja de Habilidades, Classes, Itens e Gangues'
+                }
+              >
+                {isGlobalAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => toggleGmSection('universe')}
+                    className="flex w-full items-center justify-between gap-2 text-left"
+                  >
+                    <div className="min-w-0">
+                      <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
                         {isYjParty
-                          ? 'Classes, Mochila, Animais, Mecânicas, Traumas e Craft (Itens, Armas, Construções e Cozinhar)'
-                          : isScreamParty
-                            ? 'Loja de Habilidades, Classes e Itens de Scream'
-                            : 'Loja, Classes, Itens e Gangues'}
-                      </p>
-                    )}
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
-                    {showUniverseContent ? (
-                      <>
-                        <span>Recolher</span>
-                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                      </>
-                    ) : (
-                      <>
-                        <span>Abrir</span>
-                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                      </>
-                    )}
-                  </span>
-                </button>
-              )}
+                          ? 'Sobrevivência & Vestuário · Yellowjackets'
+                          : `Abas do Universo · ${universeLabel}`}
+                      </h2>
+                      {!showUniverseContent && (
+                        <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                          {isYjParty
+                            ? 'Classes, Mochila & Vestuário (Slots Fixos), Animais, Mecânicas e Traumas'
+                            : isScreamParty
+                              ? 'Loja de Habilidades, Classes e Itens de Scream'
+                              : 'Loja, Classes, Itens e Gangues'}
+                        </p>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                      {showUniverseContent ? (
+                        <>
+                          <span>Recolher</span>
+                          <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        </>
+                      ) : (
+                        <>
+                          <span>Abrir</span>
+                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        </>
+                      )}
+                    </span>
+                  </button>
+                )}
 
-              {showUniverseContent && (
-                isYjParty ? (
-                  <YellowjacketsCatalogPanel
-                    mode="lobby"
-                    partyId={party.partyId}
-                    partyName={party.partyName}
-                    lobbyOpen={lobbyOpen}
-                    isGlobalAdmin={isGlobalAdmin}
-                    currentUserId={currentUserId}
-                    assignedCharacter={assignedCharacter}
-                    allCharacters={characters}
-                    entries={yjCatalogEntries}
-                    backpacksByChar={yjBackpacksByChar}
-                    buildings={yjBuildings}
-                    traumasByChar={yjTraumasByChar}
-                  />
-                ) : isScreamParty ? (
-                  <ScreamCatalogPanel
-                    mode="lobby"
-                    lobbyOpen={lobbyOpen}
-                    isGlobalAdmin={isGlobalAdmin}
-                    currentUserId={currentUserId}
-                    assignedCharacter={assignedCharacter}
-                    allCharacters={characters}
-                    purchasedSkills={purchasedSkills}
-                    entries={screamCatalogEntries}
-                    onPurchaseSkill={onPurchaseSkill}
-                    onRefundSkill={onRefundSkill}
-                  />
-                ) : (
-                  <EscolaBiblicaCatalogPanel
-                    mode="lobby"
-                    lobbyOpen={lobbyOpen}
-                    isGlobalAdmin={isGlobalAdmin}
-                    currentUserId={currentUserId}
-                    assignedCharacter={assignedCharacter}
-                    assignedPlayerProfile={assignedProfile}
-                    allCharacters={characters}
-                    purchasedSkills={purchasedSkills}
-                    onPurchaseSkill={onPurchaseSkill}
-                    onRefundSkill={onRefundSkill}
-                    onAssignCharacterGang={onAssignCharacterGang}
-                  />
-                )
+                {showUniverseContent && (
+                  isYjParty ? (
+                    <YellowjacketsCatalogPanel
+                      mode="lobby"
+                      scope="general"
+                      partyId={party.partyId}
+                      partyName={party.partyName}
+                      lobbyOpen={lobbyOpen}
+                      isGlobalAdmin={isGlobalAdmin}
+                      currentUserId={currentUserId}
+                      assignedCharacter={assignedCharacter}
+                      allCharacters={characters}
+                      entries={yjCatalogEntries}
+                      backpacksByChar={yjBackpacksByChar}
+                      buildings={yjBuildings}
+                      traumasByChar={yjTraumasByChar}
+                      seasonName={worldState?.seasonName || 'Outono'}
+                      requiredTemperature={worldState?.requiredTemperature ?? 20}
+                      onSaveClimate={onSaveYjClimate}
+                      onOpenCraftArea={() => {
+                        setYjCraftSectionOpen(true);
+                        window.setTimeout(() => {
+                          document.getElementById('gm-section-yj-craft')?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                          });
+                        }, 40);
+                      }}
+                    />
+                  ) : isScreamParty ? (
+                    <ScreamCatalogPanel
+                      mode="lobby"
+                      lobbyOpen={lobbyOpen}
+                      isGlobalAdmin={isGlobalAdmin}
+                      currentUserId={currentUserId}
+                      assignedCharacter={assignedCharacter}
+                      allCharacters={characters}
+                      purchasedSkills={purchasedSkills}
+                      entries={screamCatalogEntries}
+                      onPurchaseSkill={onPurchaseSkill}
+                      onRefundSkill={onRefundSkill}
+                    />
+                  ) : (
+                    <EscolaBiblicaCatalogPanel
+                      mode="lobby"
+                      lobbyOpen={lobbyOpen}
+                      isGlobalAdmin={isGlobalAdmin}
+                      currentUserId={currentUserId}
+                      assignedCharacter={assignedCharacter}
+                      assignedPlayerProfile={assignedProfile}
+                      allCharacters={characters}
+                      purchasedSkills={purchasedSkills}
+                      onPurchaseSkill={onPurchaseSkill}
+                      onRefundSkill={onRefundSkill}
+                      onAssignCharacterGang={onAssignCharacterGang}
+                    />
+                  )
+                )}
+              </section>
+
+              {isYjParty && (
+                <section
+                  id="gm-section-yj-craft"
+                  className="theme-card p-3 sm:p-4 space-y-3 scroll-mt-20"
+                  style={{ borderColor: 'rgba(245, 158, 11, 0.5)' }}
+                  aria-label="Área separada de Craft e Costura no Lobby"
+                >
+                  {isGlobalAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => setYjCraftSectionOpen((prev) => !prev)}
+                      className="flex w-full items-center justify-between gap-2 text-left"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                        <div className="min-w-0">
+                          <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                            Área de Craft &amp; Costura · Yellowjackets
+                          </h2>
+                          {!showYjCraftContent && (
+                            <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                              Costurar Roupas, Cozinhar, Construções, Armas e Itens (separado das outras abas)
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                        {showYjCraftContent ? (
+                          <>
+                            <span>Recolher</span>
+                            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Abrir</span>
+                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                        Área de Craft &amp; Costura
+                      </h2>
+                    </div>
+                  )}
+
+                  {showYjCraftContent && (
+                    <YellowjacketsCatalogPanel
+                      mode="lobby"
+                      scope="craft"
+                      initialTab="craft"
+                      partyId={party.partyId}
+                      partyName={party.partyName}
+                      lobbyOpen={lobbyOpen}
+                      isGlobalAdmin={isGlobalAdmin}
+                      currentUserId={currentUserId}
+                      assignedCharacter={assignedCharacter}
+                      allCharacters={characters}
+                      entries={yjCatalogEntries}
+                      backpacksByChar={yjBackpacksByChar}
+                      buildings={yjBuildings}
+                    />
+                  )}
+                </section>
               )}
-            </section>
+            </>
           );
         })()}
 
@@ -2774,6 +3197,15 @@ export function LobbyView({
                 const isTurn = activePlayerId === v.viewerId;
                 const isWaitingRoll = isTurn && diceStatus === 'allowed';
                 const hasRolled = isTurn && diceStatus === 'rolled';
+                const viewerPresence = resolvePresenceStatus(v.viewerId);
+                const assignedChar = characters.find((c) => c.assignedPlayerId === v.viewerId);
+                const viewerSubLabel = isTurn
+                  ? isWaitingRoll
+                    ? 'Pode jogar'
+                    : hasRolled
+                      ? 'Em turno (rolou)'
+                      : viewerPresence.statusLabel
+                  : `${viewerPresence.statusLabel}${assignedChar ? ` · ${assignedChar.name}` : ' · Sem ficha'}`;
                 return (
                   <div
                     key={v.viewerId}
@@ -2806,14 +3238,17 @@ export function LobbyView({
                           <p className="truncate text-[11px] sm:text-xs font-semibold underline decoration-white/20 underline-offset-2" style={{ color: 'var(--theme-text)' }}>
                             {v.displayName}
                           </p>
-                          <p className="text-[10px] truncate" style={{ color: isTurn ? '#fcd34d' : 'var(--theme-text-muted)' }}>
-                            {isTurn
-                              ? isWaitingRoll
-                                ? 'Pode jogar'
-                                : hasRolled
-                                  ? 'Em turno (rolou)'
-                                  : 'Ver perfil'
-                              : 'Ver perfil'}
+                          <p
+                            className="text-[10px] truncate"
+                            style={{
+                              color: isTurn
+                                ? '#fcd34d'
+                                : viewerPresence.statusKind === 'in_room'
+                                  ? '#6ee7b7'
+                                  : 'var(--theme-text-muted)',
+                            }}
+                          >
+                            {viewerSubLabel}
                           </p>
                         </div>
                       </button>
@@ -2834,11 +3269,18 @@ export function LobbyView({
                           <p className="truncate text-[11px] sm:text-xs font-semibold" style={{ color: 'var(--theme-text)' }}>
                             {v.displayName}
                           </p>
-                          {isTurn && (
-                            <p className="text-[10px] text-amber-300 truncate">
-                              {isWaitingRoll ? 'Pode jogar' : hasRolled ? 'Em turno (rolou)' : ''}
-                            </p>
-                          )}
+                          <p
+                            className="text-[10px] truncate"
+                            style={{
+                              color: isTurn
+                                ? '#fcd34d'
+                                : viewerPresence.statusKind === 'in_room'
+                                  ? '#6ee7b7'
+                                  : 'var(--theme-text-muted)',
+                            }}
+                          >
+                            {viewerSubLabel}
+                          </p>
                         </div>
                       </div>
                     )}

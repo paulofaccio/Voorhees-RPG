@@ -147,6 +147,7 @@ import {
   registerAsViewer,
   removePartyViewer,
   reopenLobbySession,
+  saveRpgWorldStatePartial,
   sendFriendRequestByCode,
   sendFriendRequestByUid,
   sendGlobalChatMessage,
@@ -187,6 +188,7 @@ import {
   subscribeToSkillCheckResults,
   subscribeToTugDuel,
   subscribeToUserNpcRelationships,
+  subscribeToUserProfilesByIds,
   subscribeToYellowjacketsCatalog,
   addPartyTimelineEntry,
   syncPartyScalars,
@@ -279,9 +281,11 @@ import {
 } from './components/EscolaBiblicaCatalog';
 import { ScreamHomeModal } from './components/ScreamCatalog';
 import {
+  YellowjacketsCraftModal,
   YellowjacketsHomeModal,
   YellowjacketsTab,
 } from './components/YellowjacketsCatalog';
+import type { YellowjacketsCraftKind } from './data/yellowjacketsDefaults';
 import { NpcCharactersModal } from './components/NpcCharactersModal';
 import { CampaignCluesModal } from './components/CampaignCluesModal';
 import { CampaignMapModal } from './components/CampaignMapModal';
@@ -840,6 +844,7 @@ export default function App() {
   const [watchLoading, setWatchLoading] = useState(false);
   const [watchMissing, setWatchMissing] = useState(false);
   const [watchError, setWatchError] = useState<string | null>(null);
+  const [liveReconnectSeq, setLiveReconnectSeq] = useState(0);
   const [viewerJoined, setViewerJoined] = useState(false);
   const [viewerInspectChar, setViewerInspectChar] =
     useState<LiveLobbyCharacter | null>(null);
@@ -953,6 +958,8 @@ export default function App() {
   const [yjTraumasByChar, setYjTraumasByChar] = useState<Record<string, YjTraumaDoc>>({});
   const [yjHomeModalOpen, setYjHomeModalOpen] = useState(false);
   const [yjHomeInitialTab, setYjHomeInitialTab] = useState<YellowjacketsTab>('class');
+  const [yjCraftModalOpen, setYjCraftModalOpen] = useState(false);
+  const [yjCraftInitialFilter, setYjCraftInitialFilter] = useState<'all' | YellowjacketsCraftKind>('all');
   const [assignedPlayerProfiles, setAssignedPlayerProfiles] = useState<
     Record<string, UserPresenceProfile>
   >({});
@@ -1037,18 +1044,23 @@ export default function App() {
   const seenDiceResultIdsRef = useRef<Set<string> | null>(null);
   const broadcastDiceTimerRef = useRef<number | null>(null);
   const deletingGhostIdsRef = useRef<Set<string>>(new Set());
+  const lastSyncedRosterCharSigsRef = useRef<Record<string, string>>({});
+  const latestWatchedPartyRef = useRef<LivePartyDoc | null>(null);
   const latestCharacterRef = useRef<CharacterState>(character);
   const latestRosterRef = useRef<LobbyRosterEntry[]>(roster);
   const latestGroupNameRef = useRef<string>(groupName);
   const latestPartyIdRef = useRef<string | null>(activePartyId);
   const latestUserRef = useRef<User | null>(user);
+  const latestUniverseRef = useRef<RpgUniverse>(activeUniverse);
   const latestIsReadOnlyRef = useRef<boolean>(false);
 
+  latestWatchedPartyRef.current = watchedParty;
   latestCharacterRef.current = character;
   latestRosterRef.current = roster;
   latestGroupNameRef.current = groupName;
   latestPartyIdRef.current = activePartyId;
   latestUserRef.current = user;
+  latestUniverseRef.current = activeUniverse;
   latestWatchedLobbyOpenRef.current = watchedParty?.lobbyOpen !== false;
 
   const latestHomeConfigRef = useRef(homeConfig);
@@ -2080,6 +2092,7 @@ export default function App() {
           globalChatMessages.map((m) => m.senderUid),
           friendRequests.flatMap((r) => [r.fromUid, r.toUid]),
           watchedParty?.ownerId ? [watchedParty.ownerId] : [],
+          ownerLiveParty?.ownerId ? [ownerLiveParty.ownerId] : [],
         )
         .filter((uid) => Boolean(uid && uid.trim().length > 0)),
     ),
@@ -2088,33 +2101,21 @@ export default function App() {
     .join(',');
 
   useEffect(() => {
-    if (!authReady || !user || !assignedLobbyPlayerUidsKey) return;
+    if (!authReady || !user || !assignedLobbyPlayerUidsKey) {
+      setAssignedPlayerProfiles({});
+      return;
+    }
     const needed = assignedLobbyPlayerUidsKey
       .split(',')
-      .filter(
-        (uid) =>
-          uid.length > 0 &&
-          uid !== user.uid &&
-          !friendProfiles[uid] &&
-          !assignedPlayerProfiles[uid],
-      );
-    if (needed.length === 0) return;
-
-    let cancelled = false;
-    void fetchUserProfilesByIds(needed).then((fetched) => {
-      if (cancelled || Object.keys(fetched).length === 0) return;
-      setAssignedPlayerProfiles((prev) => ({ ...prev, ...fetched }));
+      .filter((uid) => uid.length > 0 && uid !== user.uid);
+    if (needed.length === 0) {
+      setAssignedPlayerProfiles({});
+      return;
+    }
+    return subscribeToUserProfilesByIds(needed, (profiles) => {
+      setAssignedPlayerProfiles(profiles);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    authReady,
-    user,
-    assignedLobbyPlayerUidsKey,
-    friendProfiles,
-    assignedPlayerProfiles,
-  ]);
+  }, [authReady, user, assignedLobbyPlayerUidsKey]);
 
   const resolvedLobbyPlayerProfiles: Record<string, UserPresenceProfile> = {
     ...assignedPlayerProfiles,
@@ -2122,9 +2123,16 @@ export default function App() {
     ...(user && userProfile ? { [user.uid]: userProfile } : {}),
   };
 
-  // Keep user's online presence up-to-date
+  // Keep user's online presence & active lobby room ID up-to-date in real time
   useEffect(() => {
     if (!authReady || !user) return;
+    const activeLobbyPartyId = isLiveViewerMode
+      ? viewerScreen === 'lobby' && effectiveWatchPartyId
+        ? effectiveWatchPartyId
+        : ''
+      : previewLobby && confirmedOwnedPartyId
+        ? confirmedOwnedPartyId
+        : '';
     const statusLabel = isLiveViewerMode
       ? viewerScreen === 'lobby'
         ? `No lobby: ${watchedParty?.partyName || 'Mesa'}`
@@ -2134,30 +2142,53 @@ export default function App() {
           ? `Mestrando: ${groupName || 'Lobby'}`
           : 'Na ficha (ao vivo)'
         : 'Online';
-    const name = user.displayName || 'Jogador';
-    void upsertMyPresence(name, true, statusLabel);
+    const name = userProfile?.displayName || user.displayName || 'Jogador';
+    void upsertMyPresence(name, true, statusLabel, {
+      currentLobbyPartyId: activeLobbyPartyId,
+    });
 
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void upsertMyPresence(name, true, statusLabel);
+        void upsertMyPresence(name, true, statusLabel, {
+          currentLobbyPartyId: activeLobbyPartyId,
+        });
       }
-    }, 90000);
+    }, 45000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void upsertMyPresence(name, true, 'Ausente', {
+          currentLobbyPartyId: '',
+        });
+      } else {
+        void upsertMyPresence(name, true, statusLabel, {
+          currentLobbyPartyId: activeLobbyPartyId,
+        });
+      }
+    };
 
     const onHide = () => {
-      void upsertMyPresence(name, false, 'Offline');
+      void upsertMyPresence(name, false, 'Offline', {
+        currentLobbyPartyId: '',
+      });
     };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', onHide);
     return () => {
       window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onHide);
     };
   }, [
     authReady,
     user,
+    userProfile?.displayName,
     isLiveViewerMode,
     viewerScreen,
+    effectiveWatchPartyId,
     watchedParty?.partyName,
     activePartyId,
+    confirmedOwnedPartyId,
     previewLobby,
     groupName,
   ]);
@@ -2302,12 +2333,21 @@ export default function App() {
       setWatchedItems([]);
       setWatchedSpells([]);
       setWatchedAttributes([]);
+      setWatchedCharacters([]);
+      setWatchedViewers([]);
+      setViewerInspectChar(null);
       setWatchLoading(false);
       setWatchMissing(false);
       setWatchError(null);
       return;
     }
 
+    setWatchedParty(null);
+    setWatchedItems([]);
+    setWatchedSpells([]);
+    setWatchedAttributes([]);
+    setWatchedCharacters([]);
+    setViewerInspectChar(null);
     setWatchLoading(true);
     setWatchMissing(false);
     setWatchError(null);
@@ -2315,8 +2355,10 @@ export default function App() {
     const unsub = subscribeToLiveParty(effectiveWatchPartyId, {
       onParty: (partyDoc) => {
         setWatchLoading(false);
+        setWatchError(null);
         if (!partyDoc) {
           setWatchedParty(null);
+          setWatchedCharacters([]);
           setWatchMissing(true);
           return;
         }
@@ -2324,6 +2366,7 @@ export default function App() {
         if (partyDoc.universe === 'scream' && (!authReady || !isGlobalAdmin)) {
           if (authReady && !isGlobalAdmin) {
             setWatchedParty(null);
+            setWatchedCharacters([]);
             setWatchPartyId(null);
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
             setViewerJoined(false);
@@ -2343,6 +2386,7 @@ export default function App() {
         ) {
           if (authReady && !isGlobalAdmin) {
             setWatchedParty(null);
+            setWatchedCharacters([]);
             setWatchPartyId(null);
             window.history.replaceState(null, '', window.location.pathname + window.location.search);
             setViewerJoined(false);
@@ -2375,18 +2419,46 @@ export default function App() {
         setWatchedAttributes(attrs);
       },
       onCharacters: (chars) => {
+        setWatchLoading(false);
+        setWatchError(null);
         setWatchedCharacters(chars);
       },
       onError: () => {
         setWatchLoading(false);
-        setWatchError(
-          'Não foi possível conectar ao grupo ao vivo. Verifique o código ou sua conexão.',
-        );
+        if (!latestWatchedPartyRef.current) {
+          setWatchError(
+            'Não foi possível conectar ao grupo ao vivo. Verifique o código ou sua conexão.',
+          );
+        }
       },
     });
 
     return unsub;
-  }, [effectiveWatchPartyId]);
+  }, [effectiveWatchPartyId, authReady, user?.uid, liveReconnectSeq]);
+
+  // Auto-recover live watch listeners when tab becomes visible or network returns after an error
+  useEffect(() => {
+    if (!effectiveWatchPartyId || !watchError) return;
+    const retry = () => {
+      if (document.visibilityState === 'visible') {
+        setLiveReconnectSeq((n) => n + 1);
+      }
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [effectiveWatchPartyId, watchError]);
+
+  // Keep inspected character cleared if removed by GM while player is watching
+  useEffect(() => {
+    if (!viewerInspectChar) return;
+    if (watchedCharacters.length > 0 && !watchedCharacters.some((c) => c.id === viewerInspectChar.id)) {
+      setViewerInspectChar(null);
+    }
+  }, [viewerInspectChar, watchedCharacters]);
 
   // Notify viewer immediately when the GM grants them a dice roll
   useEffect(() => {
@@ -2563,7 +2635,14 @@ export default function App() {
   }, [confirmedOwnedPartyId, ownerRemoteChars]);
 
   useEffect(() => {
-    if (!confirmedOwnedPartyId || !isGlobalAdmin || !user || remotePartyCharIds.length === 0) {
+    if (
+      !confirmedOwnedPartyId ||
+      !isGlobalAdmin ||
+      !user ||
+      !ownerLiveParty ||
+      resolveSafeUniverse(ownerLiveParty.universe) !== activeUniverse ||
+      remotePartyCharIds.length === 0
+    ) {
       return;
     }
     const localIds = new Set(roster.map((r) => r.id));
@@ -2575,31 +2654,78 @@ export default function App() {
         });
       }
     });
-  }, [confirmedOwnedPartyId, isGlobalAdmin, user, roster, remotePartyCharIds]);
+  }, [confirmedOwnedPartyId, isGlobalAdmin, user, ownerLiveParty, activeUniverse, roster, remotePartyCharIds]);
 
-  // Sync active roster character card to Firestore /characters/{id} for instant lobby FX
+  // Sync ALL roster characters to Firestore /characters/{id} in real time (not just activeRosterEntry)
   useEffect(() => {
-    if (!authReady || !user || !confirmedOwnedPartyId || isReadOnly) return;
-    const entryIndex = roster.findIndex((r) => r.id === activeRosterEntry.id);
-    if (entryIndex < 0) return;
+    if (
+      !authReady ||
+      !user ||
+      !confirmedOwnedPartyId ||
+      isReadOnly ||
+      !ownerLiveParty ||
+      resolveSafeUniverse(ownerLiveParty.universe) !== activeUniverse
+    ) {
+      return;
+    }
 
-    const timerId = lobbyCharSyncTimers.current[activeRosterEntry.id];
-    if (timerId) window.clearTimeout(timerId);
-    lobbyCharSyncTimers.current[activeRosterEntry.id] = window.setTimeout(() => {
-      void upsertRemoteLobbyCharacter(
-        confirmedOwnedPartyId,
-        activeRosterEntry,
-        entryIndex,
-      ).catch(() => {});
-      delete lobbyCharSyncTimers.current[activeRosterEntry.id];
-    }, 450);
+    const remoteIdSet = new Set(remotePartyCharIds);
+    roster.forEach((entry, entryIndex) => {
+      const sigKey = `${confirmedOwnedPartyId}:${entry.id}`;
+      const photoUrl = entry.character.avatar?.photoDataUrl?.startsWith('/src/assets/images/')
+        ? entry.character.avatar.photoDataUrl
+        : '';
+      const charSig = JSON.stringify({
+        idx: entryIndex,
+        name: entry.character.name,
+        level: entry.character.level ?? 1,
+        condition: entry.character.condition,
+        possession: entry.character.possessionLevel,
+        hp: entry.character.hp,
+        shield: entry.character.shield ?? 0,
+        mana: entry.character.mana,
+        stamina: entry.character.stamina,
+        hunger: entry.character.hunger,
+        thirst: entry.character.thirst,
+        enabledStats: entry.character.enabledStats,
+        avatarType: entry.character.avatar?.visualType ?? 'icon',
+        avatarIcon: entry.character.avatar?.icon ?? 'crown',
+        avatarPhoto: photoUrl,
+        assignedPlayerId: entry.assignedPlayerId ?? '',
+        assignedPlayerName: entry.assignedPlayerName ?? '',
+        lastEventKind: entry.lastEventKind ?? '',
+        lastEventDelta: entry.lastEventDelta ?? 0,
+        lastEventSeq: entry.lastEventSeq ?? 0,
+      });
+
+      const needsInitialPush = !remoteIdSet.has(entry.id) && !deletingGhostIdsRef.current.has(entry.id);
+      if (!needsInitialPush && lastSyncedRosterCharSigsRef.current[sigKey] === charSig) {
+        return;
+      }
+
+      const timerId = lobbyCharSyncTimers.current[entry.id];
+      if (timerId) window.clearTimeout(timerId);
+      lobbyCharSyncTimers.current[entry.id] = window.setTimeout(() => {
+        lastSyncedRosterCharSigsRef.current[sigKey] = charSig;
+        void upsertRemoteLobbyCharacter(
+          confirmedOwnedPartyId,
+          entry,
+          entryIndex,
+        ).catch(() => {
+          delete lastSyncedRosterCharSigsRef.current[sigKey];
+        });
+        delete lobbyCharSyncTimers.current[entry.id];
+      }, needsInitialPush ? 80 : 320);
+    });
   }, [
     authReady,
     user,
     confirmedOwnedPartyId,
     isReadOnly,
-    activeRosterEntry,
+    ownerLiveParty,
+    activeUniverse,
     roster,
+    remotePartyCharIds,
   ]);
 
   // Debounced live scalar sync for the owner (batched >= 1s, skipping no-ops)
@@ -2745,8 +2871,13 @@ export default function App() {
       metaTheme.setAttribute('content', preset.metaThemeColor);
     }
 
+    const isYjParty =
+      activeUniverse === 'yellowjackets' ||
+      watchedParty?.universe === 'yellowjackets' ||
+      (Boolean(homeConfig.yellowjacketsActivePartyId) &&
+        effectiveWatchPartyId === homeConfig.yellowjacketsActivePartyId);
     const yjGlobalGlassOverride =
-      activeUniverse === 'yellowjackets' &&
+      isYjParty &&
       (onYjHub || previewLobby || (isLiveViewerMode && viewerScreen === 'lobby'))
         ? {
             mode: homeConfig.yellowjacketsBgMode,
@@ -2798,10 +2929,14 @@ export default function App() {
   useEffect(() => {
     const flushOnExit = () => {
       const latestChar = latestCharacterRef.current;
-      saveCharacterState(latestChar);
-      saveRoster(latestRosterRef.current);
+      const latestUniv = latestUniverseRef.current;
+      if (latestUniv === 'escola') {
+        saveCharacterState(latestChar);
+      }
+      saveRoster(latestRosterRef.current, latestUniv);
       try {
-        window.localStorage.setItem(PARTY_NAME_KEY, latestGroupNameRef.current);
+        const { nameKey } = getUniverseStorageKeys(latestUniv);
+        window.localStorage.setItem(nameKey, latestGroupNameRef.current);
       } catch {
         // ignore storage errors
       }
@@ -3114,8 +3249,10 @@ export default function App() {
         ownerLiveParty?.partyName ||
         watchedParty?.partyName ||
         getDefaultUniversePartyName(activeUniverse, 'Lobby de RPG');
-      let targetUniverse: RpgUniverse = resolveSafeUniverse(
-        ownerLiveParty?.universe ?? activeUniverse,
+      const targetUniverse: RpgUniverse = resolveSafeUniverse(
+        ownerLiveParty && ownerLiveParty.partyId === targetPartyId
+          ? (ownerLiveParty.universe ?? activeUniverse)
+          : activeUniverse,
       );
 
       if (!targetPartyId) {
@@ -3420,7 +3557,10 @@ export default function App() {
     );
     setWatchPartyId(null);
     setSharedSnapshot(null);
-    setViewerJoined(false);
+    setViewerInspectChar(null);
+    if (!publishedUniversePartyId) {
+      setViewerJoined(false);
+    }
   };
 
   const resolvedDisplayName = user
@@ -3937,6 +4077,17 @@ export default function App() {
     }
   };
 
+  const handleSaveYjClimate = async (
+    nextSeasonName: string,
+    nextRequiredTemp: number,
+  ) => {
+    await saveRpgWorldStatePartial('yellowjackets', {
+      seasonName: nextSeasonName,
+      requiredTemperature: nextRequiredTemp,
+    });
+    showToast(`Clima atualizado: ${nextSeasonName} (${nextRequiredTemp} °C)`);
+  };
+
   // Admin-Only Skill Check Handlers
   const handleUpdateSkillCheckConfig = async (
     patch: Partial<{
@@ -4337,9 +4488,7 @@ export default function App() {
       );
     } catch (err) {
       showToast(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível abrir a mesa ao vivo.',
+        toReadableServiceError(err, 'Não foi possível abrir a mesa ao vivo.').message,
       );
     }
   };
@@ -4379,9 +4528,7 @@ export default function App() {
         }).catch(() => {});
       } catch (err) {
         showToast(
-          err instanceof Error
-            ? err.message
-            : 'Não foi possível abrir a mesa para convidar.',
+          toReadableServiceError(err, 'Não foi possível abrir a mesa para convidar.').message,
         );
         return;
       }
@@ -4565,9 +4712,13 @@ export default function App() {
     const nextRoster = [...roster, newEntry];
     setRoster(nextRoster);
     setActiveCharId(newId);
-    if (user && activePartyId) {
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isGlobalAdmin && publishedUniversePartyId ? publishedUniversePartyId : null);
+    if (user && targetPartyId) {
       void upsertRemoteLobbyCharacter(
-        activePartyId,
+        targetPartyId,
         newEntry,
         nextRoster.length - 1,
       ).catch(() => {});
@@ -4582,8 +4733,12 @@ export default function App() {
     if (activeCharId === id) {
       setActiveCharId(next[0].id);
     }
-    if (user && activePartyId) {
-      void deleteRemoteLobbyCharacter(activePartyId, id).catch(() => {});
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isGlobalAdmin && publishedUniversePartyId ? publishedUniversePartyId : null);
+    if (user && targetPartyId) {
+      void deleteRemoteLobbyCharacter(targetPartyId, id).catch(() => {});
     }
     showToast('Personagem removido do lobby.');
   };
@@ -4593,23 +4748,31 @@ export default function App() {
     viewerId: string,
     viewerName: string,
   ) => {
-    let updatedEntry: LobbyRosterEntry | null = null;
-    let updatedIndex = -1;
+    const updatedIndex = roster.findIndex((e) => e.id === charId);
+    if (updatedIndex < 0) return;
+    const updatedEntry: LobbyRosterEntry = {
+      ...roster[updatedIndex],
+      assignedPlayerId: viewerId,
+      assignedPlayerName: viewerName,
+    };
     setRoster((prev) =>
-      prev.map((e, idx) => {
-        if (e.id !== charId) return e;
-        updatedEntry = {
-          ...e,
-          assignedPlayerId: viewerId,
-          assignedPlayerName: viewerName,
-        };
-        updatedIndex = idx;
-        return updatedEntry;
-      }),
+      prev.map((e) =>
+        e.id === charId
+          ? {
+              ...e,
+              assignedPlayerId: viewerId,
+              assignedPlayerName: viewerName,
+            }
+          : e,
+      ),
     );
-    if (user && activePartyId && updatedEntry && updatedIndex >= 0) {
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isGlobalAdmin && publishedUniversePartyId ? publishedUniversePartyId : null);
+    if (user && targetPartyId) {
       void upsertRemoteLobbyCharacter(
-        activePartyId,
+        targetPartyId,
         updatedEntry,
         updatedIndex,
       ).catch(() => {});
@@ -5317,15 +5480,24 @@ export default function App() {
             isGlobalAdmin
               ? async () => {
                   const nextUnlocked = !homeConfig.yellowjacketsUnlocked;
-                  await updateHomeConfig({
-                    yellowjacketsUnlocked: nextUnlocked,
-                    updatedByName: resolvedDisplayName || 'Mestre',
-                  });
-                  showToast(
-                    nextUnlocked
-                      ? 'RPG Yellowjackets aberto para os jogadores!'
-                      : 'RPG Yellowjackets trancado para jogadores.',
-                  );
+                  try {
+                    await updateHomeConfig({
+                      yellowjacketsUnlocked: nextUnlocked,
+                      updatedByName: resolvedDisplayName || 'Mestre',
+                    });
+                    showToast(
+                      nextUnlocked
+                        ? 'RPG Yellowjackets aberto para os jogadores!'
+                        : 'RPG Yellowjackets trancado para jogadores.',
+                    );
+                  } catch (err) {
+                    showToast(
+                      toReadableServiceError(
+                        err,
+                        'Não foi possível alterar a trava de Yellowjackets.',
+                      ).message,
+                    );
+                  }
                 }
               : undefined
           }
@@ -5534,12 +5706,19 @@ export default function App() {
       );
     }
 
+    const isWatchedYjParty =
+      watchedParty.universe === 'yellowjackets' ||
+      (Boolean(homeConfig.yellowjacketsActivePartyId) &&
+        watchedParty.partyId === homeConfig.yellowjacketsActivePartyId);
+    const effectiveViewerUniverse: RpgUniverse = resolveSafeUniverse(
+      isWatchedYjParty ? 'yellowjackets' : (watchedParty.universe ?? activeUniverse),
+    );
     const viewerEffectiveBg = resolveEffectiveBackgroundWithGlobal(
       personalBg,
       watchedParty.bgImage || null,
       watchedParty.bgOverlay ?? 58,
       watchedParty.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
-      watchedParty.universe === 'yellowjackets'
+      isWatchedYjParty
         ? {
             mode: homeConfig.yellowjacketsBgMode,
             presetId: homeConfig.yellowjacketsPresetId,
@@ -5550,14 +5729,14 @@ export default function App() {
         : null,
     );
     const viewerHomeBg =
-      activeUniverse === 'scream'
+      effectiveViewerUniverse === 'scream'
         ? resolveScreamHubBackground(
             homeConfig,
             personalBg,
             watchedParty.bgImage || null,
             watchedParty.bgOverlay ?? 58,
           )
-        : activeUniverse === 'yellowjackets'
+        : effectiveViewerUniverse === 'yellowjackets'
           ? resolveYellowjacketsHubBackground(
               homeConfig,
               personalBg,
@@ -5580,8 +5759,10 @@ export default function App() {
       animals: yjCatalogEntries.filter((e) => e.kind === 'animal').length,
       mechanics: yjCatalogEntries.filter((e) => e.kind === 'mechanic').length,
       traumas: Object.values(yjTraumasByChar).filter((t) => Boolean(t?.title)).length,
+      sewing: yjCatalogEntries.filter((e) => e.kind === 'sewing').length,
       craft: yjCatalogEntries.filter(
         (e) =>
+          e.kind === 'sewing' ||
           e.kind === 'item' ||
           e.kind === 'weapon' ||
           e.kind === 'building' ||
@@ -5698,12 +5879,17 @@ export default function App() {
             onOpenEventDeck={() => setEventDeckModalOpen(true)}
             onOpenTimeline={() => setTimelineModalOpen(true)}
             onOpenVaultTrade={() => setVaultTradeModalOpen(true)}
-            universe={activeUniverse}
+            universe={effectiveViewerUniverse}
             screamCounts={screamCounts}
             onOpenYellowjacketsHub={(tab) => {
-              setYjHomeInitialTab(tab ?? 'class');
+              setYjHomeInitialTab(tab === 'craft' ? 'class' : tab ?? 'class');
               setYjHomeModalOpen(true);
             }}
+            onOpenYellowjacketsCraft={(filter) => {
+              setYjCraftInitialFilter(filter ?? 'all');
+              setYjCraftModalOpen(true);
+            }}
+            onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
             yellowjacketsCounts={viewerYjCounts}
           />
           {activeUniverse === 'scream' ? (
@@ -5722,21 +5908,45 @@ export default function App() {
             />
           ) : null}
           {activeUniverse === 'yellowjackets' && (
-            <YellowjacketsHomeModal
-              open={yjHomeModalOpen}
-              initialTab={yjHomeInitialTab}
-              partyId={effectiveWatchPartyId || homeConfig.yellowjacketsActivePartyId || null}
-              partyName={watchedParty.partyName}
-              lobbyOpen={watchedLobbyOpen}
-              isGlobalAdmin={isGlobalAdmin}
-              currentUserId={user?.uid ?? null}
-              allCharacters={watchedCharacters}
-              entries={yjCatalogEntries}
-              backpacksByChar={yjBackpacksByChar}
-              buildings={yjBuildings}
-              traumasByChar={yjTraumasByChar}
-              onClose={() => setYjHomeModalOpen(false)}
-            />
+            <>
+              <YellowjacketsHomeModal
+                open={yjHomeModalOpen}
+                initialTab={yjHomeInitialTab}
+                partyId={effectiveWatchPartyId || homeConfig.yellowjacketsActivePartyId || null}
+                partyName={watchedParty.partyName}
+                lobbyOpen={watchedLobbyOpen}
+                isGlobalAdmin={isGlobalAdmin}
+                currentUserId={user?.uid ?? null}
+                allCharacters={watchedCharacters}
+                entries={yjCatalogEntries}
+                backpacksByChar={yjBackpacksByChar}
+                buildings={yjBuildings}
+                traumasByChar={yjTraumasByChar}
+                seasonName={worldState.seasonName || 'Outono'}
+                requiredTemperature={worldState.requiredTemperature ?? 20}
+                onSaveClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
+                onOpenCraftArea={(filter) => {
+                  setYjHomeModalOpen(false);
+                  setYjCraftInitialFilter(filter ?? 'all');
+                  setYjCraftModalOpen(true);
+                }}
+                onClose={() => setYjHomeModalOpen(false)}
+              />
+              <YellowjacketsCraftModal
+                open={yjCraftModalOpen}
+                initialFilter={yjCraftInitialFilter}
+                partyId={effectiveWatchPartyId || homeConfig.yellowjacketsActivePartyId || null}
+                partyName={watchedParty.partyName}
+                lobbyOpen={watchedLobbyOpen}
+                isGlobalAdmin={isGlobalAdmin}
+                currentUserId={user?.uid ?? null}
+                allCharacters={watchedCharacters}
+                entries={yjCatalogEntries}
+                backpacksByChar={yjBackpacksByChar}
+                buildings={yjBuildings}
+                onClose={() => setYjCraftModalOpen(false)}
+              />
+            </>
           )}
           <NpcCharactersModal
             open={npcModalOpen && activeUniverse === 'escola'}
@@ -6215,6 +6425,7 @@ export default function App() {
           yjBackpacksByChar={yjBackpacksByChar}
           yjBuildings={yjBuildings}
           yjTraumasByChar={yjTraumasByChar}
+          onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -6359,14 +6570,19 @@ export default function App() {
   }
 
   if (previewLobby && isGlobalAdmin) {
-    const previewParty: LivePartyDoc = ownerLiveParty ?? {
-      partyId: activePartyId ?? 'previa',
-      ownerId: user?.uid ?? 'owner',
-      ownerName: user?.displayName ?? 'Você',
-      partyName:
-        groupName.trim() ||
-        getDefaultUniversePartyName(activeUniverse, 'Grupo de RPG'),
-      universe: activeUniverse,
+    const previewParty: LivePartyDoc = ownerLiveParty
+      ? {
+          ...ownerLiveParty,
+          universe: resolveSafeUniverse(ownerLiveParty.universe ?? activeUniverse),
+        }
+      : {
+          partyId: activePartyId ?? 'previa',
+          ownerId: user?.uid ?? 'owner',
+          ownerName: user?.displayName ?? 'Você',
+          partyName:
+            groupName.trim() ||
+            getDefaultUniversePartyName(activeUniverse, 'Grupo de RPG'),
+          universe: activeUniverse,
       characterName: character.name,
       level: character.level ?? 1,
       themeId: character.theme.id,
@@ -6565,6 +6781,7 @@ export default function App() {
           yjBackpacksByChar={yjBackpacksByChar}
           yjBuildings={yjBuildings}
           yjTraumasByChar={yjTraumasByChar}
+          onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -6947,8 +7164,10 @@ export default function App() {
       animals: yjCatalogEntries.filter((e) => e.kind === 'animal').length,
       mechanics: yjCatalogEntries.filter((e) => e.kind === 'mechanic').length,
       traumas: Object.values(yjTraumasByChar).filter((t) => Boolean(t?.title)).length,
+      sewing: yjCatalogEntries.filter((e) => e.kind === 'sewing').length,
       craft: yjCatalogEntries.filter(
         (e) =>
+          e.kind === 'sewing' ||
           e.kind === 'item' ||
           e.kind === 'weapon' ||
           e.kind === 'building' ||
@@ -7087,9 +7306,14 @@ export default function App() {
           universe={activeUniverse}
           screamCounts={ownerScreamCounts}
           onOpenYellowjacketsHub={(tab) => {
-            setYjHomeInitialTab(tab ?? 'class');
+            setYjHomeInitialTab(tab === 'craft' ? 'class' : tab ?? 'class');
             setYjHomeModalOpen(true);
           }}
+          onOpenYellowjacketsCraft={(filter) => {
+            setYjCraftInitialFilter(filter ?? 'all');
+            setYjCraftModalOpen(true);
+          }}
+          onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
           yellowjacketsCounts={ownerYjCounts}
         />
         {activeUniverse === 'scream' ? (
@@ -7108,38 +7332,79 @@ export default function App() {
           />
         ) : null}
         {activeUniverse === 'yellowjackets' && (
-          <YellowjacketsHomeModal
-            open={yjHomeModalOpen}
-            initialTab={yjHomeInitialTab}
-            partyId={
-              isGlobalAdmin
-                ? confirmedOwnedPartyId ||
-                  activePartyId ||
-                  homeConfig.yellowjacketsActivePartyId ||
-                  null
-                : nonAdminPublishedPartyId || null
-            }
-            partyName={
-              isGlobalAdmin
-                ? groupName.trim() || 'Mesa Yellowjackets'
-                : nonAdminPublishedPartyName
-            }
-            lobbyOpen={
-              isGlobalAdmin
-                ? ownerLiveParty
-                  ? ownerLiveParty.lobbyOpen !== false
-                  : true
-                : nonAdminPublishedLobbyOpen
-            }
-            isGlobalAdmin={isGlobalAdmin}
-            currentUserId={user?.uid ?? null}
-            allCharacters={campaignLobbyCharacters}
-            entries={yjCatalogEntries}
-            backpacksByChar={yjBackpacksByChar}
-            buildings={yjBuildings}
-            traumasByChar={yjTraumasByChar}
-            onClose={() => setYjHomeModalOpen(false)}
-          />
+          <>
+            <YellowjacketsHomeModal
+              open={yjHomeModalOpen}
+              initialTab={yjHomeInitialTab}
+              partyId={
+                isGlobalAdmin
+                  ? confirmedOwnedPartyId ||
+                    activePartyId ||
+                    homeConfig.yellowjacketsActivePartyId ||
+                    null
+                  : nonAdminPublishedPartyId || null
+              }
+              partyName={
+                isGlobalAdmin
+                  ? groupName.trim() || 'Mesa Yellowjackets'
+                  : nonAdminPublishedPartyName
+              }
+              lobbyOpen={
+                isGlobalAdmin
+                  ? ownerLiveParty
+                    ? ownerLiveParty.lobbyOpen !== false
+                    : true
+                  : nonAdminPublishedLobbyOpen
+              }
+              isGlobalAdmin={isGlobalAdmin}
+              currentUserId={user?.uid ?? null}
+              allCharacters={campaignLobbyCharacters}
+              entries={yjCatalogEntries}
+              backpacksByChar={yjBackpacksByChar}
+              buildings={yjBuildings}
+              traumasByChar={yjTraumasByChar}
+              seasonName={worldState.seasonName || 'Outono'}
+              requiredTemperature={worldState.requiredTemperature ?? 20}
+              onSaveClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
+              onOpenCraftArea={(filter) => {
+                setYjHomeModalOpen(false);
+                setYjCraftInitialFilter(filter ?? 'all');
+                setYjCraftModalOpen(true);
+              }}
+              onClose={() => setYjHomeModalOpen(false)}
+            />
+            <YellowjacketsCraftModal
+              open={yjCraftModalOpen}
+              initialFilter={yjCraftInitialFilter}
+              partyId={
+                isGlobalAdmin
+                  ? confirmedOwnedPartyId ||
+                    activePartyId ||
+                    homeConfig.yellowjacketsActivePartyId ||
+                    null
+                  : nonAdminPublishedPartyId || null
+              }
+              partyName={
+                isGlobalAdmin
+                  ? groupName.trim() || 'Mesa Yellowjackets'
+                  : nonAdminPublishedPartyName
+              }
+              lobbyOpen={
+                isGlobalAdmin
+                  ? ownerLiveParty
+                    ? ownerLiveParty.lobbyOpen !== false
+                    : true
+                  : nonAdminPublishedLobbyOpen
+              }
+              isGlobalAdmin={isGlobalAdmin}
+              currentUserId={user?.uid ?? null}
+              allCharacters={campaignLobbyCharacters}
+              entries={yjCatalogEntries}
+              backpacksByChar={yjBackpacksByChar}
+              buildings={yjBuildings}
+              onClose={() => setYjCraftModalOpen(false)}
+            />
+          </>
         )}
         <NpcCharactersModal
           open={npcModalOpen && activeUniverse === 'escola'}

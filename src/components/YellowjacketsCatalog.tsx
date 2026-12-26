@@ -15,9 +15,13 @@ import {
   Pencil,
   Plus,
   Save,
+  Scissors,
   Search,
   ShieldAlert,
+  Shirt,
+  Snowflake,
   Sparkles,
+  Thermometer,
   Trash2,
   UserCheck,
   Users,
@@ -29,9 +33,13 @@ import {
   YELLOWJACKETS_CRAFT_FILTERS,
   YELLOWJACKETS_CRAFT_TAB_META,
   YELLOWJACKETS_TAB_META,
+  YJ_CLOTHING_SLOTS,
+  YJ_SEASON_PRESETS,
   YellowjacketsCatalogKind,
   YellowjacketsCraftKind,
+  YellowjacketsGeneralTabId,
   YellowjacketsRequirement,
+  YjClothingSlot,
 } from '../data/yellowjacketsDefaults';
 import {
   LiveLobbyCharacter,
@@ -45,22 +53,33 @@ import {
   assignCharacterTrauma,
   buildYjStructure,
   clearCharacterTrauma,
+  computeSurvivorWarmth,
   cookYjRecipe,
   craftYjBackpackEntry,
   deleteYellowjacketsCatalogEntry,
   deleteYjBuilding,
+  equipYjClothingItem,
   removeYjBackpackItem,
   safeHomeBgImageUrl,
   seedYellowjacketsStarterCatalog,
+  sewYjClothing,
+  unequipYjClothingSlot,
   upsertYellowjacketsCatalogEntry,
   upsertYjBackpackItem,
 } from '../services/partyService';
 import { compressImageFile } from './IconLibrary';
 
-export type YellowjacketsTab = 'class' | 'backpack' | 'animal' | 'mechanic' | 'trauma' | 'craft';
+export type YellowjacketsTab = YellowjacketsGeneralTabId | 'craft';
+export type YellowjacketsPanelScope = 'all' | 'general' | 'craft';
 
 function isCraftKind(kind: YellowjacketsCatalogKind): kind is YellowjacketsCraftKind {
-  return kind === 'item' || kind === 'weapon' || kind === 'building' || kind === 'recipe';
+  return (
+    kind === 'item' ||
+    kind === 'weapon' ||
+    kind === 'building' ||
+    kind === 'recipe' ||
+    kind === 'sewing'
+  );
 }
 
 function craftKindLabel(kind: YellowjacketsCatalogKind): string {
@@ -73,14 +92,23 @@ function craftKindLabel(kind: YellowjacketsCatalogKind): string {
       return 'Construção';
     case 'recipe':
       return 'Cozinhar';
+    case 'sewing':
+      return 'Costurar';
     default:
       return '';
   }
 }
 
+function clothingSlotLabel(slot: YjClothingSlot | '' | undefined): string {
+  if (!slot) return '';
+  return YJ_CLOTHING_SLOTS.find((s) => s.id === slot)?.label || '';
+}
+
 interface YellowjacketsCatalogPanelProps {
   mode: 'home' | 'lobby';
+  scope?: YellowjacketsPanelScope;
   initialTab?: YellowjacketsTab;
+  initialCraftFilter?: 'all' | YellowjacketsCraftKind;
   partyId?: string | null;
   partyName?: string;
   lobbyOpen?: boolean;
@@ -92,6 +120,10 @@ interface YellowjacketsCatalogPanelProps {
   backpacksByChar?: Record<string, YjBackpackDoc>;
   buildings?: YjBuildingDoc[];
   traumasByChar?: Record<string, YjTraumaDoc>;
+  seasonName?: string;
+  requiredTemperature?: number;
+  onSaveClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
+  onOpenCraftArea?: (filter?: 'all' | YellowjacketsCraftKind) => void;
 }
 
 interface YjZoomImage {
@@ -113,6 +145,8 @@ interface YjEditorDraft {
   galleryImages: string[];
   requirements: YellowjacketsRequirement[];
   outputQty: number;
+  clothingSlot: YjClothingSlot | '';
+  warmthBonus: number;
   sortOrder: number;
 }
 
@@ -147,6 +181,8 @@ function emptyDraft(kind: YellowjacketsCatalogKind, nextSortOrder: number): YjEd
     galleryImages: [],
     requirements: [],
     outputQty: 1,
+    clothingSlot: kind === 'sewing' ? 'torso' : '',
+    warmthBonus: kind === 'sewing' ? 5 : 0,
     sortOrder: nextSortOrder,
   };
 }
@@ -167,6 +203,8 @@ function entryToDraft(entry: YellowjacketsCatalogEntry): YjEditorDraft {
       ? entry.requirements.map((r) => ({ itemName: r.itemName, qty: r.qty }))
       : [],
     outputQty: entry.outputQty ?? 1,
+    clothingSlot: entry.clothingSlot || (entry.kind === 'sewing' ? 'torso' : ''),
+    warmthBonus: typeof entry.warmthBonus === 'number' ? entry.warmthBonus : entry.kind === 'sewing' ? 5 : 0,
     sortOrder: entry.sortOrder ?? 0,
   };
 }
@@ -179,6 +217,8 @@ function tabIcon(tab: YellowjacketsTab | YellowjacketsCatalogKind) {
       return Backpack;
     case 'craft':
       return Wrench;
+    case 'sewing':
+      return Scissors;
     case 'recipe':
       return Utensils;
     case 'building':
@@ -204,6 +244,8 @@ function categoryLabel(cat: YjBackpackCategory): string {
       return 'Comida';
     case 'weapon':
       return 'Arma';
+    case 'clothing':
+      return 'Roupa';
     default:
       return 'Item';
   }
@@ -216,9 +258,156 @@ function getStockForRequirement(items: YjBackpackItem[], itemName: string): numb
     .reduce((sum, it) => sum + (it.quantity || 0), 0);
 }
 
+interface YjClimateBarProps {
+  seasonName?: string;
+  requiredTemperature?: number;
+  isGlobalAdmin?: boolean;
+  onSaveClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
+  compact?: boolean;
+}
+
+export function YjClimateBar({
+  seasonName = 'Outono',
+  requiredTemperature = 20,
+  isGlobalAdmin = false,
+  onSaveClimate,
+  compact = false,
+}: YjClimateBarProps) {
+  const [editing, setEditing] = useState(false);
+  const [draftSeason, setDraftSeason] = useState(seasonName || 'Outono');
+  const [draftTemp, setDraftTemp] = useState(requiredTemperature ?? 20);
+  const [saving, setSaving] = useState(false);
+  const [errorText, setErrorText] = useState('');
+
+  useEffect(() => {
+    setDraftSeason(seasonName || 'Outono');
+    setDraftTemp(requiredTemperature ?? 20);
+  }, [seasonName, requiredTemperature]);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onSaveClimate || saving) return;
+    setSaving(true);
+    setErrorText('');
+    try {
+      await onSaveClimate(
+        draftSeason.trim().slice(0, 40) || 'Outono',
+        Math.max(0, Math.min(100, Math.round(Number(draftTemp) || 0))),
+      );
+      setEditing(false);
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : 'Erro ao atualizar clima.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className={`rounded-[var(--theme-radius-sm)] border border-sky-400/30 bg-sky-950/20 ${
+        compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
+      } space-y-2`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-sky-400/40 bg-sky-500/15 text-sky-200">
+            <Snowflake className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+              Clima &amp; Estação do Ano
+            </p>
+            <p className="text-xs sm:text-sm font-extrabold tabular-nums">
+              Estação: <span className="text-amber-200">{seasonName || 'Outono'}</span>
+              <span className="mx-2 opacity-40">·</span>
+              Meta exigida: <span className="text-sky-200">{requiredTemperature ?? 20} °C</span>
+            </p>
+          </div>
+        </div>
+
+        {isGlobalAdmin && onSaveClimate && (
+          <button
+            type="button"
+            onClick={() => {
+              setErrorText('');
+              setEditing((prev) => !prev);
+            }}
+            className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-sky-400/45 bg-sky-500/15 px-2.5 py-1.5 text-xs font-bold text-sky-100 hover:bg-sky-500/25 shrink-0"
+          >
+            <Pencil className="h-3 w-3" aria-hidden="true" />
+            <span>{editing ? 'Fechar' : 'Alterar Clima'}</span>
+          </button>
+        )}
+      </div>
+
+      {editing && isGlobalAdmin && onSaveClimate && (
+        <form onSubmit={handleSubmit} className="space-y-2 border-t border-white/10 pt-2.5">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+            <label className="sm:col-span-6 space-y-1 text-xs">
+              <span className="font-semibold text-sky-100">Estação do ano</span>
+              <input
+                type="text"
+                maxLength={40}
+                value={draftSeason}
+                onChange={(e) => setDraftSeason(e.target.value)}
+                placeholder="Ex: Inverno, Outono, Nevasca..."
+                className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs focus:border-sky-400 focus:outline-none"
+              />
+            </label>
+            <label className="sm:col-span-3 space-y-1 text-xs">
+              <span className="font-semibold text-sky-100">Meta de temperatura (°C)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={draftTemp}
+                onChange={(e) =>
+                  setDraftTemp(Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))))
+                }
+                className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs tabular-nums focus:border-sky-400 focus:outline-none"
+              />
+            </label>
+            <div className="sm:col-span-3 flex items-end">
+              <button
+                type="submit"
+                disabled={saving}
+                className="touch-btn inline-flex w-full items-center justify-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/60 bg-emerald-500/20 px-3 py-1.5 text-xs font-extrabold text-emerald-100 hover:bg-emerald-500/30"
+              >
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{saving ? 'Salvando...' : 'Aplicar'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {YJ_SEASON_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setDraftSeason(preset)}
+                className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
+                  draftSeason.trim().toLowerCase() === preset.toLowerCase()
+                    ? 'border-sky-400 bg-sky-500/25 text-sky-100'
+                    : 'border-white/10 bg-black/30 opacity-80 hover:opacity-100'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          {errorText && <p className="text-xs text-rose-300 font-semibold">{errorText}</p>}
+        </form>
+      )}
+    </div>
+  );
+}
+
 export function YellowjacketsCatalogPanel({
   mode,
+  scope = 'all',
   initialTab = 'class',
+  initialCraftFilter = 'all',
   partyId = null,
   partyName = '',
   lobbyOpen = true,
@@ -230,16 +419,27 @@ export function YellowjacketsCatalogPanel({
   backpacksByChar = {},
   buildings = [],
   traumasByChar = {},
+  seasonName = 'Outono',
+  requiredTemperature = 20,
+  onSaveClimate,
+  onOpenCraftArea,
 }: YellowjacketsCatalogPanelProps) {
-  const [activeTab, setActiveTab] = useState<YellowjacketsTab>(initialTab);
-  const [craftFilter, setCraftFilter] = useState<'all' | YellowjacketsCraftKind>('all');
+  const normalizedInitialTab: YellowjacketsTab =
+    scope === 'craft'
+      ? 'craft'
+      : scope === 'general' && initialTab === 'craft'
+        ? 'class'
+        : initialTab;
+
+  const [activeTab, setActiveTab] = useState<YellowjacketsTab>(normalizedInitialTab);
+  const [craftFilter, setCraftFilter] = useState<'all' | YellowjacketsCraftKind>(initialCraftFilter);
   const [searchTerm, setSearchTerm] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [zoomedImage, setZoomedImage] = useState<YjZoomImage | null>(null);
 
-  // Selected character for Backpack / Cook / Build
+  // Selected character for Backpack / Cook / Build / Sew
   const [selectedCharId, setSelectedCharId] = useState<string>('');
 
   // Backpack quick-add form
@@ -249,6 +449,9 @@ export function YellowjacketsCatalogPanel({
   const [bpNotes, setBpNotes] = useState('');
   const [bpImageUrl, setBpImageUrl] = useState('');
   const [bpAdding, setBpAdding] = useState(false);
+
+  // Wardrobe swap selector per slot
+  const [slotChoiceBySlot, setSlotChoiceBySlot] = useState<Partial<Record<YjClothingSlot, string>>>({});
 
   // GM catalog editor modal state
   const [editingDraft, setEditingDraft] = useState<YjEditorDraft | null>(null);
@@ -261,8 +464,18 @@ export function YellowjacketsCatalogPanel({
   const [traumaChoiceByChar, setTraumaChoiceByChar] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    if (scope === 'craft') {
+      setActiveTab('craft');
+    } else if (scope === 'general') {
+      setActiveTab(initialTab === 'craft' ? 'class' : initialTab);
+    } else {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, scope]);
+
+  useEffect(() => {
+    setCraftFilter(initialCraftFilter);
+  }, [initialCraftFilter]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -297,10 +510,19 @@ export function YellowjacketsCatalogPanel({
     return allCharacters.find((c) => c.id === selectedCharId) || resolvedAssigned;
   }, [allCharacters, resolvedAssigned, selectedCharId]);
 
-  const activeBackpackItems: YjBackpackItem[] = useMemo(() => {
-    if (!activeSurvivor) return [];
-    return backpacksByChar[activeSurvivor.id]?.items || [];
+  const activeBackpackDoc = useMemo(() => {
+    if (!activeSurvivor) return null;
+    return backpacksByChar[activeSurvivor.id] || null;
   }, [activeSurvivor, backpacksByChar]);
+
+  const activeBackpackItems: YjBackpackItem[] = useMemo(() => {
+    return activeBackpackDoc?.items || [];
+  }, [activeBackpackDoc]);
+
+  const activeSurvivorWarmth = useMemo(
+    () => computeSurvivorWarmth(activeBackpackDoc),
+    [activeBackpackDoc],
+  );
 
   const canModifySelectedBackpack = useMemo(() => {
     if (!partyId || !activeSurvivor) return false;
@@ -318,6 +540,7 @@ export function YellowjacketsCatalogPanel({
       item: [],
       recipe: [],
       building: [],
+      sewing: [],
       mechanic: [],
       trauma: [],
     };
@@ -332,13 +555,13 @@ export function YellowjacketsCatalogPanel({
   const traumaCatalog = entriesByKind.trauma;
 
   const craftEntries = useMemo(
-    () =>
-      [
-        ...entriesByKind.item,
-        ...entriesByKind.weapon,
-        ...entriesByKind.building,
-        ...entriesByKind.recipe,
-      ],
+    () => [
+      ...entriesByKind.sewing,
+      ...entriesByKind.recipe,
+      ...entriesByKind.building,
+      ...entriesByKind.weapon,
+      ...entriesByKind.item,
+    ],
     [entriesByKind],
   );
 
@@ -629,6 +852,66 @@ export function YellowjacketsCatalogPanel({
     }
   };
 
+  const handleSewClothing = async (entry: YellowjacketsCatalogEntry) => {
+    if (!partyId || !activeSurvivor) {
+      setFeedback({ type: 'err', text: 'Entre ou vincule um sobrevivente em mesa ativa para costurar.' });
+      return;
+    }
+    setBusyKey(`sew:${entry.id}`);
+    try {
+      await sewYjClothing(partyId, activeSurvivor.id, entry, activeSurvivor.name);
+      setFeedback({
+        type: 'ok',
+        text: `Costurado ${entry.outputQty || 1}x "${entry.name}" (+${entry.warmthBonus ?? 0} °C). Disponível para equipar no Vestuário!`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Não foi possível costurar esta roupa.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleEquipSlot = async (slot: YjClothingSlot, itemId: string) => {
+    if (!partyId || !activeSurvivor || !itemId) return;
+    setBusyKey(`equip:${slot}`);
+    try {
+      await equipYjClothingItem(partyId, activeSurvivor.id, slot, itemId);
+      setFeedback({
+        type: 'ok',
+        text: `Peça equipada no slot ${clothingSlotLabel(slot)}. Temperatura atualizada!`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Não foi possível equipar esta peça.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUnequipSlot = async (slot: YjClothingSlot) => {
+    if (!partyId || !activeSurvivor) return;
+    setBusyKey(`unequip:${slot}`);
+    try {
+      await unequipYjClothingSlot(partyId, activeSurvivor.id, slot);
+      setFeedback({
+        type: 'ok',
+        text: `Slot ${clothingSlotLabel(slot)} desequipado.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Não foi possível desequipar esta peça.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleAssignTrauma = async (char: LiveLobbyCharacter) => {
     if (!isGlobalAdmin || !partyId) return;
     const chosenId = traumaChoiceByChar[char.id] || traumaCatalog[0]?.id;
@@ -697,72 +980,76 @@ export function YellowjacketsCatalogPanel({
 
   return (
     <div className="space-y-4">
-      {/* 5 General Tabs + Separated Craft Area */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {YELLOWJACKETS_TAB_META.map((tab) => {
-          const Icon = tabIcon(tab.id);
-          const isActive = activeTab === tab.id;
-          const count =
-            tab.id === 'backpack'
-              ? activeBackpackItems.length
-              : entriesByKind[tab.id]?.length || 0;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab.id);
-                setSearchTerm('');
-              }}
-              className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-2.5 py-2 text-xs font-bold transition whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-100 shadow-sm'
-                  : 'border-white/10 bg-black/25 hover:bg-black/40'
-              }`}
-              style={!isActive ? { color: 'var(--theme-text-muted)' } : undefined}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{tab.label}</span>
-              <span
-                className="rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
-                style={{
-                  backgroundColor: isActive ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.08)',
+      {/* Separated Tab Bar: only show general tabs when scope !== 'craft', only show craft toggle when scope === 'all' */}
+      {scope !== 'craft' && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {YELLOWJACKETS_TAB_META.map((tab) => {
+            const Icon = tabIcon(tab.id);
+            const isActive = activeTab === tab.id;
+            const count =
+              tab.id === 'backpack'
+                ? activeBackpackItems.length
+                : entriesByKind[tab.id]?.length || 0;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setSearchTerm('');
                 }}
+                className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-2.5 py-2 text-xs font-bold transition whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-100 shadow-sm'
+                    : 'border-white/10 bg-black/25 hover:bg-black/40'
+                }`}
+                style={!isActive ? { color: 'var(--theme-text-muted)' } : undefined}
               >
-                {count}
-              </span>
-            </button>
-          );
-        })}
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+                <span
+                  className="rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                  style={{
+                    backgroundColor: isActive ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.08)',
+                  }}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
 
-        <div className="mx-1 hidden h-6 w-px bg-white/15 sm:block" aria-hidden="true" />
-
-        {/* Separated Craft Tab */}
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('craft');
-            setSearchTerm('');
-          }}
-          className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition whitespace-nowrap shrink-0 ${
-            activeTab === 'craft'
-              ? 'border-amber-400 bg-amber-500/30 text-amber-50 shadow-sm'
-              : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
-          }`}
-        >
-          <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{YELLOWJACKETS_CRAFT_TAB_META.label}</span>
-          <span
-            className="rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
-            style={{
-              backgroundColor:
-                activeTab === 'craft' ? 'rgba(245, 158, 11, 0.35)' : 'rgba(245, 158, 11, 0.18)',
-            }}
-          >
-            {craftEntries.length}
-          </span>
-        </button>
-      </div>
+          {scope === 'all' && (
+            <>
+              <div className="mx-1 hidden h-6 w-px bg-white/15 sm:block" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('craft');
+                  setSearchTerm('');
+                }}
+                className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition whitespace-nowrap shrink-0 ${
+                  activeTab === 'craft'
+                    ? 'border-amber-400 bg-amber-500/30 text-amber-50 shadow-sm'
+                    : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                }`}
+              >
+                <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{YELLOWJACKETS_CRAFT_TAB_META.label}</span>
+                <span
+                  className="rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                  style={{
+                    backgroundColor:
+                      activeTab === 'craft' ? 'rgba(245, 158, 11, 0.35)' : 'rgba(245, 158, 11, 0.18)',
+                  }}
+                >
+                  {craftEntries.length}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Tab Header & Action Controls */}
       <div
@@ -805,7 +1092,7 @@ export function YellowjacketsCatalogPanel({
                     handleSeedTab(
                       activeTab === 'craft'
                         ? craftFilter === 'all'
-                          ? ['item', 'weapon', 'building', 'recipe']
+                          ? ['sewing', 'recipe', 'building', 'weapon', 'item']
                           : [craftFilter]
                         : [activeTab],
                     )
@@ -823,7 +1110,7 @@ export function YellowjacketsCatalogPanel({
                   const defaultKind: YellowjacketsCatalogKind =
                     activeTab === 'craft'
                       ? craftFilter === 'all'
-                        ? 'item'
+                        ? 'sewing'
                         : craftFilter
                       : activeTab;
                   setEditingDraft(
@@ -945,22 +1232,242 @@ export function YellowjacketsCatalogPanel({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB: MOCHILA                                                         */}
+      {/* TAB: MOCHILA & VESTUÁRIO (FIXED SLOTS + TEMPERATURE GAUGE)          */}
       {/* ==================================================================== */}
       {activeTab === 'backpack' && (
         <div className="space-y-4">
+          <YjClimateBar
+            seasonName={seasonName}
+            requiredTemperature={requiredTemperature}
+            isGlobalAdmin={isGlobalAdmin}
+            onSaveClimate={onSaveClimate}
+            compact
+          />
+
           {!partyId || !activeSurvivor ? (
             <div className="rounded-[var(--theme-radius)] border border-white/10 bg-black/25 p-5 text-center space-y-2">
               <Backpack className="mx-auto h-7 w-7 text-amber-300/75" aria-hidden="true" />
               <p className="text-sm font-bold">Mochila conectada à mesa ativa</p>
               <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--theme-text-muted)' }}>
                 {isGlobalAdmin
-                  ? 'Entre no Lobby de Yellowjackets (ou publique a mesa ativa) e crie os sobreviventes para gerenciar as mochilas aqui e dentro do Lobby.'
-                  : 'Entre no Lobby de Yellowjackets e peça ao Mestre para vincular seu sobrevivente para acessar sua mochila.'}
+                  ? 'Entre no Lobby de Yellowjackets (ou publique a mesa ativa) e crie os sobreviventes para gerenciar as mochilas e roupas aqui e dentro do Lobby.'
+                  : 'Entre no Lobby de Yellowjackets e peça ao Mestre para vincular seu sobrevivente para acessar sua mochila e vestuário.'}
               </p>
             </div>
           ) : (
             <>
+              {/* Fixed-Slot Wardrobe & Temperature Gauge */}
+              {(() => {
+                const targetTemp = Math.max(0, Math.round(requiredTemperature ?? 20));
+                const missingTemp = Math.max(0, targetTemp - activeSurvivorWarmth);
+                const isProtected = activeSurvivorWarmth >= targetTemp;
+                const fillPct =
+                  targetTemp > 0
+                    ? Math.min(100, Math.round((activeSurvivorWarmth / targetTemp) * 100))
+                    : 100;
+                const sewnItemsInBag = activeBackpackItems.filter(
+                  (it) =>
+                    it.category === 'clothing' &&
+                    it.craftedFromSewing === true &&
+                    it.quantity > 0 &&
+                    Boolean(it.clothingSlot),
+                );
+                const equippedMap = activeBackpackDoc?.equippedClothing || {};
+
+                return (
+                  <div className="rounded-[var(--theme-radius)] border border-sky-400/30 bg-black/30 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Thermometer
+                          className={`h-4 w-4 shrink-0 ${
+                            isProtected ? 'text-emerald-300' : 'text-sky-300'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-sky-200">
+                            Vestuário &amp; Temperatura de {activeSurvivor.name}
+                          </h3>
+                          <p className="text-[11px]" style={{ color: 'var(--theme-text-muted)' }}>
+                            Equipe apenas roupas costuradas na estação Costurar usando os ingredientes corretos.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-sm font-extrabold tabular-nums">
+                          {activeSurvivorWarmth} / {targetTemp} °C
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold ${
+                            isProtected
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'bg-sky-500/20 text-sky-200'
+                          }`}
+                        >
+                          {isProtected ? (
+                            <>
+                              <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Aquecida</span>
+                            </>
+                          ) : (
+                            <>
+                              <Snowflake className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Faltam {missingTemp} °C</span>
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div
+                      className="h-2.5 w-full overflow-hidden rounded-full bg-black/60 border border-white/10"
+                      role="progressbar"
+                      aria-valuenow={activeSurvivorWarmth}
+                      aria-valuemin={0}
+                      aria-valuemax={Math.max(1, targetTemp)}
+                    >
+                      <div
+                        className={`h-full transition-all duration-200 ${
+                          isProtected ? 'bg-emerald-400' : 'bg-sky-400'
+                        }`}
+                        style={{ width: `${fillPct}%` }}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {YJ_CLOTHING_SLOTS.map((slotDef) => {
+                        const equipped = equippedMap[slotDef.id] || null;
+                        const slotOptions = sewnItemsInBag.filter(
+                          (it) => it.clothingSlot === slotDef.id,
+                        );
+                        const unequippedOptions = slotOptions.filter(
+                          (it) => !equipped || it.id !== equipped.itemId,
+                        );
+                        const selectedAltId =
+                          slotChoiceBySlot[slotDef.id] &&
+                          unequippedOptions.some((o) => o.id === slotChoiceBySlot[slotDef.id])
+                            ? slotChoiceBySlot[slotDef.id]!
+                            : unequippedOptions[0]?.id || '';
+
+                        return (
+                          <div
+                            key={slotDef.id}
+                            className={`flex flex-col justify-between gap-2 rounded-[var(--theme-radius-sm)] border p-2.5 ${
+                              equipped
+                                ? 'border-amber-400/45 bg-amber-500/10'
+                                : 'border-white/10 bg-black/35'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-200">
+                                  {slotDef.label}
+                                </p>
+                                {equipped ? (
+                                  <p className="text-xs font-bold text-white truncate mt-0.5">
+                                    {equipped.name}
+                                  </p>
+                                ) : (
+                                  <p
+                                    className="text-[11px] mt-0.5"
+                                    style={{ color: 'var(--theme-text-muted)' }}
+                                  >
+                                    {slotDef.hint}
+                                  </p>
+                                )}
+                              </div>
+                              {equipped ? (
+                                <span className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums shrink-0">
+                                  +{equipped.warmthBonus} °C
+                                </span>
+                              ) : (
+                                <Shirt className="h-4 w-4 opacity-40 shrink-0" aria-hidden="true" />
+                              )}
+                            </div>
+
+                            {canModifySelectedBackpack && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                                {equipped && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnequipSlot(slotDef.id)}
+                                    disabled={busyKey === `unequip:${slotDef.id}`}
+                                    className="touch-btn rounded border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25"
+                                  >
+                                    Desequipar
+                                  </button>
+                                )}
+
+                                {unequippedOptions.length === 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleEquipSlot(slotDef.id, unequippedOptions[0].id)
+                                    }
+                                    disabled={busyKey === `equip:${slotDef.id}`}
+                                    className="touch-btn flex-1 min-w-0 truncate rounded border border-amber-400/50 bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
+                                  >
+                                    {equipped ? 'Trocar: ' : 'Equipar: '}
+                                    {unequippedOptions[0].name} (+
+                                    {unequippedOptions[0].warmthBonus ?? 0}°)
+                                  </button>
+                                )}
+
+                                {unequippedOptions.length > 1 && (
+                                  <div className="flex w-full items-center gap-1">
+                                    <select
+                                      value={selectedAltId}
+                                      onChange={(e) =>
+                                        setSlotChoiceBySlot((prev) => ({
+                                          ...prev,
+                                          [slotDef.id]: e.target.value,
+                                        }))
+                                      }
+                                      className="min-w-0 flex-1 rounded border border-white/15 bg-black/50 px-2 py-1 text-[11px]"
+                                    >
+                                      {unequippedOptions.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>
+                                          {opt.name} (+{opt.warmthBonus ?? 0}°C)
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEquipSlot(slotDef.id, selectedAltId)}
+                                      disabled={!selectedAltId || busyKey === `equip:${slotDef.id}`}
+                                      className="touch-btn rounded border border-amber-400/50 bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30 shrink-0"
+                                    >
+                                      {equipped ? 'Trocar' : 'Equipar'}
+                                    </button>
+                                  </div>
+                                )}
+
+                                {!equipped && unequippedOptions.length === 0 && (
+                                  <div className="flex w-full items-center justify-between gap-2 text-[11px]">
+                                    <span style={{ color: 'var(--theme-text-muted)' }}>
+                                      Sem peça costurada
+                                    </span>
+                                    {onOpenCraftArea && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenCraftArea('sewing')}
+                                        className="font-bold text-amber-300 hover:underline"
+                                      >
+                                        Costurar
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
               {canModifySelectedBackpack && (
                 <form
                   onSubmit={handleAddBackpackItem}
@@ -1080,6 +1587,11 @@ export function YellowjacketsCatalogPanel({
                           <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200 shrink-0">
                             {categoryLabel(item.category)}
                           </span>
+                          {item.category === 'clothing' && item.craftedFromSewing && (
+                            <span className="font-mono text-[11px] font-bold text-emerald-300 tabular-nums shrink-0">
+                              +{item.warmthBonus ?? 0}°C
+                            </span>
+                          )}
                         </div>
                         {item.notes && (
                           <p className="text-[11px] truncate mt-0.5" style={{ color: 'var(--theme-text-muted)' }}>
@@ -1411,6 +1923,9 @@ export function YellowjacketsCatalogPanel({
                           {(entry.subtitle || activeTab === 'craft') && (
                             <p className="text-xs font-semibold text-amber-300/90 mt-0.5">
                               {activeTab === 'craft' ? craftKindLabel(entry.kind) : ''}
+                              {entry.kind === 'sewing' && entry.clothingSlot
+                                ? ` · Slot: ${clothingSlotLabel(entry.clothingSlot)} · +${entry.warmthBonus ?? 0} °C`
+                                : ''}
                               {activeTab === 'craft' && entry.subtitle ? ' · ' : ''}
                               {entry.subtitle}
                             </p>
@@ -1580,6 +2095,32 @@ export function YellowjacketsCatalogPanel({
                       </button>
                     )}
 
+                    {entry.kind === 'sewing' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSewClothing(entry)}
+                        disabled={!canCraftNow || !allReqsMet || busyKey === `sew:${entry.id}`}
+                        className={`touch-btn inline-flex w-full items-center justify-center gap-2 rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition whitespace-nowrap ${
+                          canCraftNow && allReqsMet
+                            ? 'border-amber-400/70 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                            : 'border-white/10 bg-black/30 opacity-55 cursor-not-allowed'
+                        }`}
+                      >
+                        <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {busyKey === `sew:${entry.id}`
+                            ? 'Costurando...'
+                            : !partyId || !activeSurvivor
+                              ? 'Vincule um sobrevivente na mesa'
+                              : !hasRequirements
+                                ? 'Defina os ingredientes para costurar'
+                                : !allReqsMet
+                                  ? 'Ingredientes insuficientes na mochila'
+                                  : `Costurar (+${entry.warmthBonus ?? 0} °C)`}
+                        </span>
+                      </button>
+                    )}
+
                     {(entry.kind === 'item' || entry.kind === 'weapon') && (
                       <div className="space-y-1.5">
                         <button
@@ -1673,19 +2214,76 @@ export function YellowjacketsCatalogPanel({
                   <span className="font-bold">Categoria dentro de Craft</span>
                   <select
                     value={editingDraft.kind}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextKind = e.target.value as YellowjacketsCraftKind;
                       setEditingDraft((p) =>
-                        p ? { ...p, kind: e.target.value as YellowjacketsCraftKind } : null,
-                      )
-                    }
+                        p
+                          ? {
+                              ...p,
+                              kind: nextKind,
+                              clothingSlot:
+                                nextKind === 'sewing' ? p.clothingSlot || 'torso' : '',
+                              warmthBonus:
+                                nextKind === 'sewing' ? p.warmthBonus || 5 : 0,
+                            }
+                          : null,
+                      );
+                    }}
                     className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs font-semibold focus:border-amber-400 focus:outline-none"
                   >
-                    <option value="item">Item</option>
-                    <option value="weapon">Arma</option>
-                    <option value="building">Construção</option>
+                    <option value="sewing">Costurar (Roupa Térmica)</option>
                     <option value="recipe">Cozinhar (Receita)</option>
+                    <option value="building">Construção</option>
+                    <option value="weapon">Arma</option>
+                    <option value="item">Item</option>
                   </select>
                 </label>
+              )}
+
+              {editingDraft.kind === 'sewing' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-[var(--theme-radius-sm)] border border-sky-400/30 bg-sky-950/20 p-3">
+                  <label className="space-y-1 text-xs">
+                    <span className="font-bold text-sky-200">Slot fixo da roupa *</span>
+                    <select
+                      value={editingDraft.clothingSlot || 'torso'}
+                      onChange={(e) =>
+                        setEditingDraft((p) =>
+                          p ? { ...p, clothingSlot: e.target.value as YjClothingSlot } : null,
+                        )
+                      }
+                      className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs font-semibold focus:border-sky-400 focus:outline-none"
+                    >
+                      {YJ_CLOTHING_SLOTS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label} — {s.hint}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-bold text-sky-200">Pontos de Temperatura (+°C)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={editingDraft.warmthBonus}
+                      onChange={(e) =>
+                        setEditingDraft((p) =>
+                          p
+                            ? {
+                                ...p,
+                                warmthBonus: Math.max(
+                                  0,
+                                  Math.min(100, Math.round(Number(e.target.value) || 0)),
+                                ),
+                              }
+                            : null,
+                        )
+                      }
+                      className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs tabular-nums focus:border-sky-400 focus:outline-none"
+                    />
+                  </label>
+                </div>
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2042,6 +2640,10 @@ interface YellowjacketsHomeModalProps {
   backpacksByChar?: Record<string, YjBackpackDoc>;
   buildings?: YjBuildingDoc[];
   traumasByChar?: Record<string, YjTraumaDoc>;
+  seasonName?: string;
+  requiredTemperature?: number;
+  onSaveClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
+  onOpenCraftArea?: (filter?: 'all' | YellowjacketsCraftKind) => void;
   onClose: () => void;
 }
 
@@ -2058,12 +2660,16 @@ export function YellowjacketsHomeModal({
   backpacksByChar = {},
   buildings = [],
   traumasByChar = {},
+  seasonName = 'Outono',
+  requiredTemperature = 20,
+  onSaveClimate,
+  onOpenCraftArea,
   onClose,
 }: YellowjacketsHomeModalProps) {
   if (!open) return null;
 
   const classCount = entries.filter((e) => e.kind === 'class').length;
-  const craftCount = entries.filter((e) => isCraftKind(e.kind)).length;
+  const mechanicCount = entries.filter((e) => e.kind === 'mechanic').length;
 
   return (
     <div
@@ -2089,10 +2695,10 @@ export function YellowjacketsHomeModal({
                 id="yj-home-modal-title"
                 className="theme-heading text-sm sm:text-base font-extrabold tracking-wide truncate"
               >
-                RPG YELLOWJACKETS — GUIA &amp; SOBREVIVÊNCIA
+                RPG YELLOWJACKETS — GUIA &amp; VESTUÁRIO
               </h2>
               <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
-                {classCount} classes · {craftCount} receitas e criações em Craft
+                {classCount} classes · {mechanicCount} mecânicas · Clima {seasonName || 'Outono'} ({requiredTemperature ?? 20} °C)
                 {partyName ? ` · Mesa ${partyName}` : ''}
               </p>
             </div>
@@ -2111,7 +2717,8 @@ export function YellowjacketsHomeModal({
         <div className="overflow-y-auto p-4 sm:p-6">
           <YellowjacketsCatalogPanel
             mode="home"
-            initialTab={initialTab}
+            scope="general"
+            initialTab={initialTab === 'craft' ? 'class' : initialTab}
             partyId={partyId}
             partyName={partyName}
             lobbyOpen={lobbyOpen}
@@ -2122,6 +2729,109 @@ export function YellowjacketsHomeModal({
             backpacksByChar={backpacksByChar}
             buildings={buildings}
             traumasByChar={traumasByChar}
+            seasonName={seasonName}
+            requiredTemperature={requiredTemperature}
+            onSaveClimate={onSaveClimate}
+            onOpenCraftArea={onOpenCraftArea}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface YellowjacketsCraftModalProps {
+  open: boolean;
+  initialFilter?: 'all' | YellowjacketsCraftKind;
+  partyId?: string | null;
+  partyName?: string;
+  lobbyOpen?: boolean;
+  isGlobalAdmin?: boolean;
+  currentUserId?: string | null;
+  allCharacters?: LiveLobbyCharacter[];
+  entries: YellowjacketsCatalogEntry[];
+  backpacksByChar?: Record<string, YjBackpackDoc>;
+  buildings?: YjBuildingDoc[];
+  onClose: () => void;
+}
+
+export function YellowjacketsCraftModal({
+  open,
+  initialFilter = 'all',
+  partyId = null,
+  partyName = '',
+  lobbyOpen = true,
+  isGlobalAdmin = false,
+  currentUserId = null,
+  allCharacters = [],
+  entries,
+  backpacksByChar = {},
+  buildings = [],
+  onClose,
+}: YellowjacketsCraftModalProps) {
+  if (!open) return null;
+
+  const sewingCount = entries.filter((e) => e.kind === 'sewing').length;
+  const craftCount = entries.filter((e) => isCraftKind(e.kind)).length;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="yj-craft-modal-title"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+    >
+      <div
+        className="animate-sheet-up relative flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl sm:rounded-[var(--theme-radius)] border border-amber-500/50 shadow-2xl"
+        style={{ backgroundColor: 'var(--theme-surface)' }}
+      >
+        <header
+          className="flex items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6 shrink-0"
+          style={{ borderColor: 'var(--theme-divider)' }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/55 bg-amber-500/20 text-amber-200">
+              <Wrench className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h2
+                id="yj-craft-modal-title"
+                className="theme-heading text-sm sm:text-base font-extrabold tracking-wide truncate"
+              >
+                YELLOWJACKETS — ÁREA DE CRAFT &amp; COSTURA
+              </h2>
+              <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                {sewingCount} peças em Costurar · {craftCount} criações no total
+                {partyName ? ` · Mesa ${partyName}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar área de Craft"
+            className="touch-btn theme-btn-ghost flex h-10 w-10 shrink-0 items-center justify-center"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="overflow-y-auto p-4 sm:p-6">
+          <YellowjacketsCatalogPanel
+            mode="home"
+            scope="craft"
+            initialTab="craft"
+            initialCraftFilter={initialFilter}
+            partyId={partyId}
+            partyName={partyName}
+            lobbyOpen={lobbyOpen}
+            isGlobalAdmin={isGlobalAdmin}
+            currentUserId={currentUserId}
+            allCharacters={allCharacters}
+            entries={entries}
+            backpacksByChar={backpacksByChar}
+            buildings={buildings}
           />
         </div>
       </div>

@@ -55,6 +55,7 @@ import {
   YELLOWJACKETS_STARTER_CATALOG,
   YellowjacketsCatalogKind,
   YellowjacketsRequirement,
+  YjClothingSlot,
 } from '../data/yellowjacketsDefaults';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
@@ -184,6 +185,7 @@ export interface UserPresenceProfile {
   bannerImage?: string;
   profileTitle?: string;
   characterClass?: string;
+  currentLobbyPartyId?: string;
   lastSeen?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -1788,7 +1790,7 @@ export function subscribeToLiveParty(
   );
 
   const unsubChars = onSnapshot(
-    query(collection(db, 'parties', partyId, 'characters'), limit(12)),
+    query(collection(db, 'parties', partyId, 'characters'), limit(20)),
     (snap) => {
       const chars: LiveLobbyCharacter[] = snap.docs
         .map((d) => d.data() as LiveLobbyCharacter)
@@ -1820,7 +1822,7 @@ export function subscribeToPartyViewers(
 ) {
   const viewersPath = `parties/${partyId}/viewers`;
   return onSnapshot(
-    query(collection(db, 'parties', partyId, 'viewers'), limit(12)),
+    query(collection(db, 'parties', partyId, 'viewers'), limit(20)),
     (snap) => {
       const list = snap.docs
         .map((d) => d.data() as LiveViewer)
@@ -2961,15 +2963,22 @@ export async function updateHomeConfig(payload: {
       }
     }
 
+    const safeInt = (val: unknown, fallback: number, min: number, max: number): number => {
+      const n = Number(val);
+      return Number.isFinite(n) ? clamp(Math.round(n), min, max) : fallback;
+    };
+
     const nextBgMode: HomeBgMode =
       payload.bgMode !== undefined
-        ? payload.bgMode
+        ? validModes.includes(payload.bgMode)
+          ? payload.bgMode
+          : 'default'
         : prev?.bgMode && validModes.includes(prev.bgMode)
           ? prev.bgMode
           : 'default';
     const nextPresetId =
       payload.presetId !== undefined
-        ? payload.presetId.trim().slice(0, 64)
+        ? String(payload.presetId).trim().slice(0, 64)
         : typeof prev?.presetId === 'string'
           ? prev.presetId.slice(0, 64)
           : '';
@@ -2977,10 +2986,12 @@ export async function updateHomeConfig(payload: {
       payload.bgImage !== undefined
         ? safeHomeBgImageUrl(payload.bgImage)
         : safeHomeBgImageUrl(prev?.bgImage);
-    const nextBgOverlay =
-      payload.bgOverlay !== undefined
-        ? clamp(payload.bgOverlay, 20, 90)
-        : clamp(prev?.bgOverlay ?? 42, 20, 90);
+    const nextBgOverlay = safeInt(
+      payload.bgOverlay !== undefined ? payload.bgOverlay : prev?.bgOverlay,
+      42,
+      20,
+      90,
+    );
 
     const nextPreLobbyBgMode: PreLobbyBgMode =
       payload.preLobbyBgMode !== undefined
@@ -2992,7 +3003,7 @@ export async function updateHomeConfig(payload: {
           : 'default';
     const nextPreLobbyPresetId =
       payload.preLobbyPresetId !== undefined
-        ? payload.preLobbyPresetId.trim().slice(0, 64)
+        ? String(payload.preLobbyPresetId).trim().slice(0, 64)
         : typeof prev?.preLobbyPresetId === 'string'
           ? prev.preLobbyPresetId.slice(0, 64)
           : '';
@@ -3000,10 +3011,14 @@ export async function updateHomeConfig(payload: {
       payload.preLobbyBgImage !== undefined
         ? safeHomeBgImageUrl(payload.preLobbyBgImage)
         : safeHomeBgImageUrl(prev?.preLobbyBgImage);
-    const nextPreLobbyBgOverlay =
+    const nextPreLobbyBgOverlay = safeInt(
       payload.preLobbyBgOverlay !== undefined
-        ? clamp(payload.preLobbyBgOverlay, 20, 90)
-        : clamp(prev?.preLobbyBgOverlay ?? 48, 20, 90);
+        ? payload.preLobbyBgOverlay
+        : prev?.preLobbyBgOverlay,
+      48,
+      20,
+      90,
+    );
     const nextPreLobbyEffect: AmbientEffectId =
       payload.preLobbyEffect !== undefined
         ? VALID_AMBIENT_EFFECT_IDS.includes(payload.preLobbyEffect)
@@ -3012,28 +3027,34 @@ export async function updateHomeConfig(payload: {
         : prev?.preLobbyEffect && VALID_AMBIENT_EFFECT_IDS.includes(prev.preLobbyEffect)
           ? prev.preLobbyEffect
           : 'none';
-    const nextPreLobbySlideDurationSec = clamp(
-      Math.round(
-        payload.preLobbySlideDurationSec ?? prev?.preLobbySlideDurationSec ?? 15,
-      ),
+    const nextPreLobbySlideDurationSec = safeInt(
+      payload.preLobbySlideDurationSec !== undefined
+        ? payload.preLobbySlideDurationSec
+        : prev?.preLobbySlideDurationSec,
+      15,
       5,
       60,
     );
-    const nextPreLobbySlideCount = clamp(
-      Math.round(payload.preLobbySlideCount ?? prev?.preLobbySlideCount ?? 0),
+    const nextPreLobbySlideCount = safeInt(
+      payload.preLobbySlideCount !== undefined
+        ? payload.preLobbySlideCount
+        : prev?.preLobbySlideCount,
+      0,
       0,
       10,
     );
 
     const nextScreamBgMode: HomeBgMode =
       payload.screamBgMode !== undefined
-        ? payload.screamBgMode
+        ? validModes.includes(payload.screamBgMode)
+          ? payload.screamBgMode
+          : 'default'
         : prev?.screamBgMode && validModes.includes(prev.screamBgMode)
           ? prev.screamBgMode
           : 'default';
     const nextScreamPresetId =
       payload.screamPresetId !== undefined
-        ? payload.screamPresetId.trim().slice(0, 64)
+        ? String(payload.screamPresetId).trim().slice(0, 64)
         : typeof prev?.screamPresetId === 'string'
           ? prev.screamPresetId.slice(0, 64)
           : '';
@@ -3041,10 +3062,12 @@ export async function updateHomeConfig(payload: {
       payload.screamBgImage !== undefined
         ? safeHomeBgImageUrl(payload.screamBgImage)
         : safeHomeBgImageUrl(prev?.screamBgImage);
-    const nextScreamBgOverlay =
-      payload.screamBgOverlay !== undefined
-        ? clamp(payload.screamBgOverlay, 20, 90)
-        : clamp(prev?.screamBgOverlay ?? 50, 20, 90);
+    const nextScreamBgOverlay = safeInt(
+      payload.screamBgOverlay !== undefined ? payload.screamBgOverlay : prev?.screamBgOverlay,
+      50,
+      20,
+      90,
+    );
 
     const existingPartyId =
       typeof prev?.activePartyId === 'string' && isValidPartyCode(prev.activePartyId)
@@ -3084,8 +3107,9 @@ export async function updateHomeConfig(payload: {
       payload.activePartyName !== undefined
         ? payload.activePartyName.trim().slice(0, 60)
         : existingPartyName;
-    const nextLobbyOpen =
-      payload.activeLobbyOpen !== undefined ? payload.activeLobbyOpen : existingLobbyOpen;
+    const nextLobbyOpen = Boolean(
+      payload.activeLobbyOpen !== undefined ? payload.activeLobbyOpen : existingLobbyOpen,
+    );
     const nextScreamPartyId =
       payload.screamActivePartyId !== undefined
         ? isValidPartyCode(payload.screamActivePartyId)
@@ -3096,18 +3120,20 @@ export async function updateHomeConfig(payload: {
       payload.screamActivePartyName !== undefined
         ? payload.screamActivePartyName.trim().slice(0, 60)
         : existingScreamPartyName;
-    const nextScreamLobbyOpen =
+    const nextScreamLobbyOpen = Boolean(
       payload.screamActiveLobbyOpen !== undefined
         ? payload.screamActiveLobbyOpen
-        : existingScreamLobbyOpen;
+        : existingScreamLobbyOpen,
+    );
     const nextCidadeRoomId =
       payload.activeCidadeRoomId !== undefined
         ? isValidPartyCode(payload.activeCidadeRoomId)
           ? payload.activeCidadeRoomId
           : ''
         : existingCidadeRoomId;
-    const nextCidadeOpen =
-      payload.activeCidadeOpen !== undefined ? payload.activeCidadeOpen : existingCidadeOpen;
+    const nextCidadeOpen = Boolean(
+      payload.activeCidadeOpen !== undefined ? payload.activeCidadeOpen : existingCidadeOpen,
+    );
     const nextVoorheesBio =
       payload.voorheesBio !== undefined
         ? payload.voorheesBio.trim().slice(0, 500)
@@ -3145,13 +3171,15 @@ export async function updateHomeConfig(payload: {
           : false;
     const nextYjBgMode: HomeBgMode =
       payload.yellowjacketsBgMode !== undefined
-        ? payload.yellowjacketsBgMode
+        ? validModes.includes(payload.yellowjacketsBgMode)
+          ? payload.yellowjacketsBgMode
+          : 'default'
         : prev?.yellowjacketsBgMode && validModes.includes(prev.yellowjacketsBgMode)
           ? prev.yellowjacketsBgMode
           : 'default';
     const nextYjPresetId =
       payload.yellowjacketsPresetId !== undefined
-        ? payload.yellowjacketsPresetId.trim().slice(0, 64)
+        ? String(payload.yellowjacketsPresetId).trim().slice(0, 64)
         : typeof prev?.yellowjacketsPresetId === 'string'
           ? prev.yellowjacketsPresetId.slice(0, 64)
           : '';
@@ -3159,10 +3187,14 @@ export async function updateHomeConfig(payload: {
       payload.yellowjacketsBgImage !== undefined
         ? safeHomeBgImageUrl(payload.yellowjacketsBgImage)
         : safeHomeBgImageUrl(prev?.yellowjacketsBgImage);
-    const nextYjBgOverlay =
+    const nextYjBgOverlay = safeInt(
       payload.yellowjacketsBgOverlay !== undefined
-        ? clamp(payload.yellowjacketsBgOverlay, 20, 90)
-        : clamp(prev?.yellowjacketsBgOverlay ?? 50, 20, 90);
+        ? payload.yellowjacketsBgOverlay
+        : prev?.yellowjacketsBgOverlay,
+      50,
+      20,
+      90,
+    );
     const nextYjPartyId =
       payload.yellowjacketsActivePartyId !== undefined
         ? isValidPartyCode(payload.yellowjacketsActivePartyId)
@@ -3178,12 +3210,13 @@ export async function updateHomeConfig(payload: {
         : typeof prev?.yellowjacketsActivePartyName === 'string'
           ? prev.yellowjacketsActivePartyName.slice(0, 60)
           : '';
-    const nextYjLobbyOpen =
+    const nextYjLobbyOpen = Boolean(
       payload.yellowjacketsActiveLobbyOpen !== undefined
         ? payload.yellowjacketsActiveLobbyOpen
         : typeof prev?.yellowjacketsActiveLobbyOpen === 'boolean'
           ? prev.yellowjacketsActiveLobbyOpen
-          : true;
+          : true,
+    );
 
     // Offload heavy data:image/... strings to dedicated appConfig/home/wallpapers/{slotId} docs
     // so appConfig/home stays lightweight (< 10 KB) and never exceeds Firestore's 1 MiB doc limit.
@@ -3198,11 +3231,16 @@ export async function updateHomeConfig(payload: {
       if (candidate.startsWith('data:image/')) {
         const safeWallpaper = safeHomeBgImageUrl(candidate);
         if (safeWallpaper) {
-          await setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
-            id: slotId,
-            imageUrl: safeWallpaper,
-            updatedAt: serverTimestamp(),
-          });
+          const wallpaperPath = `appConfig/home/wallpapers/${slotId}`;
+          try {
+            await setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
+              id: slotId,
+              imageUrl: safeWallpaper,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (wpErr) {
+            handleFirestoreError(wpErr, OperationType.WRITE, wallpaperPath);
+          }
         }
         return '';
       }
@@ -3317,6 +3355,12 @@ export async function updateHomeConfig(payload: {
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('{"error":')) {
+      throw toReadableServiceError(
+        error,
+        'Não foi possível salvar a configuração global.',
+      );
+    }
     try {
       handleFirestoreError(error, OperationType.WRITE, path);
     } catch (wrapped) {
@@ -3561,6 +3605,7 @@ export async function upsertMyPresence(
     bannerImage?: string;
     profileTitle?: string;
     characterClass?: string;
+    currentLobbyPartyId?: string;
   },
 ): Promise<string | null> {
   const user = auth.currentUser;
@@ -3577,6 +3622,7 @@ export async function upsertMyPresence(
     let existingBannerImage = '';
     let existingTitle = '';
     let existingClass = '';
+    let existingLobbyPartyId = '';
 
     const needsExistingRead =
       profilePatch?.avatarPhotoUrl === undefined ||
@@ -3586,7 +3632,8 @@ export async function upsertMyPresence(
       profilePatch?.bannerColor === undefined ||
       profilePatch?.bannerImage === undefined ||
       profilePatch?.profileTitle === undefined ||
-      profilePatch?.characterClass === undefined;
+      profilePatch?.characterClass === undefined ||
+      profilePatch?.currentLobbyPartyId === undefined;
 
     if (needsExistingRead) {
       const existingSnap = await getDoc(doc(db, 'users', user.uid)).catch(() => null);
@@ -3600,6 +3647,10 @@ export async function upsertMyPresence(
         existingBannerImage = safeProfilePhotoUrl(data.bannerImage);
         existingTitle = typeof data.profileTitle === 'string' ? data.profileTitle.slice(0, 40) : '';
         existingClass = typeof data.characterClass === 'string' ? data.characterClass.slice(0, 32) : '';
+        existingLobbyPartyId =
+          typeof data.currentLobbyPartyId === 'string' && isValidPartyCode(data.currentLobbyPartyId)
+            ? data.currentLobbyPartyId.slice(0, 64)
+            : '';
       }
     }
 
@@ -3637,6 +3688,12 @@ export async function upsertMyPresence(
       profilePatch?.characterClass !== undefined
         ? profilePatch.characterClass.trim().slice(0, 32)
         : existingClass;
+    const rawPatchPartyId =
+      profilePatch?.currentLobbyPartyId !== undefined
+        ? profilePatch.currentLobbyPartyId.trim().slice(0, 64)
+        : existingLobbyPartyId;
+    const finalLobbyPartyId =
+      rawPatchPartyId && isValidPartyCode(rawPatchPartyId) ? rawPatchPartyId : '';
 
     const batch = writeBatch(db);
     batch.set(doc(db, 'users', user.uid), {
@@ -3652,6 +3709,7 @@ export async function upsertMyPresence(
       bannerImage: finalBannerImage,
       profileTitle: finalTitle,
       characterClass: finalClass,
+      currentLobbyPartyId: finalLobbyPartyId,
       lastSeen: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -5293,6 +5351,43 @@ export async function fetchUserProfilesByIds(
   return results;
 }
 
+export function subscribeToUserProfilesByIds(
+  uids: string[],
+  onUpdate: (profiles: Record<string, UserPresenceProfile>) => void,
+): () => void {
+  const unique = Array.from(
+    new Set(
+      uids
+        .map((u) => sanitizeRemoteId(u.trim()))
+        .filter((u) => u.length > 0),
+    ),
+  ).slice(0, 16);
+  if (unique.length === 0) {
+    onUpdate({});
+    return () => {};
+  }
+  const cache: Record<string, UserPresenceProfile> = {};
+  const unsubs = unique.map((safeUid) =>
+    onSnapshot(
+      doc(db, 'users', safeUid),
+      (snap) => {
+        if (snap.exists()) {
+          cache[safeUid] = snap.data() as UserPresenceProfile;
+        } else {
+          delete cache[safeUid];
+        }
+        onUpdate({ ...cache });
+      },
+      () => {
+        // Ignore single missing or transient profile error
+      },
+    ),
+  );
+  return () => {
+    unsubs.forEach((unsub) => unsub());
+  };
+}
+
 export interface NpcProfileDoc {
   npcId: string;
   photoUrl: string;
@@ -5570,6 +5665,8 @@ export interface RpgWorldStateDoc {
   turnRound: number;
   turnActiveIndex: number;
   turnEntries: RpgTurnEntry[];
+  seasonName?: string;
+  requiredTemperature?: number;
   updatedByUid: string;
   updatedAt?: Timestamp;
 }
@@ -5591,6 +5688,8 @@ export function createDefaultRpgWorldState(universeId: RpgUniverse): RpgWorldSta
     turnRound: 1,
     turnActiveIndex: 0,
     turnEntries: [],
+    seasonName: universeId === 'yellowjackets' ? 'Outono' : '',
+    requiredTemperature: universeId === 'yellowjackets' ? 20 : 0,
     updatedByUid: '',
   };
 }
@@ -5649,6 +5748,14 @@ function parseRpgWorldState(
         ? clamp(Math.round(raw.turnActiveIndex), 0, maxIdx)
         : 0,
     turnEntries: entries,
+    seasonName:
+      typeof raw.seasonName === 'string' && raw.seasonName.trim()
+        ? raw.seasonName.trim().slice(0, 40)
+        : base.seasonName,
+    requiredTemperature:
+      typeof raw.requiredTemperature === 'number' && Number.isFinite(raw.requiredTemperature)
+        ? clamp(Math.round(raw.requiredTemperature), 0, 100)
+        : base.requiredTemperature,
     updatedByUid: typeof raw.updatedByUid === 'string' ? raw.updatedByUid : '',
     updatedAt: raw.updatedAt,
   };
@@ -5701,6 +5808,8 @@ export async function saveRpgWorldStatePartial(
       | 'turnRound'
       | 'turnActiveIndex'
       | 'turnEntries'
+      | 'seasonName'
+      | 'requiredTemperature'
     >
   >,
 ): Promise<void> {
@@ -5732,6 +5841,23 @@ export async function saveRpgWorldStatePartial(
       throw new Error('Imagem de mapa inválida ou muito grande.');
     }
 
+    const nextSeasonName = (
+      patch.seasonName !== undefined ? patch.seasonName : current.seasonName || ''
+    )
+      .trim()
+      .slice(0, 40);
+    const nextRequiredTemperature = clamp(
+      Math.round(
+        Number(
+          patch.requiredTemperature !== undefined
+            ? patch.requiredTemperature
+            : current.requiredTemperature ?? 20,
+        ),
+      ),
+      0,
+      100,
+    );
+
     await setDoc(doc(db, 'rpgWorlds', universeId), {
       universeId,
       recapEpisode: (patch.recapEpisode ?? current.recapEpisode).trim().slice(0, 32),
@@ -5748,6 +5874,8 @@ export async function saveRpgWorldStatePartial(
       turnRound: clamp(Math.round(patch.turnRound ?? current.turnRound), 1, 999),
       turnActiveIndex: nextActiveIndex,
       turnEntries: nextEntries,
+      seasonName: nextSeasonName,
+      requiredTemperature: nextRequiredTemperature,
       updatedByUid: user.uid,
       updatedAt: serverTimestamp(),
     });
@@ -7034,6 +7162,7 @@ export type {
   YellowjacketsCatalogKind,
   YellowjacketsCraftKind,
   YellowjacketsRequirement,
+  YjClothingSlot,
 } from '../data/yellowjacketsDefaults';
 
 export interface YellowjacketsCatalogEntry {
@@ -7049,12 +7178,14 @@ export interface YellowjacketsCatalogEntry {
   galleryImages: string[];
   requirements: YellowjacketsRequirement[];
   outputQty: number;
+  clothingSlot?: YjClothingSlot | '';
+  warmthBonus?: number;
   sortOrder: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
 
-export type YjBackpackCategory = 'resource' | 'food' | 'weapon' | 'item';
+export type YjBackpackCategory = 'resource' | 'food' | 'weapon' | 'item' | 'clothing';
 
 export interface YjBackpackItem {
   id: string;
@@ -7063,12 +7194,29 @@ export interface YjBackpackItem {
   category: YjBackpackCategory;
   imageUrl: string;
   notes: string;
+  clothingSlot?: YjClothingSlot | '';
+  warmthBonus?: number;
+  craftedFromSewing?: boolean;
+  catalogId?: string;
 }
+
+export interface YjEquippedSlotEntry {
+  itemId: string;
+  name: string;
+  slot: YjClothingSlot;
+  warmthBonus: number;
+  imageUrl: string;
+  catalogId: string;
+  craftedFromSewing: true;
+}
+
+export type YjEquippedClothingMap = Partial<Record<YjClothingSlot, YjEquippedSlotEntry | null>>;
 
 export interface YjBackpackDoc {
   charId: string;
   partyId: string;
   items: YjBackpackItem[];
+  equippedClothing?: YjEquippedClothingMap;
   updatedAt?: Timestamp;
 }
 
@@ -7104,11 +7252,53 @@ const VALID_YJ_KINDS: YellowjacketsCatalogKind[] = [
   'item',
   'recipe',
   'building',
+  'sewing',
   'mechanic',
   'trauma',
 ];
 
-const VALID_YJ_BACKPACK_CATEGORIES: YjBackpackCategory[] = ['resource', 'food', 'weapon', 'item'];
+const VALID_YJ_BACKPACK_CATEGORIES: YjBackpackCategory[] = [
+  'resource',
+  'food',
+  'weapon',
+  'item',
+  'clothing',
+];
+
+const VALID_YJ_CLOTHING_SLOTS: YjClothingSlot[] = ['head', 'torso', 'legs', 'feet', 'accessory'];
+
+function sanitizeYjClothingSlot(raw: unknown): YjClothingSlot | '' {
+  return typeof raw === 'string' && VALID_YJ_CLOTHING_SLOTS.includes(raw as YjClothingSlot)
+    ? (raw as YjClothingSlot)
+    : '';
+}
+
+export function computeSurvivorWarmth(backpack?: YjBackpackDoc | null): number {
+  if (!backpack?.equippedClothing) return 0;
+  const itemsById = new Map((backpack.items || []).map((it) => [it.id, it]));
+  let total = 0;
+  for (const slot of VALID_YJ_CLOTHING_SLOTS) {
+    const equipped = backpack.equippedClothing[slot];
+    if (!equipped || equipped.craftedFromSewing !== true || equipped.slot !== slot) continue;
+    if (itemsById.size > 0) {
+      const backing = itemsById.get(equipped.itemId);
+      if (
+        !backing ||
+        backing.quantity <= 0 ||
+        backing.category !== 'clothing' ||
+        backing.craftedFromSewing !== true ||
+        backing.clothingSlot !== slot
+      ) {
+        continue;
+      }
+    }
+    const bonus = Math.round(Number(equipped.warmthBonus || 0));
+    if (Number.isFinite(bonus) && bonus > 0) {
+      total += clamp(bonus, 0, 100);
+    }
+  }
+  return total;
+}
 
 function sanitizeYjImageUrl(raw: string | undefined): string {
   const val = (raw || '').trim();
@@ -7212,6 +7402,11 @@ export async function upsertYellowjacketsCatalogEntry(
     }
   }
 
+  const resolvedClothingSlot =
+    validKind === 'sewing' ? sanitizeYjClothingSlot(payload.clothingSlot) : '';
+  const resolvedWarmthBonus =
+    validKind === 'sewing' ? clamp(Math.round(Number(payload.warmthBonus || 0)), 0, 100) : 0;
+
   const baseDoc: Omit<YellowjacketsCatalogEntry, 'createdAt' | 'updatedAt'> = {
     id: safeId,
     kind: validKind,
@@ -7225,6 +7420,8 @@ export async function upsertYellowjacketsCatalogEntry(
     galleryImages: sanitizeYjGallery(payload.galleryImages),
     requirements: sanitizeYjRequirements(payload.requirements),
     outputQty: clamp(Math.round(Number(payload.outputQty || 1)), 1, 99),
+    clothingSlot: resolvedClothingSlot,
+    warmthBonus: resolvedWarmthBonus,
     sortOrder: clamp(Math.round(Number(payload.sortOrder || 0)), 0, 10000),
   };
 
@@ -7295,6 +7492,9 @@ export async function seedYellowjacketsStarterCatalog(
       galleryImages: sanitizeYjGallery(item.galleryImages),
       requirements: sanitizeYjRequirements(item.requirements),
       outputQty: clamp(Math.round(item.outputQty || 1), 1, 99),
+      clothingSlot: item.kind === 'sewing' ? sanitizeYjClothingSlot(item.clothingSlot) : '',
+      warmthBonus:
+        item.kind === 'sewing' ? clamp(Math.round(Number(item.warmthBonus || 0)), 0, 100) : 0,
       sortOrder: clamp(Math.round(item.sortOrder || 0), 0, 10000),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -7320,11 +7520,13 @@ export function subscribeToPartyYjBackpacks(
       const map: Record<string, YjBackpackDoc> = {};
       for (const d of snap.docs) {
         const data = d.data() as YjBackpackDoc;
+        const items = Array.isArray(data.items) ? data.items : [];
         map[d.id] = {
           ...data,
           charId: data.charId || d.id,
           partyId: data.partyId || safePartyId,
-          items: Array.isArray(data.items) ? data.items : [],
+          items,
+          equippedClothing: sanitizeYjEquippedClothing(data.equippedClothing, items),
         };
       }
       onBackpacks(map);
@@ -7347,17 +7549,66 @@ function sanitizeBackpackItemsList(items: YjBackpackItem[]): YjBackpackItem[] {
         0,
         80,
       ) || `bpi_${cleaned.length}`;
-    cleaned.push({
+    const entry: YjBackpackItem = {
       id: safeItemId,
       name: cleanName,
       quantity: clamp(qty, 1, 999),
       category: cat,
       imageUrl: sanitizeYjImageUrl(raw.imageUrl),
       notes: (raw.notes || '').trim().slice(0, 240),
-    });
+    };
+    const slot = sanitizeYjClothingSlot(raw.clothingSlot);
+    if (cat === 'clothing' && slot) {
+      entry.clothingSlot = slot;
+      entry.warmthBonus = clamp(Math.round(Number(raw.warmthBonus || 0)), 0, 100);
+      entry.craftedFromSewing = Boolean(raw.craftedFromSewing);
+      if (typeof raw.catalogId === 'string' && raw.catalogId.trim()) {
+        const safeCatalogId = sanitizeRemoteId(raw.catalogId).slice(0, 80);
+        if (safeCatalogId) entry.catalogId = safeCatalogId;
+      }
+    }
+    cleaned.push(entry);
     if (cleaned.length >= 30) break;
   }
   return cleaned;
+}
+
+function sanitizeYjEquippedClothing(
+  rawEquipped: YjEquippedClothingMap | undefined,
+  currentItems: YjBackpackItem[],
+): YjEquippedClothingMap {
+  const out: YjEquippedClothingMap = {};
+  if (!rawEquipped || typeof rawEquipped !== 'object') return out;
+  const itemsById = new Map(currentItems.map((it) => [it.id, it]));
+  for (const slot of VALID_YJ_CLOTHING_SLOTS) {
+    const rawSlot = rawEquipped[slot];
+    if (!rawSlot || typeof rawSlot !== 'object') continue;
+    if (rawSlot.craftedFromSewing !== true || rawSlot.slot !== slot) continue;
+    const itemId = sanitizeRemoteId(rawSlot.itemId || '').slice(0, 80);
+    const catalogId = sanitizeRemoteId(rawSlot.catalogId || '').slice(0, 80);
+    const backing = itemsById.get(itemId);
+    if (
+      !itemId ||
+      !catalogId ||
+      !backing ||
+      backing.quantity <= 0 ||
+      backing.category !== 'clothing' ||
+      backing.craftedFromSewing !== true ||
+      backing.clothingSlot !== slot
+    ) {
+      continue;
+    }
+    out[slot] = {
+      itemId,
+      name: (backing.name || rawSlot.name || '').trim().slice(0, 60),
+      slot,
+      warmthBonus: clamp(Math.round(Number(backing.warmthBonus ?? rawSlot.warmthBonus ?? 0)), 0, 100),
+      imageUrl: sanitizeYjImageUrl(backing.imageUrl || rawSlot.imageUrl),
+      catalogId,
+      craftedFromSewing: true,
+    };
+  }
+  return out;
 }
 
 export async function upsertYjBackpackItem(
@@ -7420,10 +7671,13 @@ export async function upsertYjBackpackItem(
           notes: (payload.notes || '').trim().slice(0, 240),
         });
       }
+      const cleanedItems = sanitizeBackpackItemsList(currentItems);
+      const currentEquipped = snap.exists() ? (snap.data() as YjBackpackDoc).equippedClothing : undefined;
       tx.set(backpackRef, {
         charId: safeCharId,
         partyId: safePartyId,
-        items: sanitizeBackpackItemsList(currentItems),
+        items: cleanedItems,
+        equippedClothing: sanitizeYjEquippedClothing(currentEquipped, cleanedItems),
         updatedAt: serverTimestamp(),
       });
     });
@@ -7455,7 +7709,8 @@ export async function adjustYjBackpackItemQty(
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(backpackRef);
       if (!snap.exists()) return;
-      const items = [...((snap.data() as YjBackpackDoc).items || [])];
+      const snapDoc = snap.data() as YjBackpackDoc;
+      const items = [...(snapDoc.items || [])];
       const next: YjBackpackItem[] = [];
       for (const it of items) {
         if (it.id === itemId) {
@@ -7467,10 +7722,12 @@ export async function adjustYjBackpackItemQty(
           next.push(it);
         }
       }
+      const cleanedItems = sanitizeBackpackItemsList(next);
       tx.set(backpackRef, {
         charId: safeCharId,
         partyId: safePartyId,
-        items: sanitizeBackpackItemsList(next),
+        items: cleanedItems,
+        equippedClothing: sanitizeYjEquippedClothing(snapDoc.equippedClothing, cleanedItems),
         updatedAt: serverTimestamp(),
       });
     });
@@ -7566,10 +7823,13 @@ export async function cookYjRecipe(
           notes: (recipe.passive || recipe.subtitle || 'Refeição preparada').trim().slice(0, 240),
         });
       }
+      const cleanedItems = sanitizeBackpackItemsList(afterDeduction);
+      const currentEquipped = snap.exists() ? (snap.data() as YjBackpackDoc).equippedClothing : undefined;
       tx.set(backpackRef, {
         charId: safeCharId,
         partyId: safePartyId,
-        items: sanitizeBackpackItemsList(afterDeduction),
+        items: cleanedItems,
+        equippedClothing: sanitizeYjEquippedClothing(currentEquipped, cleanedItems),
         updatedAt: serverTimestamp(),
       });
     });
@@ -7659,10 +7919,13 @@ export async function craftYjBackpackEntry(
             .slice(0, 240),
         });
       }
+      const cleanedItems = sanitizeBackpackItemsList(afterDeduction);
+      const currentEquipped = snap.exists() ? (snap.data() as YjBackpackDoc).equippedClothing : undefined;
       tx.set(backpackRef, {
         charId: safeCharId,
         partyId: safePartyId,
-        items: sanitizeBackpackItemsList(afterDeduction),
+        items: cleanedItems,
+        equippedClothing: sanitizeYjEquippedClothing(currentEquipped, cleanedItems),
         updatedAt: serverTimestamp(),
       });
     });
@@ -7690,6 +7953,229 @@ export async function craftYjBackpackEntry(
     actorName: actorName || user.displayName || 'Sobrevivente',
     accentColor: '#f59e0b',
   });
+}
+
+export async function sewYjClothing(
+  partyId: string,
+  charId: string,
+  entry: YellowjacketsCatalogEntry,
+  actorName?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId) throw new Error('Selecione um sobrevivente ativo.');
+  if (entry.kind !== 'sewing') {
+    throw new Error('Este item não pertence à estação Costurar.');
+  }
+  const slot = sanitizeYjClothingSlot(entry.clothingSlot);
+  if (!slot) {
+    throw new Error('Configure um slot fixo (Cabeça, Torso, Calças, Pés ou Acessório) para esta roupa.');
+  }
+  const reqs = sanitizeYjRequirements(entry.requirements);
+  if (reqs.length === 0) {
+    throw new Error('Esta roupa exige ingredientes corretos configurados para costurar.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeCatalogId = sanitizeRemoteId(entry.id).slice(0, 80);
+  if (!safeCatalogId) throw new Error('Roupa inválida.');
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+  const outQty = clamp(Math.round(entry.outputQty || 1), 1, 99);
+  const warmthBonus = clamp(Math.round(Number(entry.warmthBonus || 0)), 0, 100);
+  const clothName = entry.name.trim().slice(0, 60);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      const snapDoc = snap.exists() ? (snap.data() as YjBackpackDoc) : undefined;
+      const currentItems: YjBackpackItem[] = snapDoc ? [...(snapDoc.items || [])] : [];
+      if (currentItems.length === 0) {
+        throw new Error('A mochila deste sobrevivente está vazia.');
+      }
+      const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
+      const normName = clothName.toLowerCase();
+      const existingIdx = afterDeduction.findIndex(
+        (it) =>
+          it.category === 'clothing' &&
+          it.craftedFromSewing === true &&
+          it.catalogId === safeCatalogId &&
+          it.clothingSlot === slot &&
+          it.name.trim().toLowerCase() === normName,
+      );
+      if (existingIdx >= 0) {
+        afterDeduction[existingIdx] = {
+          ...afterDeduction[existingIdx],
+          quantity: clamp(afterDeduction[existingIdx].quantity + outQty, 1, 999),
+          warmthBonus,
+          imageUrl: sanitizeYjImageUrl(entry.imageUrl) || afterDeduction[existingIdx].imageUrl || '',
+        };
+      } else {
+        if (afterDeduction.length >= 30) {
+          throw new Error('Mochila cheia (máximo de 30 tipos de item).');
+        }
+        afterDeduction.push({
+          id: sanitizeRemoteId(
+            `cloth_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          ).slice(0, 80),
+          name: clothName,
+          quantity: outQty,
+          category: 'clothing',
+          imageUrl: sanitizeYjImageUrl(entry.imageUrl),
+          notes: (entry.passive || entry.subtitle || `Roupa costurada (+${warmthBonus}°C)`)
+            .trim()
+            .slice(0, 240),
+          clothingSlot: slot,
+          warmthBonus,
+          craftedFromSewing: true,
+          catalogId: safeCatalogId,
+        });
+      }
+      const cleanedItems = sanitizeBackpackItemsList(afterDeduction);
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items: cleanedItems,
+        equippedClothing: sanitizeYjEquippedClothing(snapDoc?.equippedClothing, cleanedItems),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Falta "') ||
+        error.message.includes('mochila') ||
+        error.message.includes('exige') ||
+        error.message.includes('Mochila cheia') ||
+        error.message.includes('slot'))
+    ) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível costurar esta roupa.');
+    }
+  }
+
+  await addPartyTimelineEntry(safePartyId, {
+    category: 'event',
+    title: `Costurou ${outQty}x ${clothName} (+${warmthBonus}°C)`,
+    detail: `Usou: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`,
+    actorName: actorName || user.displayName || 'Sobrevivente',
+    accentColor: '#f59e0b',
+  });
+}
+
+export async function equipYjClothingItem(
+  partyId: string,
+  charId: string,
+  slot: YjClothingSlot,
+  itemId: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId || !itemId) {
+    throw new Error('Selecione um sobrevivente e uma roupa válida.');
+  }
+  const safeSlot = sanitizeYjClothingSlot(slot);
+  if (!safeSlot) throw new Error('Slot de vestuário inválido.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      if (!snap.exists()) {
+        throw new Error('Costure uma roupa na estação Costurar antes de equipar.');
+      }
+      const snapDoc = snap.data() as YjBackpackDoc;
+      const items = sanitizeBackpackItemsList(snapDoc.items || []);
+      const target = items.find((it) => it.id === itemId);
+      if (
+        !target ||
+        target.quantity <= 0 ||
+        target.category !== 'clothing' ||
+        target.craftedFromSewing !== true ||
+        target.clothingSlot !== safeSlot ||
+        !target.catalogId
+      ) {
+        throw new Error(
+          'Somente roupas legítimas costuradas com os ingredientes corretos podem ser equipadas neste slot.',
+        );
+      }
+
+      const nextEquipped = sanitizeYjEquippedClothing(snapDoc.equippedClothing, items);
+      nextEquipped[safeSlot] = {
+        itemId: target.id,
+        name: target.name,
+        slot: safeSlot,
+        warmthBonus: clamp(Math.round(Number(target.warmthBonus || 0)), 0, 100),
+        imageUrl: sanitizeYjImageUrl(target.imageUrl),
+        catalogId: sanitizeRemoteId(target.catalogId).slice(0, 80),
+        craftedFromSewing: true,
+      };
+
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items,
+        equippedClothing: nextEquipped,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Costure') || error.message.includes('Somente roupas'))
+    ) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível equipar esta peça.');
+    }
+  }
+}
+
+export async function unequipYjClothingSlot(
+  partyId: string,
+  charId: string,
+  slot: YjClothingSlot,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId) return;
+  const safeSlot = sanitizeYjClothingSlot(slot);
+  if (!safeSlot) return;
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      if (!snap.exists()) return;
+      const snapDoc = snap.data() as YjBackpackDoc;
+      const items = sanitizeBackpackItemsList(snapDoc.items || []);
+      const nextEquipped = sanitizeYjEquippedClothing(snapDoc.equippedClothing, items);
+      delete nextEquipped[safeSlot];
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items,
+        equippedClothing: nextEquipped,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível desequipar esta peça.');
+    }
+  }
 }
 
 export function subscribeToPartyYjBuildings(
@@ -7752,10 +8238,15 @@ export async function buildYjStructure(
       const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
       const prevCount = buildSnap.exists() ? Number((buildSnap.data() as YjBuildingDoc).builtCount || 0) : 0;
 
+      const cleanedItems = sanitizeBackpackItemsList(afterDeduction);
+      const currentEquipped = backpackSnap.exists()
+        ? (snapData(backpackSnap) as YjBackpackDoc).equippedClothing
+        : undefined;
       tx.set(backpackRef, {
         charId: safeCharId,
         partyId: safePartyId,
-        items: sanitizeBackpackItemsList(afterDeduction),
+        items: cleanedItems,
+        equippedClothing: sanitizeYjEquippedClothing(currentEquipped, cleanedItems),
         updatedAt: serverTimestamp(),
       });
       tx.set(buildRef, {

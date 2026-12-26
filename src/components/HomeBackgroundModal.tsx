@@ -348,12 +348,20 @@ export function HomeBackgroundModal({
     const singleMode: HomeBgMode =
       bgMode === 'slideshow' ? 'default' : bgMode;
 
+    if (singleMode === 'preset' && !presetId) {
+      setError('Escolha um tema da galeria antes de publicar.');
+      return;
+    }
     if (singleMode === 'url' && !safeHomeBgImageUrl(bgImage)) {
       setError('Aplique um link https:// válido antes de publicar.');
       return;
     }
     if (singleMode === 'upload' && !bgImage.startsWith('data:image/')) {
       setError('Selecione uma foto do aparelho antes de publicar.');
+      return;
+    }
+    if (singleMode === 'default') {
+      setError('Escolha uma foto, um tema da galeria ou um link antes de publicar (ou clique em Restaurar padrão).');
       return;
     }
     setBusy(true);

@@ -968,6 +968,12 @@
           "maxLength": 32,
           "description": "Optional player RPG class label."
         },
+        "currentLobbyPartyId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$",
+          "description": "Optional active RPG lobby partyId currently open on screen."
+        },
         "lastSeen": {
           "type": "string",
           "format": "date-time"
@@ -1873,6 +1879,8 @@
         "turnRound": { "type": "integer" },
         "turnActiveIndex": { "type": "integer" },
         "turnEntries": { "type": "array", "description": "Up to 16 ordered turn/initiative entries." },
+        "seasonName": { "type": "string", "maxLength": 40, "description": "Current campaign season name (e.g. Outono, Inverno)." },
+        "requiredTemperature": { "type": "integer", "description": "Target climate warmth points required (0..100)." },
         "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -2090,11 +2098,11 @@
     },
     "YellowjacketsCatalogEntry": {
       "title": "YellowjacketsCatalogEntry",
-      "description": "GM-managed catalog card for Yellowjackets (classes, animals, weapons, items, recipes, buildings, mechanics, traumas).",
+      "description": "GM-managed catalog card for Yellowjackets (classes, animals, weapons, items, recipes, buildings, sewing clothes, mechanics, traumas).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["class", "animal", "weapon", "item", "recipe", "building", "mechanic", "trauma"] },
+        "kind": { "type": "string", "enum": ["class", "animal", "weapon", "item", "recipe", "building", "sewing", "mechanic", "trauma"] },
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "subtitle": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 1200 },
@@ -2103,8 +2111,10 @@
         "weakness": { "type": "string", "maxLength": 360 },
         "imageUrl": { "type": "string", "maxLength": 380000 },
         "galleryImages": { "type": "array", "description": "Up to 4 extra photos for mechanics tabs." },
-        "requirements": { "type": "array", "description": "Up to 6 { itemName, qty } requirements for cooking/building." },
-        "outputQty": { "type": "integer", "description": "Output quantity produced when cooking (1..99)." },
+        "requirements": { "type": "array", "description": "Up to 6 { itemName, qty } requirements for cooking/building/sewing." },
+        "outputQty": { "type": "integer", "description": "Output quantity produced when crafting (1..99)." },
+        "clothingSlot": { "type": "string", "enum": ["", "head", "torso", "legs", "feet", "accessory"], "description": "Fixed clothing slot for sewing entries." },
+        "warmthBonus": { "type": "integer", "description": "Temperature warmth points granted when equipped (0..100)." },
         "sortOrder": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -2116,12 +2126,16 @@
     },
     "YjBackpack": {
       "title": "YjBackpack",
-      "description": "Survival backpack items per character inside a Yellowjackets party.",
+      "description": "Survival backpack items and fixed-slot equipped sewn clothes per character inside a Yellowjackets party.",
       "type": "object",
       "properties": {
         "charId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "partyId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "items": { "type": "array", "description": "Up to 30 item stacks inside the backpack." },
+        "items": { "type": "array", "description": "Up to 30 item stacks inside the backpack (resources, food, weapon, item, clothing)." },
+        "equippedClothing": {
+          "type": "object",
+          "description": "Fixed clothing slots (head, torso, legs, feet, accessory) holding only sewn clothing items."
+        },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["charId", "partyId", "items", "updatedAt"]

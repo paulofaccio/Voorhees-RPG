@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Axe,
   Backpack,
   Bell,
   BookOpen,
@@ -9,15 +10,18 @@ import {
   Clock,
   Compass,
   Flame,
+  Hammer,
   Image as ImageIcon,
   ImagePlus,
   ListOrdered,
   LogIn,
   Map as MapIcon,
   MessageCircle,
+  Package,
   PawPrint,
   Pencil,
   Radio,
+  Scissors,
   ScrollText,
   Search,
   Settings,
@@ -32,6 +36,7 @@ import {
   Type,
   User as UserIcon,
   Users,
+  Utensils,
   Vault,
   Volume2,
   VolumeX,
@@ -47,7 +52,8 @@ import {
 } from '../services/partyService';
 import { SoundPreferences, soundEngine } from '../utils/soundEngine';
 import { PWAInstallButton } from './PWAInstallButton';
-import type { YellowjacketsTab } from './YellowjacketsCatalog';
+import { YjClimateBar, type YellowjacketsTab } from './YellowjacketsCatalog';
+import type { YellowjacketsCraftKind } from '../data/yellowjacketsDefaults';
 
 interface HomeHubViewProps {
   userDisplayName: string | null;
@@ -115,11 +121,14 @@ interface HomeHubViewProps {
     items: number;
   };
   onOpenYellowjacketsHub?: (initialTab?: YellowjacketsTab) => void;
+  onOpenYellowjacketsCraft?: (filter?: 'all' | YellowjacketsCraftKind) => void;
+  onSaveYjClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
   yellowjacketsCounts?: {
     classes: number;
     animals: number;
     mechanics: number;
     traumas: number;
+    sewing?: number;
     craft: number;
   };
 }
@@ -185,6 +194,8 @@ export function HomeHubView({
   universe = 'escola',
   screamCounts,
   onOpenYellowjacketsHub,
+  onOpenYellowjacketsCraft,
+  onSaveYjClimate,
   yellowjacketsCounts,
 }: HomeHubViewProps) {
   const isScream = universe === 'scream';
@@ -1089,7 +1100,7 @@ export function HomeHubView({
             </section>
           )}
 
-          {/* 2.4 Yellowjackets 5 General Tabs + Separated Craft Hub */}
+          {/* 2.4 Yellowjackets 5 General Tabs (Separated from Craft) */}
           {isYellowjackets && onOpenYellowjacketsHub && (
             <section
               aria-label="Abas de Yellowjackets no Início"
@@ -1102,20 +1113,28 @@ export function HomeHubView({
                 </span>
                 <div className="min-w-0 flex-1">
                   <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
-                    YELLOWJACKETS — SOBREVIVÊNCIA &amp; GUIAS
+                    YELLOWJACKETS — SOBREVIVÊNCIA &amp; VESTUÁRIO
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
                     {isGlobalAdmin
-                      ? 'Gerencie classes, mochilas, animais, mecânicas com fotos, traumas e a área separada de Craft antes ou dentro do lobby.'
-                      : 'Consulte classes, mochila, animais, mecânicas, traumas e crie itens, armas, construções e receitas na aba Craft.'}
+                      ? 'Gerencie classes, mochila e vestuário térmico, animais, mecânicas e traumas dos sobreviventes.'
+                      : 'Consulte classes, equipe roupas nos slots fixos da mochila, veja animais, mecânicas e traumas.'}
                   </p>
                 </div>
               </div>
 
+              <YjClimateBar
+                seasonName={worldState?.seasonName || 'Outono'}
+                requiredTemperature={worldState?.requiredTemperature ?? 20}
+                isGlobalAdmin={isGlobalAdmin}
+                onSaveClimate={onSaveYjClimate}
+                compact
+              />
+
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {[
                   { id: 'class' as YellowjacketsTab, label: `Classes (${yellowjacketsCounts?.classes ?? 0})`, icon: Users, primary: true },
-                  { id: 'backpack' as YellowjacketsTab, label: 'Mochila', icon: Backpack, primary: false },
+                  { id: 'backpack' as YellowjacketsTab, label: 'Mochila & Vestuário', icon: Backpack, primary: false },
                   { id: 'animal' as YellowjacketsTab, label: `Animais (${yellowjacketsCounts?.animals ?? 0})`, icon: PawPrint, primary: false },
                   { id: 'mechanic' as YellowjacketsTab, label: `Mecânicas (${yellowjacketsCounts?.mechanics ?? 0})`, icon: BookOpen, primary: false },
                   { id: 'trauma' as YellowjacketsTab, label: `Traumas (${yellowjacketsCounts?.traumas ?? 0})`, icon: AlertTriangle, primary: false },
@@ -1139,29 +1158,71 @@ export function HomeHubView({
                   );
                 })}
               </div>
+            </section>
+          )}
 
-              <div className="border-t pt-3" style={{ borderColor: 'var(--theme-divider)' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.unlock();
-                    onOpenYellowjacketsHub('craft');
-                  }}
-                  className="touch-btn flex min-h-[46px] w-full items-center justify-between gap-3 rounded-[var(--theme-radius-sm)] border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-left transition hover:bg-amber-500/25"
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0">
-                      <span className="block text-xs sm:text-sm font-extrabold text-amber-100">
-                        Área de Craft ({yellowjacketsCounts?.craft ?? 0})
-                      </span>
-                      <span className="block text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
-                        Itens · Armas · Construções · Cozinhar (desconta da mochila)
-                      </span>
-                    </span>
+          {/* 2.4B Yellowjackets Separated Craft & Sewing Block */}
+          {isYellowjackets && (onOpenYellowjacketsCraft || onOpenYellowjacketsHub) && (
+            <section
+              aria-label="Área separada de Craft e Costura de Yellowjackets"
+              className="theme-card p-5 space-y-3.5"
+              style={{ borderColor: 'rgba(245, 158, 11, 0.55)' }}
+            >
+              <div className="flex items-start justify-between gap-3 min-w-0">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/55 bg-amber-500/20 text-amber-200">
+                    <Wrench className="h-5 w-5" aria-hidden="true" />
                   </span>
-                  <ChevronRight className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
-                </button>
+                  <div className="min-w-0">
+                    <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
+                      ÁREA DE CRAFT &amp; COSTURA
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+                      Estação separada para costurar roupas térmicas, cozinhar receitas, erguer construções e criar armas ou itens.
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-xs font-extrabold text-amber-200 tabular-nums shrink-0">
+                  {yellowjacketsCounts?.craft ?? 0} receitas
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {[
+                  {
+                    filter: 'sewing' as const,
+                    label: `Costurar (${yellowjacketsCounts?.sewing ?? 0})`,
+                    icon: Scissors,
+                    primary: true,
+                  },
+                  { filter: 'recipe' as const, label: 'Cozinhar', icon: Utensils, primary: false },
+                  { filter: 'building' as const, label: 'Construções', icon: Hammer, primary: false },
+                  { filter: 'weapon' as const, label: 'Armas', icon: Axe, primary: false },
+                  { filter: 'item' as const, label: 'Itens', icon: Package, primary: false },
+                  { filter: 'all' as const, label: 'Abrir Tudo', icon: Wrench, primary: false },
+                ].map((station) => {
+                  const Icon = station.icon;
+                  return (
+                    <button
+                      key={station.filter}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.unlock();
+                        if (onOpenYellowjacketsCraft) {
+                          onOpenYellowjacketsCraft(station.filter);
+                        } else if (onOpenYellowjacketsHub) {
+                          onOpenYellowjacketsHub('craft');
+                        }
+                      }}
+                      className={`touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs font-bold ${
+                        station.primary ? 'theme-btn-primary' : 'theme-btn-ghost'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{station.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}
