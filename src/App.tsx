@@ -38,6 +38,7 @@ import {
   CharacterAttribute,
   CharacterAvatar,
   CharacterCondition,
+  CharacterSkill,
   CharacterState,
   DEFAULT_CHARACTER,
   EnabledStats,
@@ -48,6 +49,7 @@ import {
   SpellItem,
   THEME_PRESETS,
   ThemeId,
+  YjClassId,
   calculateTotalWeight,
   clamp,
   clampWeight,
@@ -56,6 +58,9 @@ import {
   getContrastColor,
   hexToRgba,
   loadCharacterState,
+  sanitizeSkills,
+  sanitizeYjClassId,
+  sanitizeYjSkillPicks,
   saveCharacterState,
 } from './types/character';
 import {
@@ -110,6 +115,7 @@ import {
   YjBuildingDoc,
   YjTraumaDoc,
   acceptFriendRequest,
+  assignLobbyCharacterYjClass,
   broadcastOwnerDiceRoll,
   buildLivePartyInviteLink,
   clearDiceRollResults,
@@ -143,10 +149,12 @@ import {
   parseLivePartyIdFromHash,
   publishHomeActiveParty,
   purchaseLobbySkill,
+  purchaseYjHiveSkill,
   refundLobbySkill,
   registerAsViewer,
   removePartyViewer,
   reopenLobbySession,
+  resetYjCharacterHivePick,
   saveRpgWorldStatePartial,
   sendFriendRequestByCode,
   sendFriendRequestByUid,
@@ -285,7 +293,15 @@ import {
   YellowjacketsHomeModal,
   YellowjacketsTab,
 } from './components/YellowjacketsCatalog';
-import type { YellowjacketsCraftKind } from './data/yellowjacketsDefaults';
+import {
+  YJ_BASE_ATTRIBUTES,
+  YJ_BASE_SKILLS,
+  YellowjacketsCraftKind,
+  applyYjClassBonusDelta,
+  createYellowjacketsBaseAttributes,
+  createYellowjacketsBaseSkills,
+  getYjClassMeta,
+} from './data/yellowjacketsDefaults';
 import { NpcCharactersModal } from './components/NpcCharactersModal';
 import { CampaignCluesModal } from './components/CampaignCluesModal';
 import { CampaignMapModal } from './components/CampaignMapModal';
@@ -425,25 +441,41 @@ function loadInitialRoster(universe: RpgUniverse = 'escola'): LobbyRosterEntry[]
             (e): e is LobbyRosterEntry =>
               Boolean(e && typeof e === 'object' && 'id' in e && 'character' in e),
           )
-          .map((e) => ({
-            id: typeof e.id === 'string' && e.id ? e.id : createLocalId('char'),
-            character: {
-              ...DEFAULT_CHARACTER,
-              ...e.character,
-              level: clamp(e.character?.level ?? 1, 1, 999),
-              money: clamp(e.character?.money ?? 0, -999999, 999999),
-              fame: clamp(e.character?.fame ?? 0, -999999, 999999),
-            },
-            assignedPlayerId:
-              typeof e.assignedPlayerId === 'string' ? e.assignedPlayerId : '',
-            assignedPlayerName:
-              typeof e.assignedPlayerName === 'string' ? e.assignedPlayerName : '',
-            lastEventKind: e.lastEventKind ?? '',
-            lastEventDelta:
-              typeof e.lastEventDelta === 'number' ? e.lastEventDelta : 0,
-            lastEventSeq:
-              typeof e.lastEventSeq === 'number' ? e.lastEventSeq : 0,
-          }));
+          .map((e) => {
+            const rawAttrs = Array.isArray(e.character?.attributes)
+              ? e.character.attributes
+              : [];
+            const rawSkills = sanitizeSkills(e.character?.skills);
+            return {
+              id: typeof e.id === 'string' && e.id ? e.id : createLocalId('char'),
+              character: {
+                ...DEFAULT_CHARACTER,
+                ...e.character,
+                level: clamp(e.character?.level ?? 1, 1, 999),
+                money: clamp(e.character?.money ?? 0, -999999, 999999),
+                fame: clamp(e.character?.fame ?? 0, -999999, 999999),
+                attributes:
+                  universe === 'yellowjackets' && rawAttrs.length === 0
+                    ? createYellowjacketsBaseAttributes()
+                    : rawAttrs,
+                skills:
+                  universe === 'yellowjackets' && rawSkills.length === 0
+                    ? createYellowjacketsBaseSkills()
+                    : rawSkills,
+                yjClassId: sanitizeYjClassId(e.character?.yjClassId),
+                yjSkillPicks: sanitizeYjSkillPicks(e.character?.yjSkillPicks),
+              },
+              assignedPlayerId:
+                typeof e.assignedPlayerId === 'string' ? e.assignedPlayerId : '',
+              assignedPlayerName:
+                typeof e.assignedPlayerName === 'string' ? e.assignedPlayerName : '',
+              lastEventKind: e.lastEventKind ?? '',
+              lastEventDelta:
+                typeof e.lastEventDelta === 'number' ? e.lastEventDelta : 0,
+              lastEventSeq:
+                typeof e.lastEventSeq === 'number' ? e.lastEventSeq : 0,
+            };
+          });
         if (cleaned.length > 0) return cleaned;
       }
     }
@@ -462,6 +494,10 @@ function loadInitialRoster(universe: RpgUniverse = 'escola'): LobbyRosterEntry[]
             ...DEFAULT_CHARACTER,
             name: 'Sobrevivente 1',
             theme: { ...DEFAULT_CHARACTER.theme, id: 'dark' as ThemeId },
+            attributes: createYellowjacketsBaseAttributes(),
+            skills: createYellowjacketsBaseSkills(),
+            yjClassId: '' as const,
+            yjSkillPicks: [],
           }
         : loadCharacterState();
   return [
@@ -2606,7 +2642,7 @@ export default function App() {
     };
   }, [authReady, user, isGlobalAdmin, confirmedOwnedPartyId]);
 
-  // Keep owner's local roster economy (money/fame) synced with player skill purchases & refunds
+  // Keep owner's local roster economy & Yellowjackets progression synced with remote skill purchases/resets/class assignments
   useEffect(() => {
     if (!confirmedOwnedPartyId || ownerRemoteChars.length === 0) return;
     const remoteById = new Map(ownerRemoteChars.map((c) => [c.id, c]));
@@ -2619,7 +2655,19 @@ export default function App() {
         const rFame = remote.fame ?? 0;
         const lMoney = entry.character.money ?? 0;
         const lFame = entry.character.fame ?? 0;
-        if (rMoney === lMoney && rFame === lFame) return entry;
+        const rYjClass = sanitizeYjClassId(remote.yjClassId);
+        const lYjClass = sanitizeYjClassId(entry.character.yjClassId);
+        const rYjPicks = sanitizeYjSkillPicks(remote.yjSkillPicks);
+        const lYjPicks = sanitizeYjSkillPicks(entry.character.yjSkillPicks);
+        const picksChanged = JSON.stringify(rYjPicks) !== JSON.stringify(lYjPicks);
+        if (
+          rMoney === lMoney &&
+          rFame === lFame &&
+          rYjClass === lYjClass &&
+          !picksChanged
+        ) {
+          return entry;
+        }
         changed = true;
         return {
           ...entry,
@@ -2627,6 +2675,8 @@ export default function App() {
             ...entry.character,
             money: rMoney,
             fame: rFame,
+            yjClassId: rYjClass,
+            yjSkillPicks: rYjPicks,
           },
         };
       });
@@ -2693,6 +2743,8 @@ export default function App() {
         avatarPhoto: photoUrl,
         assignedPlayerId: entry.assignedPlayerId ?? '',
         assignedPlayerName: entry.assignedPlayerName ?? '',
+        attributes: entry.character.attributes ?? [],
+        skills: entry.character.skills ?? [],
         lastEventKind: entry.lastEventKind ?? '',
         lastEventDelta: entry.lastEventDelta ?? 0,
         lastEventSeq: entry.lastEventSeq ?? 0,
@@ -3646,6 +3698,10 @@ export default function App() {
           assignedPlayerName: entry.assignedPlayerName,
           money: entry.character.money ?? 0,
           fame: entry.character.fame ?? 0,
+          attributes: entry.character.attributes ?? [],
+          skills: entry.character.skills ?? [],
+          yjClassId: sanitizeYjClassId(entry.character.yjClassId),
+          yjSkillPicks: sanitizeYjSkillPicks(entry.character.yjSkillPicks),
           lastEventKind: entry.lastEventKind,
           lastEventDelta: entry.lastEventDelta,
           lastEventSeq: entry.lastEventSeq,
@@ -4086,6 +4142,157 @@ export default function App() {
       requiredTemperature: nextRequiredTemp,
     });
     showToast(`Clima atualizado: ${nextSeasonName} (${nextRequiredTemp} °C)`);
+  };
+
+  const handleAssignLobbyCharacterYjClass = async (
+    charId: string,
+    nextClassId: YjClassId | '',
+  ) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode atribuir classes em Yellowjackets.');
+      return;
+    }
+    const targetPartyId = isLiveViewerMode
+      ? effectiveWatchPartyId
+      : confirmedOwnedPartyId ||
+        activePartyId ||
+        (publishedUniversePartyId && activeUniverse === 'yellowjackets'
+          ? publishedUniversePartyId
+          : null);
+    if (!targetPartyId) {
+      showToast('Abra a mesa ao vivo de Yellowjackets para atribuir classes.');
+      return;
+    }
+    const allSourceChars = isLiveViewerMode ? watchedCharacters : campaignLobbyCharacters;
+    const liveChar = allSourceChars.find((c) => c.id === charId);
+    const localEntry = roster.find((r) => r.id === charId);
+    const prevClassId = sanitizeYjClassId(
+      liveChar?.yjClassId ?? localEntry?.character.yjClassId ?? '',
+    );
+    const extraCatalogSkills = yjCatalogEntries
+      .filter((e) => e.kind === 'skill')
+      .map((e) => ({ id: e.id, name: e.name, attributeCode: e.attributeCode }));
+    const currentAttrs =
+      (liveChar?.attributes && liveChar.attributes.length > 0
+        ? liveChar.attributes
+        : localEntry?.character.attributes) ?? createYellowjacketsBaseAttributes();
+    const currentSkills =
+      (liveChar?.skills && liveChar.skills.length > 0
+        ? liveChar.skills
+        : localEntry?.character.skills) ?? createYellowjacketsBaseSkills(extraCatalogSkills);
+
+    const { attributes: nextAttrs, skills: nextSkills } = applyYjClassBonusDelta(
+      currentAttrs.length > 0 ? currentAttrs : createYellowjacketsBaseAttributes(),
+      currentSkills.length > 0
+        ? currentSkills
+        : createYellowjacketsBaseSkills(extraCatalogSkills),
+      prevClassId,
+      nextClassId,
+    );
+
+    const nextClassMeta = getYjClassMeta(nextClassId);
+    const existingInNextClass = nextClassId
+      ? allSourceChars.filter((c) => c.id !== charId && c.yjClassId === nextClassId).length
+      : 0;
+    const exceedsSlotCap = Boolean(
+      nextClassMeta && existingInNextClass + 1 > nextClassMeta.maxPlayers,
+    );
+
+    setRoster((prev) =>
+      prev.map((entry) =>
+        entry.id === charId
+          ? {
+              ...entry,
+              character: {
+                ...entry.character,
+                attributes: nextAttrs,
+                skills: nextSkills,
+                yjClassId: nextClassId,
+              },
+            }
+          : entry,
+      ),
+    );
+
+    try {
+      await assignLobbyCharacterYjClass(
+        targetPartyId,
+        charId,
+        nextClassId,
+        nextAttrs,
+        nextSkills,
+      );
+      if (nextClassMeta) {
+        if (exceedsSlotCap) {
+          showToast(
+            `Aviso: ${nextClassMeta.name} ficou com ${existingInNextClass + 1}/${nextClassMeta.maxPlayers} vagas (limite excedido).`,
+          );
+        } else {
+          showToast(
+            `Classe ${nextClassMeta.name} atribuída com bônus iniciais aplicados!`,
+          );
+        }
+      } else {
+        showToast('Classe removida e bônus iniciais revertidos.');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível atribuir a classe.',
+      );
+    }
+  };
+
+  const handlePurchaseYjHiveSkill = async (
+    charId: string,
+    skillInput: {
+      id: string;
+      name: string;
+      description: string;
+      yjClassId: YjClassId;
+      hiveLevel: number;
+      hiveSide: 'left' | 'right';
+      skillCost: number;
+      skillCurrency: 'money' | 'fame';
+    },
+  ) => {
+    const targetPartyId = isLiveViewerMode
+      ? effectiveWatchPartyId
+      : confirmedOwnedPartyId ||
+        activePartyId ||
+        (homeConfig.yellowjacketsActivePartyId || null);
+    if (!targetPartyId) {
+      throw new Error('Entre na mesa ao vivo para comprar habilidades da Colmeia.');
+    }
+    const created = await purchaseYjHiveSkill(targetPartyId, charId, skillInput);
+    showToast(`Habilidade "${created.skillName}" desbloqueada na Colmeia!`);
+  };
+
+  const handleResetYjHivePick = async (charId: string, level: number) => {
+    if (!isGlobalAdmin) {
+      showToast('Apenas o Mestre pode resetar habilidades da Colmeia.');
+      return;
+    }
+    const targetPartyId = isLiveViewerMode
+      ? effectiveWatchPartyId
+      : confirmedOwnedPartyId ||
+        activePartyId ||
+        (homeConfig.yellowjacketsActivePartyId || null);
+    if (!targetPartyId) {
+      showToast('Abra a mesa ao vivo para resetar habilidades da Colmeia.');
+      return;
+    }
+    try {
+      await resetYjCharacterHivePick(targetPartyId, charId, level);
+      showToast(`Escolha do Nível ${level} resetada (custo devolvido).`);
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível resetar a habilidade.',
+      );
+    }
   };
 
   // Admin-Only Skill Check Handlers
@@ -4690,6 +4897,12 @@ export default function App() {
       return;
     }
     const newId = createLocalId('char');
+    const extraCatalogSkills =
+      activeUniverse === 'yellowjackets'
+        ? yjCatalogEntries
+            .filter((e) => e.kind === 'skill')
+            .map((e) => ({ id: e.id, name: e.name, attributeCode: e.attributeCode }))
+        : [];
     const newEntry: LobbyRosterEntry = {
       id: newId,
       character: {
@@ -4700,6 +4913,16 @@ export default function App() {
         fame: 0,
         theme: character.theme,
         inventory: { items: [], maxWeight: 30 },
+        attributes:
+          activeUniverse === 'yellowjackets'
+            ? createYellowjacketsBaseAttributes()
+            : [],
+        skills:
+          activeUniverse === 'yellowjackets'
+            ? createYellowjacketsBaseSkills(extraCatalogSkills)
+            : [],
+        yjClassId: '',
+        yjSkillPicks: [],
         spells: [],
         notes: '',
       },
@@ -5301,6 +5524,107 @@ export default function App() {
     }
   };
 
+  const handleSaveSkill = (
+    data: Omit<CharacterSkill, 'id'>,
+    editId?: string,
+  ) => {
+    const targetId = editId ?? createLocalId('skill');
+    const fullSkill: CharacterSkill = {
+      id: targetId,
+      name: data.name.trim(),
+      attributeCode: (data.attributeCode || '').trim(),
+      value: clamp(data.value ?? 0, -99, 999),
+      notes: (data.notes || '').trim(),
+    };
+    setCharacter((prev) => {
+      const list = prev.skills ?? [];
+      return {
+        ...prev,
+        skills: editId
+          ? list.map((s) => (s.id === editId ? fullSkill : s))
+          : [...list, fullSkill],
+      };
+    });
+    showToast(
+      editId
+        ? `Perícia "${fullSkill.name}" atualizada.`
+        : `Perícia "${fullSkill.name}" adicionada.`,
+    );
+  };
+
+  const handleUpdateSkillValue = (id: string, nextValue: number) => {
+    const safeValue = clamp(nextValue, -99, 999);
+    setCharacter((prev) => ({
+      ...prev,
+      skills: (prev.skills ?? []).map((sk) =>
+        sk.id === id ? { ...sk, value: safeValue } : sk,
+      ),
+    }));
+  };
+
+  const handleRemoveSkill = (id: string) => {
+    setCharacter((prev) => ({
+      ...prev,
+      skills: (prev.skills ?? []).filter((sk) => sk.id !== id),
+    }));
+  };
+
+  const handleEnsureYjDefaults = () => {
+    const extraCatalogSkills = yjCatalogEntries
+      .filter((e) => e.kind === 'skill')
+      .map((e) => ({ name: e.name, attributeCode: e.attributeCode }));
+    setCharacter((prev) => {
+      const curAttrs = prev.attributes ?? [];
+      const attrNames = new Set(curAttrs.map((a) => a.name.trim().toLowerCase()));
+      const mergedAttrs = [...curAttrs];
+      for (const base of YJ_BASE_ATTRIBUTES) {
+        const fullName = `${base.name} (${base.code})`;
+        if (
+          !attrNames.has(fullName.toLowerCase()) &&
+          !attrNames.has(base.name.toLowerCase())
+        ) {
+          mergedAttrs.push({ id: base.id, name: fullName, value: 0 });
+        }
+      }
+
+      const curSkills = prev.skills ?? [];
+      const skillNames = new Set(curSkills.map((s) => s.name.trim().toLowerCase()));
+      const mergedSkills = [...curSkills];
+      for (const baseSk of YJ_BASE_SKILLS) {
+        if (!skillNames.has(baseSk.name.toLowerCase())) {
+          skillNames.add(baseSk.name.toLowerCase());
+          mergedSkills.push({
+            id: baseSk.id,
+            name: baseSk.name,
+            attributeCode: baseSk.attributeCode,
+            value: 0,
+            notes: '',
+          });
+        }
+      }
+      for (const custom of extraCatalogSkills) {
+        const key = custom.name.trim().toLowerCase();
+        if (key && !skillNames.has(key)) {
+          skillNames.add(key);
+          mergedSkills.push({
+            id: createLocalId('skill'),
+            name: custom.name.trim(),
+            attributeCode: (custom.attributeCode || '').trim(),
+            value: 0,
+            notes: '',
+          });
+        }
+      }
+
+      return {
+        ...prev,
+        attributes: mergedAttrs,
+        skills: mergedSkills,
+      };
+    });
+    showToast('Atributos e perícias base de Yellowjackets sincronizados na ficha!');
+  };
+
   const activeCondition: CharacterCondition =
     activeCharacter.condition ?? 'alive';
   const activePossession = clamp(activeCharacter.possessionLevel ?? 0, 0, 5);
@@ -5601,6 +5925,10 @@ export default function App() {
           hunger: liveInspectedChar.showHunger,
           thirst: liveInspectedChar.showThirst,
         },
+        attributes: liveInspectedChar.attributes ?? [],
+        skills: liveInspectedChar.skills ?? [],
+        yjClassId: sanitizeYjClassId(liveInspectedChar.yjClassId),
+        yjSkillPicks: sanitizeYjSkillPicks(liveInspectedChar.yjSkillPicks),
         avatar: {
           visualType: liveInspectedChar.avatarType,
           icon: liveInspectedChar.avatarIcon,
@@ -5825,9 +6153,9 @@ export default function App() {
               isGlobalAdmin
                 ? () => {
                     setHomeBgModalTarget(
-                      activeUniverse === 'scream'
+                      effectiveViewerUniverse === 'scream'
                         ? 'scream'
-                        : activeUniverse === 'yellowjackets'
+                        : effectiveViewerUniverse === 'yellowjackets'
                           ? 'yellowjackets'
                           : 'home',
                     );
@@ -5860,7 +6188,7 @@ export default function App() {
             onOpenVoorhees={() => setVoorheesModalOpen(true)}
             onOpenSkillShop={handleOpenSkillShopModal}
             onOpenCharacters={
-              activeUniverse === 'escola' ? handleOpenNpcCharacters : undefined
+              effectiveViewerUniverse === 'escola' ? handleOpenNpcCharacters : undefined
             }
             hasNpcUpdate={unreadNpcUpdateCount > 0}
             npcUpdateCount={unreadNpcUpdateCount}
@@ -5892,7 +6220,7 @@ export default function App() {
             onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
             yellowjacketsCounts={viewerYjCounts}
           />
-          {activeUniverse === 'scream' ? (
+          {effectiveViewerUniverse === 'scream' ? (
             <ScreamHomeModal
               open={skillShopModalOpen}
               initialTab={skillShopInitialTab === 'items' || skillShopInitialTab === 'classes' ? skillShopInitialTab : 'shop'}
@@ -5900,14 +6228,14 @@ export default function App() {
               entries={screamCatalogEntries}
               onClose={() => setSkillShopModalOpen(false)}
             />
-          ) : activeUniverse === 'escola' ? (
+          ) : effectiveViewerUniverse === 'escola' ? (
             <EscolaBiblicaHomeModal
               open={skillShopModalOpen}
               initialTab={skillShopInitialTab}
               onClose={() => setSkillShopModalOpen(false)}
             />
           ) : null}
-          {activeUniverse === 'yellowjackets' && (
+          {effectiveViewerUniverse === 'yellowjackets' && (
             <>
               <YellowjacketsHomeModal
                 open={yjHomeModalOpen}
@@ -5925,6 +6253,11 @@ export default function App() {
                 seasonName={worldState.seasonName || 'Outono'}
                 requiredTemperature={worldState.requiredTemperature ?? 20}
                 onSaveClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
+                onAssignCharacterYjClass={
+                  isGlobalAdmin ? handleAssignLobbyCharacterYjClass : undefined
+                }
+                onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
+                onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
                 onOpenCraftArea={(filter) => {
                   setYjHomeModalOpen(false);
                   setYjCraftInitialFilter(filter ?? 'all');
@@ -6426,6 +6759,11 @@ export default function App() {
           yjBuildings={yjBuildings}
           yjTraumasByChar={yjTraumasByChar}
           onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
+          onAssignCharacterYjClass={
+            isGlobalAdmin ? handleAssignLobbyCharacterYjClass : undefined
+          }
+          onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
+          onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
           onExit={exitReadOnlyMode}
         />
         <NotificationsModal
@@ -6639,6 +6977,14 @@ export default function App() {
         gangId: remoteMatch?.gangId ?? '',
         money: remoteMatch?.money ?? entry.character.money ?? 0,
         fame: remoteMatch?.fame ?? entry.character.fame ?? 0,
+        attributes: entry.character.attributes ?? [],
+        skills: entry.character.skills ?? [],
+        yjClassId: sanitizeYjClassId(
+          remoteMatch?.yjClassId ?? entry.character.yjClassId,
+        ),
+        yjSkillPicks: sanitizeYjSkillPicks(
+          remoteMatch?.yjSkillPicks ?? entry.character.yjSkillPicks,
+        ),
         lastEventKind: entry.lastEventKind,
         lastEventDelta: entry.lastEventDelta,
         lastEventSeq: entry.lastEventSeq,
@@ -6782,6 +7128,11 @@ export default function App() {
           yjBuildings={yjBuildings}
           yjTraumasByChar={yjTraumasByChar}
           onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
+          onAssignCharacterYjClass={
+            isGlobalAdmin ? handleAssignLobbyCharacterYjClass : undefined
+          }
+          onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
+          onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
           onExit={() => {
             setPreviewLobby(false);
             setAppScreen('sheet');
@@ -7366,6 +7717,11 @@ export default function App() {
               seasonName={worldState.seasonName || 'Outono'}
               requiredTemperature={worldState.requiredTemperature ?? 20}
               onSaveClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
+              onAssignCharacterYjClass={
+                isGlobalAdmin ? handleAssignLobbyCharacterYjClass : undefined
+              }
+              onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
+              onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
               onOpenCraftArea={(filter) => {
                 setYjHomeModalOpen(false);
                 setYjCraftInitialFilter(filter ?? 'all');
@@ -8135,13 +8491,25 @@ export default function App() {
             onChangeEconomy={handleChangeActiveEconomy}
           />
 
-          {/* Editable Attributes Table */}
+          {/* Editable Attributes & Skills Panel */}
           <AttributesPanel
             attributes={activeCharacter.attributes ?? []}
+            skills={activeCharacter.skills ?? []}
+            universe={activeUniverse}
+            isAdmin={isGlobalAdmin}
+            yjClassId={sanitizeYjClassId(activeCharacter.yjClassId)}
             readOnly={isReadOnly}
             onSaveAttribute={handleSaveAttribute}
             onUpdateValue={handleUpdateAttributeValue}
             onRemoveAttribute={handleRemoveAttribute}
+            onSaveSkill={handleSaveSkill}
+            onUpdateSkillValue={handleUpdateSkillValue}
+            onRemoveSkill={handleRemoveSkill}
+            onEnsureYjDefaults={
+              activeUniverse === 'yellowjackets' && isGlobalAdmin
+                ? handleEnsureYjDefaults
+                : undefined
+            }
           />
 
           {/* Survival Trackers (Fome & Sede) + Quick Action (Descanso Longo) */}

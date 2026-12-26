@@ -132,6 +132,23 @@ export interface CharacterAttribute {
   value: number;
 }
 
+export interface CharacterSkill {
+  id: string;
+  name: string;
+  attributeCode?: string;
+  value: number;
+  notes?: string;
+}
+
+export type YjClassId = 'capita' | 'atacante' | 'zagueira' | 'goleira' | 'reserva';
+
+export interface YjSkillPick {
+  level: number;
+  side: 'left' | 'right';
+  skillId: string;
+  skillName: string;
+}
+
 export interface EnabledStats {
   mana: boolean;
   hunger: boolean;
@@ -156,6 +173,9 @@ export interface CharacterState {
   condition: CharacterCondition;
   possessionLevel: number;
   attributes: CharacterAttribute[];
+  skills?: CharacterSkill[];
+  yjClassId?: YjClassId | '';
+  yjSkillPicks?: YjSkillPick[];
   hp: {
     current: number;
     max: number;
@@ -648,20 +668,20 @@ function sanitizeEnabledStats(raw: unknown): EnabledStats {
   };
 }
 
-function sanitizeAttributes(
+export function sanitizeAttributes(
   raw: unknown,
   fallback: CharacterAttribute[],
 ): CharacterAttribute[] {
   if (!Array.isArray(raw)) return fallback;
   const attrs: CharacterAttribute[] = [];
-  for (const entry of raw.slice(0, 50)) {
+  for (const entry of raw.slice(0, 20)) {
     if (!entry || typeof entry !== 'object') continue;
     const attr = entry as Partial<CharacterAttribute>;
     const name = typeof attr.name === 'string' ? attr.name.trim().slice(0, 40) : '';
     if (!name) continue;
     const id =
       typeof attr.id === 'string' && attr.id.length > 0
-        ? attr.id
+        ? attr.id.slice(0, 48)
         : createLocalId('attr');
     const value =
       typeof attr.value === 'number' && Number.isFinite(attr.value)
@@ -670,6 +690,66 @@ function sanitizeAttributes(
     attrs.push({ id, name, value });
   }
   return attrs;
+}
+
+export function sanitizeSkills(
+  raw: unknown,
+  fallback: CharacterSkill[] = [],
+): CharacterSkill[] {
+  if (!Array.isArray(raw)) return fallback;
+  const skills: CharacterSkill[] = [];
+  for (const entry of raw.slice(0, 40)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const sk = entry as Partial<CharacterSkill>;
+    const name = typeof sk.name === 'string' ? sk.name.trim().slice(0, 40) : '';
+    if (!name) continue;
+    const id =
+      typeof sk.id === 'string' && sk.id.length > 0
+        ? sk.id.slice(0, 48)
+        : createLocalId('skill');
+    const attributeCode =
+      typeof sk.attributeCode === 'string'
+        ? sk.attributeCode.trim().toUpperCase().slice(0, 12)
+        : '';
+    const value =
+      typeof sk.value === 'number' && Number.isFinite(sk.value)
+        ? clamp(sk.value, -99, 999)
+        : 0;
+    const notes =
+      typeof sk.notes === 'string' ? sk.notes.trim().slice(0, 120) : '';
+    skills.push({ id, name, attributeCode, value, notes });
+  }
+  return skills;
+}
+
+export function sanitizeYjClassId(raw: unknown): YjClassId | '' {
+  const valid: YjClassId[] = ['capita', 'atacante', 'zagueira', 'goleira', 'reserva'];
+  return typeof raw === 'string' && valid.includes(raw as YjClassId)
+    ? (raw as YjClassId)
+    : '';
+}
+
+export function sanitizeYjSkillPicks(raw: unknown): YjSkillPick[] {
+  if (!Array.isArray(raw)) return [];
+  const picks: YjSkillPick[] = [];
+  const seenLevels = new Set<number>();
+  for (const entry of raw.slice(0, 5)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Partial<YjSkillPick>;
+    const level =
+      typeof item.level === 'number' && Number.isFinite(item.level)
+        ? clamp(item.level, 1, 5)
+        : 0;
+    if (level < 1 || level > 5 || seenLevels.has(level)) continue;
+    const side = item.side === 'left' || item.side === 'right' ? item.side : null;
+    if (!side) continue;
+    const skillId = typeof item.skillId === 'string' ? item.skillId.trim().slice(0, 80) : '';
+    const skillName = typeof item.skillName === 'string' ? item.skillName.trim().slice(0, 80) : '';
+    if (!skillId || !skillName) continue;
+    seenLevels.add(level);
+    picks.push({ level, side, skillId, skillName });
+  }
+  return picks.sort((a, b) => a.level - b.level);
 }
 
 export function loadCharacterState(): CharacterState {
@@ -698,6 +778,11 @@ export function loadCharacterState(): CharacterState {
         parsed.attributes,
         DEFAULT_CHARACTER.attributes,
       ),
+      skills: Array.isArray(parsed.skills) ? sanitizeSkills(parsed.skills, []) : undefined,
+      yjClassId: parsed.yjClassId ? sanitizeYjClassId(parsed.yjClassId) : undefined,
+      yjSkillPicks: Array.isArray(parsed.yjSkillPicks)
+        ? sanitizeYjSkillPicks(parsed.yjSkillPicks)
+        : undefined,
       hp: sanitizeMeter(parsed.hp, DEFAULT_CHARACTER.hp),
       shield:
         typeof parsed.shield === 'number' && Number.isFinite(parsed.shield)

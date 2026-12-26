@@ -35,6 +35,7 @@ import {
   RpgGangId,
   VALID_GANG_IDS,
 } from '../data/escolaBiblicaCatalog';
+import { getYjClassMeta } from '../data/yellowjacketsDefaults';
 import {
   CONDITION_OPTIONS,
   CharacterCondition,
@@ -262,6 +263,9 @@ export function ViewerCard({
   const showHunger = character.enabledStats?.hunger !== false;
   const showThirst = character.enabledStats?.thirst !== false;
   const attributes = character.attributes ?? [];
+  const skills = character.skills ?? [];
+  const yjClassMeta = getYjClassMeta(character.yjClassId);
+  const yjSkillPicks = character.yjSkillPicks ?? [];
   const tableBgImage = character.theme?.backgroundImage ?? null;
   const tableBgOverlay = character.theme?.backgroundOverlay ?? 68;
   const effectiveBg = resolveEffectiveBackground(
@@ -448,7 +452,9 @@ export function ViewerCard({
                     className="text-xs truncate"
                     style={{ color: 'var(--theme-text-muted)' }}
                   >
-                    Nível {character.level ?? 1} · {partyName}
+                    Nível {character.level ?? 1}
+                    {yjClassMeta ? ` · ${yjClassMeta.name}` : ''}
+                    {` · ${partyName}`}
                     {ownerName ? ` · Mestre: ${ownerName}` : ''}
                     {!hideGang && gangId && VALID_GANG_IDS.includes(gangId as RpgGangId)
                       ? ` · Gangue: ${RPG_GANGS_BY_ID[gangId as RpgGangId].name}`
@@ -750,36 +756,106 @@ export function ViewerCard({
               })()}
             </div>
 
-            {/* Compact Attributes Table */}
-            {attributes.length > 0 && (
+            {/* Compact Attributes & Perícias Side-by-Side */}
+            {(attributes.length > 0 || skills.length > 0) && (
               <div
-                className="border-t pt-4"
+                className="border-t pt-4 space-y-4"
+                style={{ borderColor: 'var(--theme-divider)' }}
+              >
+                {attributes.length > 0 && (
+                  <div>
+                    <h2
+                      className="flex items-center gap-1.5 text-xs font-bold"
+                      style={{ color: 'var(--theme-text-secondary)' }}
+                    >
+                      <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Atributos ({attributes.length})</span>
+                    </h2>
+                    <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {attributes.map((attr) => (
+                        <div
+                          key={attr.id}
+                          className="theme-card-inset flex items-center justify-between gap-2 px-3 py-2"
+                        >
+                          <span
+                            className="text-xs font-medium truncate"
+                            style={{ color: 'var(--theme-text-muted)' }}
+                          >
+                            {attr.name}
+                          </span>
+                          <span
+                            className="font-mono text-sm font-bold tabular-nums shrink-0"
+                            style={{ color: 'var(--theme-text)' }}
+                          >
+                            {attr.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {skills.length > 0 && (
+                  <div>
+                    <h2
+                      className="flex items-center gap-1.5 text-xs font-bold"
+                      style={{ color: 'var(--theme-text-secondary)' }}
+                    >
+                      <Award className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                      <span>Perícias ({skills.length})</span>
+                    </h2>
+                    <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {skills.map((sk) => (
+                        <div
+                          key={sk.id}
+                          className="theme-card-inset flex items-center justify-between gap-2 px-3 py-1.5"
+                        >
+                          <span
+                            className="text-xs font-medium truncate"
+                            style={{ color: 'var(--theme-text-muted)' }}
+                          >
+                            {sk.name}
+                            {sk.attributeCode ? ` (${sk.attributeCode})` : ''}
+                          </span>
+                          <span
+                            className="font-mono text-xs sm:text-sm font-bold tabular-nums shrink-0"
+                            style={{
+                              color: sk.value > 0 ? '#fde68a' : 'var(--theme-text)',
+                            }}
+                          >
+                            {sk.value > 0 ? `+${sk.value}` : sk.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {yjSkillPicks.length > 0 && purchasedSkills.length === 0 && (
+              <div
+                className="border-t pt-4 space-y-2"
                 style={{ borderColor: 'var(--theme-divider)' }}
               >
                 <h2
                   className="flex items-center gap-1.5 text-xs font-bold"
                   style={{ color: 'var(--theme-text-secondary)' }}
                 >
-                  <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Atributos ({attributes.length})</span>
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                  <span>
+                    Colmeia {yjClassMeta ? `· ${yjClassMeta.name}` : ''} ({yjSkillPicks.length}/5)
+                  </span>
                 </h2>
-                <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {attributes.map((attr) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {yjSkillPicks.map((pick) => (
                     <div
-                      key={attr.id}
-                      className="theme-card-inset flex items-center justify-between gap-2 px-3 py-2"
+                      key={`${pick.level}-${pick.skillId}`}
+                      className="theme-card-inset flex items-center justify-between gap-2 px-3 py-2 text-xs"
                     >
-                      <span
-                        className="text-xs font-medium truncate"
-                        style={{ color: 'var(--theme-text-muted)' }}
-                      >
-                        {attr.name}
-                      </span>
-                      <span
-                        className="font-mono text-sm font-bold tabular-nums shrink-0"
-                        style={{ color: 'var(--theme-text)' }}
-                      >
-                        {attr.value}
+                      <span className="font-bold truncate">{pick.skillName}</span>
+                      <span className="font-mono text-[11px] font-semibold text-amber-300 shrink-0">
+                        N{pick.level} · {pick.side === 'left' ? 'Esq.' : 'Dir.'}
                       </span>
                     </div>
                   ))}

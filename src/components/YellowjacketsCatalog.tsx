@@ -1,10 +1,12 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Axe,
   Backpack,
   BookOpen,
   Check,
+  Coins,
   Flame,
   Hammer,
   ImagePlus,
@@ -14,6 +16,7 @@ import {
   PawPrint,
   Pencil,
   Plus,
+  RotateCcw,
   Save,
   Scissors,
   Search,
@@ -21,6 +24,7 @@ import {
   Shirt,
   Snowflake,
   Sparkles,
+  Table2,
   Thermometer,
   Trash2,
   UserCheck,
@@ -33,14 +37,20 @@ import {
   YELLOWJACKETS_CRAFT_FILTERS,
   YELLOWJACKETS_CRAFT_TAB_META,
   YELLOWJACKETS_TAB_META,
+  YJ_BASE_ATTRIBUTES,
+  YJ_BASE_SKILLS,
+  YJ_CLASSES,
   YJ_CLOTHING_SLOTS,
+  YJ_HIVE_SKILLS,
   YJ_SEASON_PRESETS,
   YellowjacketsCatalogKind,
   YellowjacketsCraftKind,
   YellowjacketsGeneralTabId,
   YellowjacketsRequirement,
   YjClothingSlot,
+  getYjClassMeta,
 } from '../data/yellowjacketsDefaults';
+import { YjClassId } from '../types/character';
 import {
   LiveLobbyCharacter,
   YellowjacketsCatalogEntry,
@@ -63,6 +73,7 @@ import {
   safeHomeBgImageUrl,
   seedYellowjacketsStarterCatalog,
   sewYjClothing,
+  syncOfficialYellowjacketsClassesAndHive,
   unequipYjClothingSlot,
   upsertYellowjacketsCatalogEntry,
   upsertYjBackpackItem,
@@ -124,6 +135,21 @@ interface YellowjacketsCatalogPanelProps {
   requiredTemperature?: number;
   onSaveClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
   onOpenCraftArea?: (filter?: 'all' | YellowjacketsCraftKind) => void;
+  onAssignCharacterYjClass?: (charId: string, nextClassId: YjClassId | '') => Promise<void>;
+  onPurchaseYjHiveSkill?: (
+    charId: string,
+    skillInput: {
+      id: string;
+      name: string;
+      description: string;
+      yjClassId: YjClassId;
+      hiveLevel: number;
+      hiveSide: 'left' | 'right';
+      skillCost: number;
+      skillCurrency: 'money' | 'fame';
+    },
+  ) => Promise<void>;
+  onResetYjHivePick?: (charId: string, level: number) => Promise<void>;
 }
 
 interface YjZoomImage {
@@ -147,6 +173,13 @@ interface YjEditorDraft {
   outputQty: number;
   clothingSlot: YjClothingSlot | '';
   warmthBonus: number;
+  yjClassId?: YjClassId | '';
+  attributeCode?: string;
+  hiveLevel?: number;
+  hiveSide?: 'left' | 'right' | '';
+  skillCost?: number;
+  skillCurrency?: 'money' | 'fame';
+  maxPlayers?: number;
   sortOrder: number;
 }
 
@@ -183,6 +216,13 @@ function emptyDraft(kind: YellowjacketsCatalogKind, nextSortOrder: number): YjEd
     outputQty: 1,
     clothingSlot: kind === 'sewing' ? 'torso' : '',
     warmthBonus: kind === 'sewing' ? 5 : 0,
+    yjClassId: kind === 'hive_skill' ? 'capita' : '',
+    attributeCode: kind === 'skill' ? 'DES' : '',
+    hiveLevel: kind === 'hive_skill' ? 1 : undefined,
+    hiveSide: kind === 'hive_skill' ? 'left' : '',
+    skillCost: kind === 'hive_skill' ? 1 : 0,
+    skillCurrency: 'money',
+    maxPlayers: kind === 'class' ? 1 : undefined,
     sortOrder: nextSortOrder,
   };
 }
@@ -205,6 +245,13 @@ function entryToDraft(entry: YellowjacketsCatalogEntry): YjEditorDraft {
     outputQty: entry.outputQty ?? 1,
     clothingSlot: entry.clothingSlot || (entry.kind === 'sewing' ? 'torso' : ''),
     warmthBonus: typeof entry.warmthBonus === 'number' ? entry.warmthBonus : entry.kind === 'sewing' ? 5 : 0,
+    yjClassId: entry.yjClassId || '',
+    attributeCode: entry.attributeCode || 'DES',
+    hiveLevel: entry.hiveLevel,
+    hiveSide: entry.hiveSide || '',
+    skillCost: entry.skillCost ?? 1,
+    skillCurrency: entry.skillCurrency === 'fame' ? 'fame' : 'money',
+    maxPlayers: entry.maxPlayers,
     sortOrder: entry.sortOrder ?? 0,
   };
 }
@@ -213,6 +260,8 @@ function tabIcon(tab: YellowjacketsTab | YellowjacketsCatalogKind) {
   switch (tab) {
     case 'class':
       return Users;
+    case 'attributes':
+      return Table2;
     case 'backpack':
       return Backpack;
     case 'craft':
@@ -233,6 +282,10 @@ function tabIcon(tab: YellowjacketsTab | YellowjacketsCatalogKind) {
       return BookOpen;
     case 'trauma':
       return AlertTriangle;
+    case 'skill':
+      return Award;
+    case 'hive_skill':
+      return Sparkles;
   }
 }
 
@@ -423,6 +476,9 @@ export function YellowjacketsCatalogPanel({
   requiredTemperature = 20,
   onSaveClimate,
   onOpenCraftArea,
+  onAssignCharacterYjClass,
+  onPurchaseYjHiveSkill,
+  onResetYjHivePick,
 }: YellowjacketsCatalogPanelProps) {
   const normalizedInitialTab: YellowjacketsTab =
     scope === 'craft'
@@ -462,6 +518,24 @@ export function YellowjacketsCatalogPanel({
 
   // GM trauma assignment quick selection per character
   const [traumaChoiceByChar, setTraumaChoiceByChar] = useState<Record<string, string>>({});
+
+  // Classes & Colmeia state
+  const [selectedHiveClassId, setSelectedHiveClassId] = useState<YjClassId>('capita');
+  const [classAssignCharChoice, setClassAssignCharChoice] = useState<Record<YjClassId, string>>({
+    capita: '',
+    atacante: '',
+    zagueira: '',
+    goleira: '',
+    reserva: '',
+  });
+  const [hiveViewCharId, setHiveViewCharId] = useState<string>('');
+  const [syncingOfficialHive, setSyncingOfficialHive] = useState(false);
+
+  // Quick add custom Perícia (catalog kind='skill')
+  const [newSkillName, setNewSkillName] = useState('');
+  const [newSkillAttrCode, setNewSkillAttrCode] = useState('DES');
+  const [newSkillNotes, setNewSkillNotes] = useState('');
+  const [savingNewSkill, setSavingNewSkill] = useState(false);
 
   useEffect(() => {
     if (scope === 'craft') {
@@ -532,6 +606,26 @@ export function YellowjacketsCatalogPanel({
 
   const canCraftNow = canModifySelectedBackpack;
 
+  useEffect(() => {
+    if (resolvedAssigned?.yjClassId) {
+      setSelectedHiveClassId(resolvedAssigned.yjClassId);
+    }
+  }, [resolvedAssigned?.yjClassId]);
+
+  useEffect(() => {
+    if (isGlobalAdmin) {
+      if (hiveViewCharId && allCharacters.some((c) => c.id === hiveViewCharId)) return;
+      if (resolvedAssigned) {
+        setHiveViewCharId(resolvedAssigned.id);
+      } else {
+        const withClass = allCharacters.find((c) => Boolean(c.yjClassId));
+        setHiveViewCharId(withClass?.id || allCharacters[0]?.id || '');
+      }
+    } else {
+      setHiveViewCharId(resolvedAssigned?.id || '');
+    }
+  }, [isGlobalAdmin, allCharacters, resolvedAssigned, hiveViewCharId]);
+
   const entriesByKind = useMemo(() => {
     const map: Record<YellowjacketsCatalogKind, YellowjacketsCatalogEntry[]> = {
       class: [],
@@ -543,6 +637,8 @@ export function YellowjacketsCatalogPanel({
       sewing: [],
       mechanic: [],
       trauma: [],
+      skill: [],
+      hive_skill: [],
     };
     for (const entry of entries) {
       if (map[entry.kind]) {
@@ -566,7 +662,7 @@ export function YellowjacketsCatalogPanel({
   );
 
   const visibleCatalogEntries = useMemo(() => {
-    if (activeTab === 'backpack') return [];
+    if (activeTab === 'backpack' || activeTab === 'attributes' || activeTab === 'class') return [];
     const list =
       activeTab === 'craft'
         ? craftFilter === 'all'
@@ -627,6 +723,73 @@ export function YellowjacketsCatalogPanel({
       });
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleSyncOfficialClassesAndHive = async () => {
+    if (!isGlobalAdmin || syncingOfficialHive) return;
+    setSyncingOfficialHive(true);
+    try {
+      const count = await syncOfficialYellowjacketsClassesAndHive(true);
+      setFeedback({
+        type: 'ok',
+        text:
+          count > 0
+            ? `Classes oficiais e Colmeia sincronizadas (${count} atualização(ões)).`
+            : 'Classes oficiais e 50 habilidades da Colmeia já estão sincronizadas.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Erro ao sincronizar Classes e Colmeia.',
+      });
+    } finally {
+      setSyncingOfficialHive(false);
+    }
+  };
+
+  const handleAddCustomCatalogSkill = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isGlobalAdmin || savingNewSkill) return;
+    const clean = newSkillName.trim();
+    if (!clean) return;
+    setSavingNewSkill(true);
+    try {
+      const slug = clean
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      await upsertYellowjacketsCatalogEntry({
+        id: `yj_skill_custom_${slug || Date.now().toString(36)}`.slice(0, 60),
+        kind: 'skill',
+        name: clean.slice(0, 40),
+        subtitle: `Atributo: ${newSkillAttrCode}`,
+        description: newSkillNotes.trim().slice(0, 240),
+        attributes: newSkillAttrCode,
+        passive: '',
+        weakness: '',
+        imageUrl: '',
+        galleryImages: [],
+        requirements: [],
+        outputQty: 1,
+        attributeCode: newSkillAttrCode,
+        sortOrder: (entriesByKind.skill.length + 1) * 10,
+      });
+      setNewSkillName('');
+      setNewSkillNotes('');
+      setFeedback({
+        type: 'ok',
+        text: `Perícia "${clean}" adicionada ao guia de Yellowjackets.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Erro ao adicionar perícia.',
+      });
+    } finally {
+      setSavingNewSkill(false);
     }
   };
 
@@ -989,7 +1152,11 @@ export function YellowjacketsCatalogPanel({
             const count =
               tab.id === 'backpack'
                 ? activeBackpackItems.length
-                : entriesByKind[tab.id]?.length || 0;
+                : tab.id === 'attributes'
+                  ? YJ_BASE_ATTRIBUTES.length + YJ_BASE_SKILLS.length + entriesByKind.skill.length
+                  : tab.id === 'class'
+                    ? YJ_CLASSES.length
+                    : entriesByKind[tab.id]?.length || 0;
             return (
               <button
                 key={tab.id}
@@ -1069,65 +1236,86 @@ export function YellowjacketsCatalogPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-60"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Filtrar..."
-              className="w-36 sm:w-44 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/35 py-1.5 pl-8 pr-2.5 text-xs focus:border-amber-400/60 focus:outline-none"
-            />
-          </div>
+          {activeTab !== 'attributes' && (
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-60"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Filtrar..."
+                className="w-36 sm:w-44 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/35 py-1.5 pl-8 pr-2.5 text-xs focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+          )}
 
-          {isGlobalAdmin && activeTab !== 'backpack' && (
-            <>
-              {visibleCatalogEntries.length === 0 && !searchTerm && (
+          {isGlobalAdmin && activeTab === 'class' && (
+            <button
+              type="button"
+              onClick={() => void handleSyncOfficialClassesAndHive()}
+              disabled={syncingOfficialHive}
+              className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {syncingOfficialHive
+                  ? 'Sincronizando...'
+                  : 'Sincronizar Classes & Colmeia'}
+              </span>
+            </button>
+          )}
+
+          {isGlobalAdmin &&
+            activeTab !== 'backpack' &&
+            activeTab !== 'attributes' &&
+            activeTab !== 'class' && (
+              <>
+                {visibleCatalogEntries.length === 0 && !searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSeedTab(
+                        activeTab === 'craft'
+                          ? craftFilter === 'all'
+                            ? ['sewing', 'recipe', 'building', 'weapon', 'item']
+                            : [craftFilter]
+                          : [activeTab],
+                      )
+                    }
+                    disabled={seeding}
+                    className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{seeding ? 'Carregando...' : 'Modelos iniciais'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    handleSeedTab(
+                  onClick={() => {
+                    const defaultKind: YellowjacketsCatalogKind =
                       activeTab === 'craft'
                         ? craftFilter === 'all'
-                          ? ['sewing', 'recipe', 'building', 'weapon', 'item']
-                          : [craftFilter]
-                        : [activeTab],
-                    )
-                  }
-                  disabled={seeding}
-                  className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+                          ? 'sewing'
+                          : craftFilter
+                        : activeTab;
+                    setEditingDraft(
+                      emptyDraft(defaultKind, (entriesByKind[defaultKind]?.length || 0) * 10 + 10),
+                    );
+                  }}
+                  className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 whitespace-nowrap shrink-0"
                 >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{seeding ? 'Carregando...' : 'Modelos iniciais'}</span>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Novo(a)</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  const defaultKind: YellowjacketsCatalogKind =
-                    activeTab === 'craft'
-                      ? craftFilter === 'all'
-                        ? 'sewing'
-                        : craftFilter
-                      : activeTab;
-                  setEditingDraft(
-                    emptyDraft(defaultKind, (entriesByKind[defaultKind]?.length || 0) * 10 + 10),
-                  );
-                }}
-                className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Novo(a)</span>
-              </button>
-            </>
-          )}
+              </>
+            )}
         </div>
       </div>
 
-      {/* Craft Quick Filters (Todos, Itens, Armas, Construções, Cozinhar) */}
+      {/* Craft Quick Filters (Todos, Costurar, Cozinhar, Construções, Armas, Itens) */}
       {activeTab === 'craft' && (
         <div
           role="group"
@@ -1162,6 +1350,20 @@ export function YellowjacketsCatalogPanel({
               </button>
             );
           })}
+          {isGlobalAdmin && entriesByKind.sewing.length === 0 && craftEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setCraftFilter('sewing');
+                void handleSeedTab(['sewing']);
+              }}
+              disabled={seeding}
+              className="touch-btn ml-auto inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{seeding ? 'Carregando...' : 'Carregar roupas iniciais'}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1824,9 +2026,901 @@ export function YellowjacketsCatalogPanel({
       )}
 
       {/* ==================================================================== */}
-      {/* CATALOG CARDS (Classes, Cozinhar, Construções, Animais, Armas, Itens, Mecânicas, Traumas) */}
+      {/* TAB: ATRIBUTOS & PERÍCIAS (CONSULTA FÁCIL + PERÍCIAS EXTRAS)         */}
       {/* ==================================================================== */}
-      {activeTab !== 'backpack' && (
+      {activeTab === 'attributes' && (
+        <div className="space-y-4">
+          <div className="rounded-[var(--theme-radius-sm)] border border-amber-400/35 bg-amber-950/15 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                Regras Base de Atributos &amp; Testes
+              </p>
+              <span className="font-mono text-xs font-bold text-amber-100 tabular-nums">
+                Dificuldade Base: 35 · Dado: 3d20
+              </span>
+            </div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+              Os 6 atributos iniciam em <strong className="text-amber-200">0</strong> e são adicionados pelo Mestre (15 pontos base + bônus da Classe).{' '}
+              Para testar uma ação, role <strong className="text-amber-200">3d20 + Atributo + Perícia</strong>.{' '}
+              Referência de Vida (PV): <strong className="text-emerald-300 font-mono">20 + VIGOR × 10</strong> (controle mantido manual na ficha).
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* 6 BASE ATTRIBUTES */}
+            <div className="lg:col-span-6 space-y-2.5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                Os 6 Atributos Base
+              </h3>
+              <div className="space-y-2">
+                {YJ_BASE_ATTRIBUTES.map((attr) => {
+                  const charAttr = resolvedAssigned?.attributes?.find(
+                    (a) =>
+                      a.id === attr.id ||
+                      a.name.toLowerCase() === attr.name.toLowerCase(),
+                  );
+                  return (
+                    <div
+                      key={attr.id}
+                      className="rounded-[var(--theme-radius-sm)] border border-white/12 bg-black/30 p-3 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-extrabold text-amber-100">
+                            {attr.name}
+                          </h4>
+                          <p className="text-[11px] font-semibold text-amber-300/90">
+                            {attr.shortTag}
+                          </p>
+                        </div>
+                        {charAttr && (
+                          <span className="rounded border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 font-mono text-sm font-extrabold text-amber-100 tabular-nums shrink-0">
+                            {charAttr.value}
+                          </span>
+                        )}
+                      </div>
+                      <p
+                        className="text-xs leading-relaxed"
+                        style={{ color: 'var(--theme-text-muted)' }}
+                      >
+                        {attr.summary}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 13+ PERÍCIAS + HYPOTHETICAL SCENE + GM CUSTOM SKILL ADDER */}
+            <div className="lg:col-span-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                  Perícias (Escolha 1 com Bônus de +5 no Teste)
+                </h3>
+              </div>
+
+              <div className="rounded-[var(--theme-radius-sm)] border border-white/12 bg-black/30 divide-y divide-white/10">
+                {YJ_BASE_SKILLS.map((sk) => {
+                  const charSkill = resolvedAssigned?.skills?.find(
+                    (s) =>
+                      s.id === sk.id ||
+                      s.name.toLowerCase() === sk.name.toLowerCase(),
+                  );
+                  return (
+                    <div
+                      key={sk.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-baseline gap-1.5 min-w-0">
+                        <span className="font-bold truncate">{sk.name}</span>
+                        <span className="font-mono text-[11px] text-amber-300/85 shrink-0">
+                          ({sk.attributeCode})
+                        </span>
+                      </div>
+                      {charSkill && (
+                        <span
+                          className={`font-mono text-xs font-extrabold tabular-nums shrink-0 ${
+                            charSkill.value > 0 ? 'text-amber-300' : 'opacity-60'
+                          }`}
+                        >
+                          {charSkill.value > 0 ? `+${charSkill.value}` : charSkill.value}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {entriesByKind.skill.map((customSk) => {
+                  const charSkill = resolvedAssigned?.skills?.find(
+                    (s) =>
+                      s.id === customSk.id ||
+                      s.name.toLowerCase() === customSk.name.toLowerCase(),
+                  );
+                  const code = customSk.attributeCode || customSk.attributes || 'DES';
+                  return (
+                    <div
+                      key={customSk.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-xs bg-amber-500/5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="font-bold text-amber-100 truncate">
+                            {customSk.name}
+                          </span>
+                          <span className="font-mono text-[11px] text-amber-300 shrink-0">
+                            ({code})
+                          </span>
+                        </div>
+                        {customSk.description && (
+                          <p
+                            className="text-[11px] truncate"
+                            style={{ color: 'var(--theme-text-muted)' }}
+                          >
+                            {customSk.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {charSkill && (
+                          <span className="font-mono text-xs font-extrabold text-amber-300 tabular-nums">
+                            {charSkill.value > 0 ? `+${charSkill.value}` : charSkill.value}
+                          </span>
+                        )}
+                        {isGlobalAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteEntry(customSk)}
+                            aria-label={`Remover perícia ${customSk.name}`}
+                            className="flex h-7 w-7 items-center justify-center rounded border border-rose-400/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-[var(--theme-radius-sm)] border border-sky-400/30 bg-sky-950/20 p-3 space-y-1.5">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-200">
+                  Cena hipotética — Como usar na prática
+                </p>
+                <p
+                  className="text-xs leading-relaxed"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  As perícias são valores extras que agregam em testes específicos. Exemplo: você está correndo de um animal na floresta, mas no caminho de fuga tem um tronco caído e precisa pular para não cair. Você joga o dado base{' '}
+                  <strong className="text-sky-200">(3d20) + Atributo + Perícia</strong>, que nesse caso seria o{' '}
+                  <strong className="underline text-amber-200">Atletismo</strong>.
+                </p>
+              </div>
+
+              {isGlobalAdmin && (
+                <form
+                  onSubmit={handleAddCustomCatalogSkill}
+                  className="rounded-[var(--theme-radius-sm)] border border-amber-400/30 bg-black/35 p-3 space-y-2"
+                >
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-200">
+                    Adicionar nova perícia (Mestre)
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={newSkillName}
+                      onChange={(e) => setNewSkillName(e.target.value)}
+                      placeholder="Ex: Natação, Navegação..."
+                      className="sm:col-span-6 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs focus:border-amber-400 focus:outline-none"
+                    />
+                    <select
+                      value={newSkillAttrCode}
+                      onChange={(e) => setNewSkillAttrCode(e.target.value)}
+                      className="sm:col-span-3 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2 py-2 text-xs font-semibold focus:border-amber-400 focus:outline-none"
+                    >
+                      {YJ_BASE_ATTRIBUTES.map((a) => (
+                        <option key={a.code} value={a.code}>
+                          {a.code}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={savingNewSkill || !newSkillName.trim()}
+                      className="sm:col-span-3 touch-btn inline-flex items-center justify-center gap-1 rounded-[var(--theme-radius-sm)] border border-amber-400/60 bg-amber-500/20 px-2.5 py-2 text-xs font-bold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{savingNewSkill ? '...' : 'Criar'}</span>
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={140}
+                    value={newSkillNotes}
+                    onChange={(e) => setNewSkillNotes(e.target.value)}
+                    placeholder="Quando usar esta perícia (opcional)"
+                    className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs focus:border-amber-400 focus:outline-none"
+                  />
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================== */}
+      {/* TAB: CLASSES & COLMEIA DE HABILIDADES (NÍVEL 1 → NÍVEL 5)           */}
+      {/* ==================================================================== */}
+      {activeTab === 'class' && (() => {
+        const classCounts: Record<YjClassId, LiveLobbyCharacter[]> = {
+          capita: [],
+          atacante: [],
+          zagueira: [],
+          goleira: [],
+          reserva: [],
+        };
+        for (const c of allCharacters) {
+          if (c.yjClassId && classCounts[c.yjClassId]) {
+            classCounts[c.yjClassId].push(c);
+          }
+        }
+
+        const activeHiveMeta = getYjClassMeta(selectedHiveClassId) || YJ_CLASSES[0];
+        const targetHiveChar: LiveLobbyCharacter | null = isGlobalAdmin
+          ? allCharacters.find((c) => c.id === hiveViewCharId) || resolvedAssigned
+          : resolvedAssigned;
+        const targetPicks = targetHiveChar?.yjSkillPicks || [];
+        const targetHasSameClass = targetHiveChar?.yjClassId === selectedHiveClassId;
+
+        const resolveHiveNode = (level: 1 | 2 | 3 | 4 | 5, side: 'left' | 'right') => {
+          const def = YJ_HIVE_SKILLS.find(
+            (s) => s.yjClassId === selectedHiveClassId && s.level === level && s.side === side,
+          );
+          const override = entriesByKind.hive_skill.find(
+            (e) =>
+              (def && e.id === def.id) ||
+              (e.yjClassId === selectedHiveClassId &&
+                e.hiveLevel === level &&
+                e.hiveSide === side),
+          );
+          return {
+            id: override?.id || def?.id || `yj_hive_${selectedHiveClassId}_n${level}_${side}`,
+            yjClassId: selectedHiveClassId,
+            level,
+            side,
+            name: override?.name || def?.name || `Habilidade N${level}`,
+            description: override?.description || def?.description || '',
+            skillCost: override?.skillCost ?? def?.defaultCost ?? 1,
+            skillCurrency: (override?.skillCurrency === 'fame'
+              ? 'fame'
+              : override?.skillCurrency === 'money'
+                ? 'money'
+                : def?.defaultCurrency || 'money') as 'money' | 'fame',
+            catalogEntry: override || null,
+          };
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* Como funciona + Limite de Vagas por Classe */}
+            <div className="rounded-[var(--theme-radius-sm)] border border-amber-400/35 bg-amber-950/15 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                  Classes Oficiais &amp; Limites da Equipe
+                </p>
+                <span className="text-[11px] font-semibold text-amber-100/80">
+                  Bônus somam automaticamente na ficha · Apenas quem possui a classe pode comprar na Colmeia
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
+                {YJ_CLASSES.map((cls) => {
+                  const used = classCounts[cls.id].length;
+                  const over = used > cls.maxPlayers;
+                  const full = used >= cls.maxPlayers;
+                  return (
+                    <span
+                      key={cls.id}
+                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 ${
+                        over
+                          ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                          : full
+                            ? 'border-amber-400/55 bg-amber-500/20 text-amber-200'
+                            : 'border-white/15 bg-black/35 text-zinc-200'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: cls.accentHex }}
+                      />
+                      <span className="font-sans font-bold">{cls.name}:</span>
+                      <span>
+                        {used}/{cls.limitLabel}
+                      </span>
+                      {over && (
+                        <span className="font-sans text-[10px] font-extrabold text-rose-300">
+                          (Excedido)
+                        </span>
+                      )}
+                      {!over && full && (
+                        <span className="font-sans text-[10px] font-bold text-amber-300">
+                          (Cheia)
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 5 Class Cards Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {YJ_CLASSES.map((cls) => {
+                const overrideClass = entriesByKind.class.find(
+                  (e) => e.id === cls.catalogId || e.yjClassId === cls.id,
+                );
+                const assignedList = classCounts[cls.id];
+                const isFull = assignedList.length >= cls.maxPlayers;
+                const isOver = assignedList.length > cls.maxPlayers;
+                const selectedCharForAssign =
+                  classAssignCharChoice[cls.id] ||
+                  allCharacters.find((c) => c.yjClassId !== cls.id)?.id ||
+                  allCharacters[0]?.id ||
+                  '';
+
+                return (
+                  <article
+                    key={cls.id}
+                    className="flex flex-col justify-between gap-3 rounded-[var(--theme-radius)] border bg-black/35 p-3.5"
+                    style={{
+                      borderColor:
+                        selectedHiveClassId === cls.id
+                          ? cls.accentHex
+                          : 'rgba(255,255,255,0.12)',
+                    }}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="h-2.5 w-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: cls.accentHex }}
+                            />
+                            <h3 className="text-base font-extrabold truncate">
+                              {overrideClass?.name || cls.name}
+                            </h3>
+                          </div>
+                          <p
+                            className="text-[11px] font-semibold mt-0.5"
+                            style={{ color: cls.accentHex }}
+                          >
+                            {cls.subtitle}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            className={`rounded border px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                              isOver
+                                ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
+                                : isFull
+                                  ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+                                  : 'border-white/15 bg-black/40 text-zinc-200'
+                            }`}
+                          >
+                            {assignedList.length}/{cls.limitLabel}
+                          </span>
+                          {isGlobalAdmin && overrideClass && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingDraft(entryToDraft(overrideClass))}
+                              aria-label={`Editar ${cls.name}`}
+                              className="flex h-7 w-7 items-center justify-center rounded border border-white/15 bg-black/40 hover:bg-white/10"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded bg-white/8 px-2.5 py-1.5 text-[11px] font-bold text-amber-100">
+                        {overrideClass?.attributes || cls.attributesSummary}
+                      </div>
+
+                      <p
+                        className="text-xs leading-relaxed"
+                        style={{ color: 'var(--theme-text-muted)' }}
+                      >
+                        {overrideClass?.description || cls.description}
+                      </p>
+
+                      {assignedList.length > 0 && (
+                        <p className="text-[11px] text-emerald-200 font-semibold">
+                          Atribuída a:{' '}
+                          {assignedList
+                            .map((c) =>
+                              c.assignedPlayerName
+                                ? `${c.name} (${c.assignedPlayerName})`
+                                : c.name,
+                            )
+                            .join(', ')}
+                        </p>
+                      )}
+
+                      {isFull && (
+                        <p
+                          className={`flex items-center gap-1 text-[11px] font-bold ${
+                            isOver ? 'text-rose-300' : 'text-amber-300'
+                          }`}
+                        >
+                          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>
+                            {isOver
+                              ? `Limite de ${cls.maxPlayers} excedido`
+                              : `Vagas completas (${assignedList.length}/${cls.limitLabel})`}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-2 pt-1 border-t border-white/10">
+                      {isGlobalAdmin &&
+                        partyId &&
+                        allCharacters.length > 0 &&
+                        onAssignCharacterYjClass && (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={selectedCharForAssign}
+                              onChange={(e) =>
+                                setClassAssignCharChoice((prev) => ({
+                                  ...prev,
+                                  [cls.id]: e.target.value,
+                                }))
+                              }
+                              aria-label={`Selecionar sobrevivente para ${cls.name}`}
+                              className="min-w-0 flex-1 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/50 px-2 py-1.5 text-xs"
+                            >
+                              {allCharacters.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                  {c.yjClassId
+                                    ? ` (${getYjClassMeta(c.yjClassId)?.name || c.yjClassId})`
+                                    : ''}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!selectedCharForAssign || busyKey === `assign:${cls.id}`}
+                              onClick={async () => {
+                                if (!selectedCharForAssign) return;
+                                setBusyKey(`assign:${cls.id}`);
+                                try {
+                                  await onAssignCharacterYjClass(selectedCharForAssign, cls.id);
+                                  setFeedback({
+                                    type: 'ok',
+                                    text: `Classe ${cls.name} atribuída! Bônus aplicados na ficha.`,
+                                  });
+                                } catch (err) {
+                                  setFeedback({
+                                    type: 'err',
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Erro ao atribuir classe.',
+                                  });
+                                } finally {
+                                  setBusyKey(null);
+                                }
+                              }}
+                              className="touch-btn rounded-[var(--theme-radius-sm)] border border-amber-400/55 bg-amber-500/20 px-2.5 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 whitespace-nowrap shrink-0"
+                            >
+                              {busyKey === `assign:${cls.id}` ? '...' : 'Atribuir'}
+                            </button>
+                          </div>
+                        )}
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedHiveClassId(cls.id)}
+                        className={`touch-btn w-full rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition ${
+                          selectedHiveClassId === cls.id
+                            ? 'border-amber-400 bg-amber-500/25 text-amber-100'
+                            : 'border-white/15 bg-black/40 hover:bg-white/10'
+                        }`}
+                      >
+                        {selectedHiveClassId === cls.id
+                          ? `Colmeia de ${cls.name} (Aberta abaixo)`
+                          : `Ver Colmeia de ${cls.name} (N1→N5)`}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* COLMEIA DE HABILIDADES — ÁRVORE VERTICAL TOP-TO-BOTTOM (NÍVEL 1 → NÍVEL 5) */}
+            <section
+              aria-label={`Colmeia de Habilidades de ${activeHiveMeta.name}`}
+              className="rounded-[var(--theme-radius)] border border-amber-400/40 bg-black/35 p-4 space-y-4"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                    Colmeia de Habilidades · De cima para baixo (Esquerda ou Direita)
+                  </p>
+                  <h3 className="text-lg font-extrabold flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 rounded-full shrink-0"
+                      style={{ backgroundColor: activeHiveMeta.accentHex }}
+                    />
+                    <span>{activeHiveMeta.name}</span>
+                  </h3>
+                  <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                    Escolha 1 lado por nível (Esquerdo ou Direito). Apenas o jogador com a classe {activeHiveMeta.name} atribuída pode comprar.
+                  </p>
+                </div>
+
+                {isGlobalAdmin && allCharacters.length > 0 && (
+                  <label className="flex items-center gap-2 text-xs shrink-0">
+                    <span className="font-semibold opacity-80">Ver progresso de:</span>
+                    <select
+                      value={hiveViewCharId}
+                      onChange={(e) => setHiveViewCharId(e.target.value)}
+                      className="rounded-[var(--theme-radius-sm)] border border-white/20 bg-black/50 px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      {allCharacters.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} (Nv.{c.level}
+                          {c.yjClassId ? ` · ${getYjClassMeta(c.yjClassId)?.name}` : ''})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {/* Class Switcher Tabs inside Colmeia */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {YJ_CLASSES.map((cls) => {
+                  const selected = selectedHiveClassId === cls.id;
+                  const isMyClass = resolvedAssigned?.yjClassId === cls.id;
+                  return (
+                    <button
+                      key={`hive-tab-${cls.id}`}
+                      type="button"
+                      onClick={() => setSelectedHiveClassId(cls.id)}
+                      className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 py-1.5 text-xs font-bold transition ${
+                        selected
+                          ? 'bg-amber-500/25 text-amber-50'
+                          : 'border-white/10 bg-black/35 text-zinc-300 hover:bg-white/10'
+                      }`}
+                      style={selected ? { borderColor: cls.accentHex } : undefined}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: cls.accentHex }}
+                      />
+                      <span>{cls.name}</span>
+                      {isMyClass && (
+                        <span className="text-[10px] font-extrabold text-emerald-300">
+                          (Sua)
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {targetHiveChar && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--theme-radius-sm)] border border-white/10 bg-black/40 px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-bold">
+                      {targetHiveChar.name} · Nível {targetHiveChar.level}
+                    </span>
+                    <span className="text-amber-200 font-semibold">
+                      Classe:{' '}
+                      {targetHiveChar.yjClassId
+                        ? getYjClassMeta(targetHiveChar.yjClassId)?.name
+                        : 'Sem classe'}
+                    </span>
+                    <span className="font-mono font-bold text-amber-300 tabular-nums">
+                      <Coins className="inline h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                      ${targetHiveChar.money ?? 0}
+                    </span>
+                    <span className="font-mono font-bold text-purple-300 tabular-nums">
+                      <Award className="inline h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                      ★{targetHiveChar.fame ?? 0}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] font-bold text-emerald-300 tabular-nums">
+                    {targetPicks.length}/5 compradas
+                  </span>
+                </div>
+              )}
+
+              {/* Vertical Top-to-Bottom Tree: Nível 1 -> Nível 5 */}
+              <div className="relative space-y-4">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none hidden md:block absolute left-1/2 top-4 bottom-4 w-0.5 -translate-x-1/2 bg-amber-400/35"
+                />
+
+                {([1, 2, 3, 4, 5] as const).map((lvl) => {
+                  const leftNode = resolveHiveNode(lvl, 'left');
+                  const rightNode = resolveHiveNode(lvl, 'right');
+                  const rowPick = targetHasSameClass
+                    ? targetPicks.find((p) => p.level === lvl) || null
+                    : null;
+
+                  const renderHiveNodeCard = (
+                    node: ReturnType<typeof resolveHiveNode>,
+                    sideLabel: 'Esquerda' | 'Direita',
+                  ) => {
+                    const isPickedThis =
+                      rowPick &&
+                      (rowPick.skillId === node.id || rowPick.side === node.side);
+                    const isPickedOpposite = Boolean(rowPick && !isPickedThis);
+                    const canBuyerPurchase = Boolean(
+                      partyId &&
+                        lobbyOpen &&
+                        onPurchaseYjHiveSkill &&
+                        resolvedAssigned &&
+                        resolvedAssigned.assignedPlayerId === currentUserId &&
+                        resolvedAssigned.yjClassId === selectedHiveClassId &&
+                        resolvedAssigned.level >= lvl &&
+                        !rowPick,
+                    );
+                    const hasEnoughFunds =
+                      node.skillCost <= 0 ||
+                      !resolvedAssigned ||
+                      (node.skillCurrency === 'fame'
+                        ? (resolvedAssigned.fame ?? 0) >= node.skillCost
+                        : (resolvedAssigned.money ?? 0) >= node.skillCost);
+
+                    let lockReason = '';
+                    if (!partyId) {
+                      lockReason = 'Entre em uma mesa ativa para comprar';
+                    } else if (!lobbyOpen) {
+                      lockReason = 'Lobby fechado';
+                    } else if (!resolvedAssigned) {
+                      lockReason = 'Vincule um personagem primeiro';
+                    } else if (resolvedAssigned.yjClassId !== selectedHiveClassId) {
+                      lockReason = `Exclusiva da classe ${activeHiveMeta.name}`;
+                    } else if (resolvedAssigned.level < lvl) {
+                      lockReason = `Requer Nível ${lvl}`;
+                    } else if (isPickedOpposite) {
+                      lockReason = 'Lado oposto já escolhido neste nível';
+                    } else if (!hasEnoughFunds) {
+                      lockReason =
+                        node.skillCurrency === 'fame'
+                          ? `Precisa de ★${node.skillCost}`
+                          : `Precisa de $${node.skillCost}`;
+                    }
+
+                    const costLabel =
+                      node.skillCost <= 0
+                        ? 'Grátis'
+                        : node.skillCurrency === 'fame'
+                          ? `★${node.skillCost}`
+                          : `$${node.skillCost}`;
+
+                    return (
+                      <div
+                        className={`flex flex-col justify-between gap-2.5 rounded-[var(--theme-radius-sm)] border p-3 transition ${
+                          isPickedThis
+                            ? 'border-emerald-400/75 bg-emerald-500/15'
+                            : isPickedOpposite
+                              ? 'border-white/10 bg-black/25 opacity-60'
+                              : 'border-amber-400/30 bg-black/45'
+                        }`}
+                      >
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300/85">
+                                Lado {sideLabel} · Nível {lvl}
+                                {lvl === 5 ? ' (Ultimate)' : ''}
+                              </span>
+                              <h4 className="text-sm font-extrabold leading-snug text-amber-50">
+                                {node.name}
+                              </h4>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-extrabold tabular-nums ${
+                                  node.skillCost <= 0
+                                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                    : node.skillCurrency === 'fame'
+                                      ? 'border-purple-400/40 bg-purple-500/15 text-purple-200'
+                                      : 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                                }`}
+                              >
+                                {costLabel}
+                              </span>
+                              {isGlobalAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingDraft({
+                                      id: node.id,
+                                      kind: 'hive_skill',
+                                      name: node.name,
+                                      subtitle: `Nível ${lvl}${lvl === 5 ? ' · Ultimate' : ''} · ${sideLabel}`,
+                                      description: node.description,
+                                      attributes: '',
+                                      passive: '',
+                                      weakness: '',
+                                      imageUrl: node.catalogEntry?.imageUrl || '',
+                                      galleryImages: [],
+                                      requirements: [],
+                                      outputQty: 1,
+                                      clothingSlot: '',
+                                      warmthBonus: 0,
+                                      yjClassId: selectedHiveClassId,
+                                      hiveLevel: lvl,
+                                      hiveSide: node.side,
+                                      skillCost: node.skillCost,
+                                      skillCurrency: node.skillCurrency,
+                                      sortOrder: node.catalogEntry?.sortOrder ?? lvl * 10,
+                                    })
+                                  }
+                                  aria-label={`Editar ${node.name}`}
+                                  className="flex h-7 w-7 items-center justify-center rounded border border-white/15 bg-black/45 hover:bg-white/10"
+                                >
+                                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <p
+                            className="text-xs leading-relaxed"
+                            style={{ color: 'var(--theme-text-muted)' }}
+                          >
+                            {node.description}
+                          </p>
+                        </div>
+
+                        <div className="pt-1 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                          {isPickedThis ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-300">
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              Habilidade Adquirida
+                            </span>
+                          ) : canBuyerPurchase && hasEnoughFunds ? (
+                            <button
+                              type="button"
+                              disabled={busyKey === `buy:${node.id}`}
+                              onClick={async () => {
+                                if (!resolvedAssigned || !onPurchaseYjHiveSkill) return;
+                                setBusyKey(`buy:${node.id}`);
+                                try {
+                                  await onPurchaseYjHiveSkill(resolvedAssigned.id, {
+                                    id: node.id,
+                                    name: node.name,
+                                    description: node.description,
+                                    yjClassId: selectedHiveClassId,
+                                    hiveLevel: lvl,
+                                    hiveSide: node.side,
+                                    skillCost: node.skillCost,
+                                    skillCurrency: node.skillCurrency,
+                                  });
+                                  setFeedback({
+                                    type: 'ok',
+                                    text: `"${node.name}" comprada na Colmeia!`,
+                                  });
+                                } catch (err) {
+                                  setFeedback({
+                                    type: 'err',
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Erro ao comprar habilidade.',
+                                  });
+                                } finally {
+                                  setBusyKey(null);
+                                }
+                              }}
+                              className="touch-btn w-full min-h-[42px] rounded-[var(--theme-radius-sm)] border border-amber-400/75 bg-amber-500/25 px-3 text-xs font-extrabold text-amber-50 hover:bg-amber-500/35"
+                            >
+                              {busyKey === `buy:${node.id}`
+                                ? 'Comprando...'
+                                : `Comprar (${costLabel})`}
+                            </button>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold"
+                              style={{ color: 'var(--theme-text-muted)' }}
+                            >
+                              <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>{lockReason || 'Bloqueada'}</span>
+                            </span>
+                          )}
+
+                          {isGlobalAdmin && isPickedThis && targetHiveChar && onResetYjHivePick && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `reset:${targetHiveChar.id}:${lvl}`}
+                              onClick={async () => {
+                                setBusyKey(`reset:${targetHiveChar.id}:${lvl}`);
+                                try {
+                                  await onResetYjHivePick(targetHiveChar.id, lvl);
+                                  setFeedback({
+                                    type: 'ok',
+                                    text: `Escolha de Nível ${lvl} resetada e reembolsada.`,
+                                  });
+                                } catch (err) {
+                                  setFeedback({
+                                    type: 'err',
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Erro ao resetar nível.',
+                                  });
+                                } finally {
+                                  setBusyKey(null);
+                                }
+                              }}
+                              className="touch-btn inline-flex items-center gap-1 rounded border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25"
+                            >
+                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                              Resetar N{lvl}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <div
+                      key={`hive-row-${lvl}`}
+                      className="relative grid grid-cols-1 md:grid-cols-11 gap-3 items-stretch"
+                    >
+                      <div className="md:hidden flex items-center justify-center">
+                        <span className="inline-flex items-center rounded-full border border-amber-400/60 bg-amber-500/20 px-3 py-1 font-mono text-xs font-extrabold text-amber-100">
+                          Nível {lvl}
+                          {lvl === 5 ? ' · Ultimate' : ''}
+                        </span>
+                      </div>
+
+                      <div className="md:col-span-5">
+                        {renderHiveNodeCard(leftNode, 'Esquerda')}
+                      </div>
+
+                      <div className="hidden md:flex md:col-span-1 items-center justify-center relative z-10">
+                        <div className="flex flex-col items-center justify-center rounded-full border-2 border-amber-400/80 bg-zinc-950 px-2.5 py-1.5 text-center shadow-lg">
+                          <span className="font-mono text-xs font-extrabold text-amber-200">
+                            Nv.{lvl}
+                          </span>
+                          {lvl === 5 && (
+                            <span className="text-[9px] font-extrabold uppercase tracking-wider text-amber-400">
+                              Ult
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-5">
+                        {renderHiveNodeCard(rightNode, 'Direita')}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        );
+      })()}
+
+      {/* ==================================================================== */}
+      {/* CATALOG CARDS (Animais, Craft, Mecânicas, Traumas)                    */}
+      {/* ==================================================================== */}
+      {activeTab !== 'backpack' && activeTab !== 'attributes' && activeTab !== 'class' && (
         <>
           {activeTab === 'trauma' && (
             <div className="pt-1">
@@ -2240,6 +3334,120 @@ export function YellowjacketsCatalogPanel({
                 </label>
               )}
 
+              {editingDraft.kind === 'hive_skill' && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-[var(--theme-radius-sm)] border border-amber-400/35 bg-amber-950/20 p-3">
+                  <label className="space-y-1 text-xs">
+                    <span className="font-bold text-amber-200">Classe</span>
+                    <select
+                      value={editingDraft.yjClassId || 'capita'}
+                      onChange={(e) =>
+                        setEditingDraft((p) =>
+                          p ? { ...p, yjClassId: e.target.value as YjClassId } : null,
+                        )
+                      }
+                      className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs font-semibold"
+                    >
+                      {YJ_CLASSES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1 text-xs">
+                      <span className="font-bold text-amber-200">Nível (1-5)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={5}
+                        value={editingDraft.hiveLevel ?? 1}
+                        onChange={(e) =>
+                          setEditingDraft((p) =>
+                            p
+                              ? {
+                                  ...p,
+                                  hiveLevel: Math.max(
+                                    1,
+                                    Math.min(5, Math.round(Number(e.target.value) || 1)),
+                                  ),
+                                }
+                              : null,
+                          )
+                        }
+                        className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs tabular-nums"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="font-bold text-amber-200">Lado</span>
+                      <select
+                        value={editingDraft.hiveSide || 'left'}
+                        onChange={(e) =>
+                          setEditingDraft((p) =>
+                            p
+                              ? {
+                                  ...p,
+                                  hiveSide: e.target.value === 'right' ? 'right' : 'left',
+                                }
+                              : null,
+                          )
+                        }
+                        className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2 py-2 text-xs font-semibold"
+                      >
+                        <option value="left">Esquerda</option>
+                        <option value="right">Direita</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-bold text-amber-200">
+                      Custo da habilidade (0 = grátis)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={999}
+                      value={editingDraft.skillCost ?? 0}
+                      onChange={(e) =>
+                        setEditingDraft((p) =>
+                          p
+                            ? {
+                                ...p,
+                                skillCost: Math.max(
+                                  0,
+                                  Math.min(999, Math.round(Number(e.target.value) || 0)),
+                                ),
+                              }
+                            : null,
+                        )
+                      }
+                      className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs tabular-nums"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="font-bold text-amber-200">Moeda do custo</span>
+                    <select
+                      value={editingDraft.skillCurrency || 'money'}
+                      onChange={(e) =>
+                        setEditingDraft((p) =>
+                          p
+                            ? {
+                                ...p,
+                                skillCurrency:
+                                  e.target.value === 'fame' ? 'fame' : 'money',
+                              }
+                            : null,
+                        )
+                      }
+                      className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs font-semibold"
+                    >
+                      <option value="money">$ Dinheiro</option>
+                      <option value="fame">★ Fama</option>
+                    </select>
+                  </label>
+                </div>
+              )}
+
               {editingDraft.kind === 'sewing' && (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-[var(--theme-radius-sm)] border border-sky-400/30 bg-sky-950/20 p-3">
                   <label className="space-y-1 text-xs">
@@ -2644,6 +3852,21 @@ interface YellowjacketsHomeModalProps {
   requiredTemperature?: number;
   onSaveClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
   onOpenCraftArea?: (filter?: 'all' | YellowjacketsCraftKind) => void;
+  onAssignCharacterYjClass?: (charId: string, nextClassId: YjClassId | '') => Promise<void>;
+  onPurchaseYjHiveSkill?: (
+    charId: string,
+    skillInput: {
+      id: string;
+      name: string;
+      description: string;
+      yjClassId: YjClassId;
+      hiveLevel: number;
+      hiveSide: 'left' | 'right';
+      skillCost: number;
+      skillCurrency: 'money' | 'fame';
+    },
+  ) => Promise<void>;
+  onResetYjHivePick?: (charId: string, level: number) => Promise<void>;
   onClose: () => void;
 }
 
@@ -2664,11 +3887,14 @@ export function YellowjacketsHomeModal({
   requiredTemperature = 20,
   onSaveClimate,
   onOpenCraftArea,
+  onAssignCharacterYjClass,
+  onPurchaseYjHiveSkill,
+  onResetYjHivePick,
   onClose,
 }: YellowjacketsHomeModalProps) {
   if (!open) return null;
 
-  const classCount = entries.filter((e) => e.kind === 'class').length;
+  const classCount = YJ_CLASSES.length;
   const mechanicCount = entries.filter((e) => e.kind === 'mechanic').length;
 
   return (
@@ -2695,7 +3921,7 @@ export function YellowjacketsHomeModal({
                 id="yj-home-modal-title"
                 className="theme-heading text-sm sm:text-base font-extrabold tracking-wide truncate"
               >
-                RPG YELLOWJACKETS — GUIA &amp; VESTUÁRIO
+                RPG YELLOWJACKETS — GUIA, COLMEIA &amp; VESTUÁRIO
               </h2>
               <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
                 {classCount} classes · {mechanicCount} mecânicas · Clima {seasonName || 'Outono'} ({requiredTemperature ?? 20} °C)
@@ -2733,6 +3959,9 @@ export function YellowjacketsHomeModal({
             requiredTemperature={requiredTemperature}
             onSaveClimate={onSaveClimate}
             onOpenCraftArea={onOpenCraftArea}
+            onAssignCharacterYjClass={onAssignCharacterYjClass}
+            onPurchaseYjHiveSkill={onPurchaseYjHiveSkill}
+            onResetYjHivePick={onResetYjHivePick}
           />
         </div>
       </div>

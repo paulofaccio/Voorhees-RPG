@@ -518,6 +518,24 @@
           "enum": ["", "bullies", "nerds", "jocks", "preppies", "gossipers", "freaks", "arties", "bikers"],
           "description": "Optional gang ID assigned exclusively by the GM."
         },
+        "attributes": {
+          "type": "array",
+          "description": "Up to 20 character attributes { id, name, value } managed by the GM."
+        },
+        "skills": {
+          "type": "array",
+          "description": "Up to 40 character skills/perícias { id, name, attributeCode, value, notes } managed by the GM."
+        },
+        "yjClassId": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": ["", "capita", "atacante", "zagueira", "goleira", "reserva"],
+          "description": "Optional Yellowjackets archetype class ID assigned exclusively by the GM."
+        },
+        "yjSkillPicks": {
+          "type": "array",
+          "description": "Up to 5 Yellowjackets Hive skill choices (one per level 1..5: { level, side, skillId, skillName })."
+        },
         "lastEventKind": {
           "type": "string",
           "enum": ["", "damage", "heal", "shield", "levelup"]
@@ -1768,13 +1786,21 @@
         "skillId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "skillName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "description": { "type": "string", "minLength": 1, "maxLength": 360 },
-        "source": { "type": "string", "enum": ["shop", "class", "gang", "scream_skill", "scream_class"] },
+        "source": { "type": "string", "enum": ["shop", "class", "gang", "scream_skill", "scream_class", "yj_hive"] },
         "gangId": {
           "type": "string",
           "maxLength": 32,
           "enum": ["", "bullies", "nerds", "jocks", "preppies", "gossipers", "freaks", "arties", "bikers"],
           "description": "Optional gang ID when source is gang."
         },
+        "yjClassId": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": ["", "capita", "atacante", "zagueira", "goleira", "reserva"],
+          "description": "Optional Yellowjackets class ID when source is yj_hive."
+        },
+        "hiveLevel": { "type": "integer", "description": "Optional Yellowjackets Hive level (1..5)." },
+        "hiveSide": { "type": "string", "enum": ["", "left", "right"], "description": "Optional Yellowjackets Hive branch side." },
         "categoryLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
         "currency": { "type": "string", "enum": ["money", "fame"] },
         "cost": { "type": "integer", "description": "Skill cost (0..999)." },
@@ -2102,7 +2128,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["class", "animal", "weapon", "item", "recipe", "building", "sewing", "mechanic", "trauma"] },
+        "kind": { "type": "string", "enum": ["class", "animal", "weapon", "item", "recipe", "building", "sewing", "mechanic", "trauma", "skill", "hive_skill"] },
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "subtitle": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 1200 },
@@ -2115,6 +2141,13 @@
         "outputQty": { "type": "integer", "description": "Output quantity produced when crafting (1..99)." },
         "clothingSlot": { "type": "string", "enum": ["", "head", "torso", "legs", "feet", "accessory"], "description": "Fixed clothing slot for sewing entries." },
         "warmthBonus": { "type": "integer", "description": "Temperature warmth points granted when equipped (0..100)." },
+        "yjClassId": { "type": "string", "enum": ["", "capita", "atacante", "zagueira", "goleira", "reserva"], "description": "Optional Yellowjackets class association." },
+        "attributeCode": { "type": "string", "maxLength": 12, "description": "Optional base attribute code for custom perícias (e.g. DES, INT, VIG)." },
+        "hiveLevel": { "type": "integer", "description": "Optional Hive skill tier level (1..5)." },
+        "hiveSide": { "type": "string", "enum": ["", "left", "right"], "description": "Optional Hive skill branch side." },
+        "skillCost": { "type": "integer", "description": "Editable purchase cost for Hive skills (0..999)." },
+        "skillCurrency": { "type": "string", "enum": ["money", "fame"], "description": "Currency used when purchasing Hive skills." },
+        "maxPlayers": { "type": "integer", "description": "Optional player limit per class (0..12)." },
         "sortOrder": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

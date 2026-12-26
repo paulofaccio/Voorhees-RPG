@@ -334,6 +334,60 @@ service cloud.firestore {
         && data.joinedAt is timestamp;
     }
 
+    function isValidCharAttributeItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'value'])
+        && item.keys().hasOnly(['id', 'name', 'value'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 48 && isValidId(item.id)
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 40
+        && item.value is int && item.value >= -999 && item.value <= 9999;
+    }
+
+    function isValidCharAttributesList(list) {
+      return list is list
+        && list.size() <= 20
+        && (list.size() == 0 || isValidCharAttributeItem(list[0]))
+        && (list.size() <= 1 || isValidCharAttributeItem(list[list.size() - 1]));
+    }
+
+    function isValidCharSkillItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'value'])
+        && item.keys().hasOnly(['id', 'name', 'attributeCode', 'value', 'notes'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 48 && isValidId(item.id)
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 40
+        && (!('attributeCode' in item) || (item.attributeCode is string && item.attributeCode.size() <= 12))
+        && item.value is int && item.value >= -99 && item.value <= 999
+        && (!('notes' in item) || (item.notes is string && item.notes.size() <= 120));
+    }
+
+    function isValidCharSkillsList(list) {
+      return list is list
+        && list.size() <= 40
+        && (list.size() == 0 || isValidCharSkillItem(list[0]))
+        && (list.size() <= 1 || isValidCharSkillItem(list[list.size() - 1]));
+    }
+
+    function isValidYjSkillPickItem(item) {
+      return item is map
+        && item.keys().hasAll(['level', 'side', 'skillId', 'skillName'])
+        && item.keys().hasOnly(['level', 'side', 'skillId', 'skillName'])
+        && item.level is int && item.level >= 1 && item.level <= 5
+        && item.side is string && item.side in ['left', 'right']
+        && item.skillId is string && item.skillId.size() >= 1 && item.skillId.size() <= 80 && isValidId(item.skillId)
+        && item.skillName is string && item.skillName.size() >= 1 && item.skillName.size() <= 80;
+    }
+
+    function isValidYjSkillPicksList(list) {
+      return list is list
+        && list.size() <= 5
+        && (list.size() <= 0 || isValidYjSkillPickItem(list[0]))
+        && (list.size() <= 1 || isValidYjSkillPickItem(list[1]))
+        && (list.size() <= 2 || isValidYjSkillPickItem(list[2]))
+        && (list.size() <= 3 || isValidYjSkillPickItem(list[3]))
+        && (list.size() <= 4 || isValidYjSkillPickItem(list[4]));
+    }
+
     // Validation blueprint: PartyCharacter (lobby roster card)
     function isValidPartyCharacter(data, charId) {
       return data.keys().hasAll([
@@ -353,6 +407,7 @@ service cloud.firestore {
           'avatarType', 'avatarIcon', 'avatarPhotoUrl',
           'assignedPlayerId', 'assignedPlayerName',
           'money', 'fame', 'gangId',
+          'attributes', 'skills', 'yjClassId', 'yjSkillPicks',
           'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'lastTxId', 'sortOrder', 'updatedAt'
         ])
         && data.id is string && data.id == charId && isValidId(data.id)
@@ -385,6 +440,10 @@ service cloud.firestore {
         && (!('money' in data) || (data.money is int && data.money >= -999999 && data.money <= 999999))
         && (!('fame' in data) || (data.fame is int && data.fame >= -999999 && data.fame <= 999999))
         && (!('gangId' in data) || (data.gangId is string && data.gangId.size() <= 32 && data.gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
+        && (!('attributes' in data) || isValidCharAttributesList(data.attributes))
+        && (!('skills' in data) || isValidCharSkillsList(data.skills))
+        && (!('yjClassId' in data) || (data.yjClassId is string && data.yjClassId.size() <= 32 && data.yjClassId in ['', 'capita', 'atacante', 'zagueira', 'goleira', 'reserva']))
+        && (!('yjSkillPicks' in data) || isValidYjSkillPicksList(data.yjSkillPicks))
         && data.lastEventKind is string && data.lastEventKind in ['', 'damage', 'heal', 'shield', 'levelup']
         && data.lastEventDelta is int && data.lastEventDelta >= -9999 && data.lastEventDelta <= 9999
         && data.lastEventSeq is int && data.lastEventSeq >= 0 && data.lastEventSeq <= 1000000
@@ -401,7 +460,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'partyId', 'charId', 'skillId', 'skillName', 'description',
-          'source', 'gangId', 'categoryLabel', 'currency', 'cost', 'buyerUid', 'createdAt'
+          'source', 'gangId', 'yjClassId', 'hiveLevel', 'hiveSide',
+          'categoryLabel', 'currency', 'cost', 'buyerUid', 'createdAt'
         ])
         && data.id is string && data.id == purchaseId && isValidId(data.id)
         && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
@@ -409,13 +469,21 @@ service cloud.firestore {
         && data.skillId is string && data.skillId.size() >= 1 && data.skillId.size() <= 80 && data.skillId.matches('^[a-zA-Z0-9_\\-]+$')
         && data.skillName is string && data.skillName.size() >= 1 && data.skillName.size() <= 80
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 360
-        && data.source is string && data.source in ['shop', 'class', 'gang', 'scream_skill', 'scream_class']
+        && data.source is string && data.source in ['shop', 'class', 'gang', 'scream_skill', 'scream_class', 'yj_hive']
         && (!('gangId' in data) || (data.gangId is string && data.gangId.size() <= 32 && data.gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
         && (data.source != 'gang' || ('gangId' in data && data.gangId in ['bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
+        && (!('yjClassId' in data) || (data.yjClassId is string && data.yjClassId.size() <= 32 && data.yjClassId in ['', 'capita', 'atacante', 'zagueira', 'goleira', 'reserva']))
+        && (!('hiveLevel' in data) || (data.hiveLevel is int && data.hiveLevel >= 1 && data.hiveLevel <= 5))
+        && (!('hiveSide' in data) || (data.hiveSide is string && data.hiveSide in ['', 'left', 'right']))
+        && (data.source != 'yj_hive' || (
+          'yjClassId' in data && data.yjClassId in ['capita', 'atacante', 'zagueira', 'goleira', 'reserva']
+          && 'hiveLevel' in data && data.hiveLevel is int && data.hiveLevel >= 1 && data.hiveLevel <= 5
+          && 'hiveSide' in data && data.hiveSide in ['left', 'right']
+        ))
         && data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 40
         && data.currency is string && data.currency in ['money', 'fame']
         && data.cost is int && data.cost >= 0 && data.cost <= 999
-        && (data.cost >= 1 || data.source in ['scream_skill', 'scream_class'] || data.skillId == 'gang_preppies_zona_segura')
+        && (data.cost >= 1 || data.source in ['scream_skill', 'scream_class', 'yj_hive'] || data.skillId == 'gang_preppies_zona_segura')
         && data.buyerUid is string && isValidId(data.buyerUid)
         && data.createdAt is timestamp
         && data.id == data.charId + '__' + data.skillId;
@@ -839,10 +907,11 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'kind', 'name', 'subtitle', 'description', 'attributes', 'passive', 'weakness',
           'imageUrl', 'galleryImages', 'requirements', 'outputQty', 'clothingSlot', 'warmthBonus',
+          'yjClassId', 'attributeCode', 'hiveLevel', 'hiveSide', 'skillCost', 'skillCurrency', 'maxPlayers',
           'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.kind is string && data.kind in ['class', 'animal', 'weapon', 'item', 'recipe', 'building', 'sewing', 'mechanic', 'trauma']
+        && data.kind is string && data.kind in ['class', 'animal', 'weapon', 'item', 'recipe', 'building', 'sewing', 'mechanic', 'trauma', 'skill', 'hive_skill']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.subtitle is string && data.subtitle.size() <= 80
         && data.description is string && data.description.size() <= 1200
@@ -855,6 +924,13 @@ service cloud.firestore {
         && data.outputQty is int && data.outputQty >= 1 && data.outputQty <= 99
         && (!('clothingSlot' in data) || (data.clothingSlot is string && data.clothingSlot in ['', 'head', 'torso', 'legs', 'feet', 'accessory']))
         && (!('warmthBonus' in data) || (data.warmthBonus is int && data.warmthBonus >= 0 && data.warmthBonus <= 100))
+        && (!('yjClassId' in data) || (data.yjClassId is string && data.yjClassId in ['', 'capita', 'atacante', 'zagueira', 'goleira', 'reserva']))
+        && (!('attributeCode' in data) || (data.attributeCode is string && data.attributeCode.size() <= 12))
+        && (!('hiveLevel' in data) || (data.hiveLevel is int && data.hiveLevel >= 0 && data.hiveLevel <= 5))
+        && (!('hiveSide' in data) || (data.hiveSide is string && data.hiveSide in ['', 'left', 'right']))
+        && (!('skillCost' in data) || (data.skillCost is int && data.skillCost >= 0 && data.skillCost <= 999))
+        && (!('skillCurrency' in data) || (data.skillCurrency is string && data.skillCurrency in ['money', 'fame']))
+        && (!('maxPlayers' in data) || (data.maxPlayers is int && data.maxPlayers >= 0 && data.maxPlayers <= 12))
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1716,6 +1792,10 @@ service cloud.firestore {
           && (
             (isPartyOwner(partyId)
               && (!('gangId' in incoming()) || (incoming().gangId is string && incoming().gangId.size() <= 32 && incoming().gangId in ['', 'bullies', 'nerds', 'jocks', 'preppies', 'gossipers', 'freaks', 'arties', 'bikers']))
+              && (!('attributes' in incoming()) || isValidCharAttributesList(incoming().attributes))
+              && (!('skills' in incoming()) || isValidCharSkillsList(incoming().skills))
+              && (!('yjClassId' in incoming()) || (incoming().yjClassId is string && incoming().yjClassId.size() <= 32 && incoming().yjClassId in ['', 'capita', 'atacante', 'zagueira', 'goleira', 'reserva']))
+              && (!('yjSkillPicks' in incoming()) || isValidYjSkillPicksList(incoming().yjSkillPicks))
               && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
             || (
               isValidPartyCharacter(incoming(), charId)
@@ -1736,6 +1816,15 @@ service cloud.firestore {
                     || (incoming().get('fame', 0) < existing().get('fame', 0)
                       && incoming().get('money', 0) == existing().get('money', 0))
                   ))
+                || (existing().assignedPlayerId == request.auth.uid
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['yjSkillPicks', 'money', 'fame', 'updatedAt'])
+                  && existing().get('yjClassId', '') in ['capita', 'atacante', 'zagueira', 'goleira', 'reserva']
+                  && incoming().get('yjSkillPicks', []).size() == existing().get('yjSkillPicks', []).size() + 1
+                  && incoming().get('money', 0) >= 0
+                  && incoming().get('fame', 0) >= 0
+                  && incoming().get('money', 0) <= existing().get('money', 0)
+                  && incoming().get('fame', 0) <= existing().get('fame', 0)
+                  && (incoming().get('money', 0) == existing().get('money', 0) || incoming().get('fame', 0) == existing().get('fame', 0)))
                 || (existing().assignedPlayerId == request.auth.uid
                   && incoming().diff(existing()).affectedKeys().hasOnly(['money', 'lastTxId', 'updatedAt'])
                   && incoming().get('lastTxId', '') == 'vault'
@@ -1789,11 +1878,33 @@ service cloud.firestore {
             || get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('gangId', '') == incoming().gangId
           )
           && (
+            incoming().source != 'yj_hive'
+            || (
+              get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('yjClassId', '') == incoming().yjClassId
+              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.level >= incoming().hiveLevel
+              && (
+                !exists(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId))
+                || (
+                  get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('yjClassId', '') == incoming().yjClassId
+                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('hiveLevel', 1) == incoming().hiveLevel
+                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('hiveSide', '') == incoming().hiveSide
+                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('skillCost', 0) == incoming().cost
+                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('skillCurrency', 'money') == incoming().currency
+                )
+              )
+            )
+          )
+          && (
             isPartyOwner(partyId)
             || (
               get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.assignedPlayerId == request.auth.uid
               && (
-                (incoming().cost == 0 && incoming().skillId == 'gang_preppies_zona_segura')
+                incoming().source != 'yj_hive'
+                || getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('yjSkillPicks', []).size()
+                  == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('yjSkillPicks', []).size() + 1
+              )
+              && (
+                (incoming().cost == 0 && (incoming().skillId == 'gang_preppies_zona_segura' || incoming().source == 'yj_hive'))
                 || (incoming().currency == 'money'
                   && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) >= incoming().cost
                   && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0)

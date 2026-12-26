@@ -60,6 +60,7 @@ import {
   CharacterCondition,
   MAX_LOBBY_PLAYERS,
   POSSESSION_STAGES,
+  YjClassId,
   clamp,
 } from '../types/character';
 import {
@@ -99,6 +100,11 @@ import {
   RpgGangId,
   VALID_GANG_IDS,
 } from '../data/escolaBiblicaCatalog';
+import {
+  YJ_CLASSES,
+  YJ_HIVE_SKILLS,
+  getYjClassMeta,
+} from '../data/yellowjacketsDefaults';
 import { VisualThumbnail } from './IconLibrary';
 import { AnimatedBackground } from './AnimatedBackground';
 import { AudioUnlockBanner } from './SessionTimerBanner';
@@ -222,6 +228,24 @@ interface LobbyViewProps {
   yjBuildings?: YjBuildingDoc[];
   yjTraumasByChar?: Record<string, YjTraumaDoc>;
   onSaveYjClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
+  onAssignCharacterYjClass?: (
+    charId: string,
+    nextClassId: YjClassId | '',
+  ) => Promise<void>;
+  onPurchaseYjHiveSkill?: (
+    charId: string,
+    skillInput: {
+      id: string;
+      name: string;
+      description: string;
+      yjClassId: YjClassId;
+      hiveLevel: number;
+      hiveSide: 'left' | 'right';
+      skillCost: number;
+      skillCurrency: 'money' | 'fame';
+    },
+  ) => Promise<void>;
+  onResetYjHivePick?: (charId: string, level: number) => Promise<void>;
   onExit: () => void;
 }
 
@@ -244,18 +268,23 @@ function LobbyCharacterCard({
   isMine,
   isGlobalAdmin = false,
   hideGang = false,
+  isYellowjackets = false,
+  yjClassCounts,
   assignedPlayerPhotoUrl = null,
   purchasedSkillCount = 0,
   activeTrauma = null,
   temperatureInfo = null,
   onAdjustEconomy,
   onAssignGang,
+  onAssignYjClass,
   onClick,
 }: {
   char: LiveLobbyCharacter;
   isMine: boolean;
   isGlobalAdmin?: boolean;
   hideGang?: boolean;
+  isYellowjackets?: boolean;
+  yjClassCounts?: Record<YjClassId, number>;
   assignedPlayerPhotoUrl?: string | null;
   purchasedSkillCount?: number;
   activeTrauma?: YjTraumaDoc | null;
@@ -266,12 +295,14 @@ function LobbyCharacterCard({
   } | null;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
   onAssignGang?: (gangId: RpgGangId | '') => Promise<void>;
+  onAssignYjClass?: (nextClassId: YjClassId | '') => Promise<void>;
   onClick?: () => void;
 }) {
   const [editingEco, setEditingEco] = useState(false);
   const [manualStep, setManualStep] = useState('10');
   const [savingEco, setSavingEco] = useState(false);
   const [savingGang, setSavingGang] = useState(false);
+  const [savingYjClass, setSavingYjClass] = useState(false);
   const [fx, setFx] = useState<LobbyCardFx | null>(null);
   const prevRef = useRef({
     hp: char.hpCurrent,
@@ -698,6 +729,163 @@ function LobbyCharacterCard({
         </div>
       )}
 
+      {isYellowjackets && (() => {
+        const yjClassMeta = getYjClassMeta(char.yjClassId);
+        const usedInClass =
+          yjClassMeta && yjClassCounts ? (yjClassCounts[yjClassMeta.id] ?? 0) : 0;
+        const overClassLimit = Boolean(
+          yjClassMeta && usedInClass > yjClassMeta.maxPlayers,
+        );
+        const hivePicks = char.yjSkillPicks ?? [];
+        const maxUnlocked = Math.min(Math.max(1, char.level ?? 1), 5);
+        const hasPendingPick = Boolean(
+          yjClassMeta &&
+            Array.from({ length: maxUnlocked }, (_, idx) => idx + 1).some(
+              (lvl) => !hivePicks.some((p) => p.level === lvl),
+            ),
+        );
+        const attrs = char.attributes ?? [];
+        const activeSkills = (char.skills ?? []).filter((sk) => sk.value !== 0);
+        const shortenAttrCode = (name: string) => {
+          const paren = name.match(/\(([A-Za-zÀ-ÿ0-9]{2,5})\)/);
+          if (paren) return paren[1].toUpperCase();
+          return name.slice(0, 3).toUpperCase();
+        };
+        return (
+          <div
+            className="border-t pt-1.5 space-y-1.5"
+            style={{ borderColor: 'var(--theme-divider)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
+                {yjClassMeta ? (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold ${
+                      overClassLimit
+                        ? 'border border-rose-400/50 bg-rose-500/20 text-rose-200'
+                        : 'border border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    }`}
+                    title={
+                      overClassLimit
+                        ? `Limite excedido (${usedInClass}/${yjClassMeta.maxPlayers})`
+                        : `${yjClassMeta.name} (${usedInClass}/${yjClassMeta.limitLabel})`
+                    }
+                  >
+                    <Sparkles className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{yjClassMeta.name}</span>
+                    <span className="font-mono tabular-nums opacity-80">
+                      {usedInClass}/{yjClassMeta.limitLabel}
+                    </span>
+                  </span>
+                ) : (
+                  <span
+                    className="text-[10px] font-medium"
+                    style={{ color: 'var(--theme-text-subtle)' }}
+                  >
+                    Sem classe
+                  </span>
+                )}
+
+                {yjClassMeta && (
+                  <span
+                    className="font-mono font-semibold tabular-nums"
+                    style={{ color: 'var(--theme-text-muted)' }}
+                  >
+                    · Colmeia {hivePicks.length}/5
+                  </span>
+                )}
+              </div>
+
+              {hasPendingPick && (
+                <span className="rounded bg-amber-400/20 border border-amber-400/45 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-200">
+                  +Hab. Nv.{Array.from({ length: maxUnlocked }, (_, i) => i + 1).find((l) => !hivePicks.some((p) => p.level === l))}
+                </span>
+              )}
+            </div>
+
+            {overClassLimit && yjClassMeta && (
+              <p className="text-[10px] font-semibold text-rose-300">
+                Aviso: limite de vagas ({usedInClass}/{yjClassMeta.maxPlayers}) excedido.
+              </p>
+            )}
+
+            {isGlobalAdmin && onAssignYjClass && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-center justify-between gap-1.5"
+              >
+                <span
+                  className="text-[10px] font-semibold shrink-0"
+                  style={{ color: 'var(--theme-text-muted)' }}
+                >
+                  Classe YJ:
+                </span>
+                <select
+                  aria-label={`Atribuir classe Yellowjackets para ${char.name || 'Personagem'}`}
+                  disabled={savingYjClass}
+                  value={char.yjClassId ?? ''}
+                  onChange={async (e) => {
+                    const nextCls = (e.target.value as YjClassId | '') || '';
+                    setSavingYjClass(true);
+                    try {
+                      await onAssignYjClass(nextCls);
+                    } finally {
+                      setSavingYjClass(false);
+                    }
+                  }}
+                  className="theme-input h-7 min-w-0 flex-1 max-w-[165px] px-2 text-[10px] font-semibold disabled:opacity-55"
+                >
+                  <option value="">Sem classe</option>
+                  {YJ_CLASSES.map((cls) => {
+                    const used = yjClassCounts ? (yjClassCounts[cls.id] ?? 0) : 0;
+                    const isFull = used >= cls.maxPlayers && char.yjClassId !== cls.id;
+                    return (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.name} ({used}/{cls.limitLabel}){isFull ? ' · Lotada' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
+            {attrs.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {attrs.map((attr) => (
+                  <span
+                    key={attr.id}
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
+                      attr.value > 0
+                        ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                        : 'border-white/10 bg-black/25 text-white/60'
+                    }`}
+                  >
+                    {shortenAttrCode(attr.name)} {attr.value >= 0 ? `+${attr.value}` : attr.value}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {activeSkills.length > 0 && (
+              <p
+                className="text-[10px] leading-snug line-clamp-2"
+                style={{ color: 'var(--theme-text-muted)' }}
+              >
+                <span className="font-semibold text-white/80">Perícias: </span>
+                <span className="font-mono tabular-nums">
+                  {activeSkills
+                    .map(
+                      (sk) =>
+                        `${sk.name} ${sk.value >= 0 ? `+${sk.value}` : sk.value}`,
+                    )
+                    .join(' · ')}
+                </span>
+              </p>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Money, Fame & Gang Strip */}
       <div
         className="border-t pt-1.5 space-y-1.5"
@@ -990,6 +1178,9 @@ export function LobbyView({
   yjBuildings = [],
   yjTraumasByChar = {},
   onSaveYjClimate,
+  onAssignCharacterYjClass,
+  onPurchaseYjHiveSkill,
+  onResetYjHivePick,
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -1013,7 +1204,11 @@ export function LobbyView({
     universe: false,
     players: false,
   });
-  const [yjCraftSectionOpen, setYjCraftSectionOpen] = useState(false);
+  const [yjCraftSectionOpen, setYjCraftSectionOpen] = useState(true);
+  const [dismissedLevelUpKey, setDismissedLevelUpKey] = useState<string | null>(null);
+  const [forcedLevelUpKey, setForcedLevelUpKey] = useState<string | null>(null);
+  const [buyingLevelSkillId, setBuyingLevelSkillId] = useState<string | null>(null);
+  const [levelUpError, setLevelUpError] = useState<string | null>(null);
 
   const toggleGmSection = (key: GmLobbySectionKey) => {
     setGmSectionsOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1194,6 +1389,111 @@ export function LobbyView({
   const showCharactersContent = !isGlobalAdmin || gmSectionsOpen.characters;
   const showUniverseContent = !isGlobalAdmin || gmSectionsOpen.universe;
   const showPlayersContent = !isGlobalAdmin || gmSectionsOpen.players;
+
+  const assignedCharacter = currentUserId
+    ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
+    : null;
+
+  const yjClassCounts: Record<YjClassId, number> = {
+    capita: 0,
+    atacante: 0,
+    zagueira: 0,
+    goleira: 0,
+    reserva: 0,
+  };
+  for (const c of characters) {
+    if (c.yjClassId && c.yjClassId in yjClassCounts) {
+      yjClassCounts[c.yjClassId] += 1;
+    }
+  }
+
+  const pendingYjLevelUp = (() => {
+    if (
+      isGlobalAdmin ||
+      isPreview ||
+      !isYellowjacketsParty ||
+      !lobbyOpen ||
+      !assignedCharacter ||
+      !assignedCharacter.yjClassId ||
+      !onPurchaseYjHiveSkill
+    ) {
+      return null;
+    }
+    const clsMeta = getYjClassMeta(assignedCharacter.yjClassId);
+    if (!clsMeta) return null;
+    const maxUnlocked = clamp(assignedCharacter.level ?? 1, 1, 5);
+    const existingPicks = assignedCharacter.yjSkillPicks ?? [];
+    const nextLevel = Array.from({ length: maxUnlocked }, (_, i) => i + 1).find(
+      (lvl) => !existingPicks.some((p) => p.level === lvl),
+    );
+    if (!nextLevel) return null;
+
+    const overridesById = new Map<string, YellowjacketsCatalogEntry>();
+    for (const entry of yjCatalogEntries) {
+      if (entry.kind === 'hive_skill') {
+        overridesById.set(entry.id, entry);
+      }
+    }
+    const mergeNode = (base: (typeof YJ_HIVE_SKILLS)[number]) => {
+      const ov = overridesById.get(base.id);
+      return {
+        id: base.id,
+        name: ov?.name || base.name,
+        description: ov?.description || base.description,
+        yjClassId: (ov?.yjClassId || base.yjClassId) as YjClassId,
+        hiveLevel: ov?.hiveLevel ?? base.level,
+        hiveSide: (ov?.hiveSide || base.side) as 'left' | 'right',
+        skillCost: ov?.skillCost ?? base.defaultCost ?? 0,
+        skillCurrency: (ov?.skillCurrency || base.defaultCurrency || 'money') as
+          | 'money'
+          | 'fame',
+      };
+    };
+
+    const classBase = YJ_HIVE_SKILLS.filter(
+      (sk) => sk.yjClassId === clsMeta.id && sk.level === nextLevel,
+    ).map(mergeNode);
+    const extraCustom = yjCatalogEntries
+      .filter(
+        (e) =>
+          e.kind === 'hive_skill' &&
+          e.yjClassId === clsMeta.id &&
+          (e.hiveLevel ?? 1) === nextLevel &&
+          !YJ_HIVE_SKILLS.some((b) => b.id === e.id),
+      )
+      .map((e) => ({
+        id: e.id,
+        name: e.name,
+        description: e.description,
+        yjClassId: clsMeta.id,
+        hiveLevel: e.hiveLevel ?? nextLevel,
+        hiveSide: (e.hiveSide === 'right' ? 'right' : 'left') as 'left' | 'right',
+        skillCost: e.skillCost ?? 0,
+        skillCurrency: (e.skillCurrency === 'fame' ? 'fame' : 'money') as
+          | 'money'
+          | 'fame',
+      }));
+
+    const combined = [...classBase, ...extraCustom];
+    const leftSkill = combined.find((s) => s.hiveSide === 'left') ?? null;
+    const rightSkill = combined.find((s) => s.hiveSide === 'right') ?? null;
+    if (!leftSkill && !rightSkill) return null;
+
+    return {
+      key: `${assignedCharacter.id}:L${nextLevel}:${clsMeta.id}`,
+      char: assignedCharacter,
+      classMeta: clsMeta,
+      level: nextLevel,
+      leftSkill,
+      rightSkill,
+    };
+  })();
+
+  const showYjLevelUpModal = Boolean(
+    pendingYjLevelUp &&
+      (forcedLevelUpKey === pendingYjLevelUp.key ||
+        dismissedLevelUpKey !== pendingYjLevelUp.key),
+  );
 
   return (
     <div className="relative min-h-dvh px-3 sm:px-6 py-4 sm:py-8 pb-24">
@@ -1563,27 +1863,40 @@ export function LobbyView({
             charactersCount={characters.length}
             viewersCount={viewers.length}
             universeLabel={universeLabel}
+            showCraftShortcut={isYellowjacketsParty}
+            craftOpen={yjCraftSectionOpen}
             timerRunning={party.timerRunning}
             timerSeconds={party.timerDurationSec ?? 0}
             onJumpSection={jumpToGmSection}
-            onExpandAll={() =>
+            onJumpCraft={() => {
+              setYjCraftSectionOpen(true);
+              window.setTimeout(() => {
+                document.getElementById('gm-section-yj-craft')?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                });
+              }, 40);
+            }}
+            onExpandAll={() => {
               setGmSectionsOpen({
                 characters: true,
                 checks: true,
                 tools: true,
                 universe: true,
                 players: true,
-              })
-            }
-            onCollapseExtras={() =>
+              });
+              setYjCraftSectionOpen(true);
+            }}
+            onCollapseExtras={() => {
               setGmSectionsOpen({
                 characters: true,
                 checks: false,
                 tools: false,
                 universe: false,
                 players: false,
-              })
-            }
+              });
+              setYjCraftSectionOpen(false);
+            }}
             onOpenSoundboard={onOpenSoundboard}
             onInvitePlayers={onInvitePlayers}
             onExitToEditor={onExit}
@@ -2895,6 +3208,31 @@ export function LobbyView({
                 />
               )}
 
+              {pendingYjLevelUp && !showYjLevelUpModal && (
+                <div className="theme-card-inset flex flex-wrap items-center justify-between gap-2 border border-amber-400/50 bg-amber-500/15 px-3 py-2.5 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span className="font-semibold text-amber-100">
+                      Você subiu de nível! Escolha sua habilidade de{' '}
+                      <strong className="text-amber-300">
+                        Nível {pendingYjLevelUp.level}
+                      </strong>{' '}
+                      na Colmeia ({pendingYjLevelUp.classMeta.name}).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLevelUpError(null);
+                      setForcedLevelUpKey(pendingYjLevelUp.key);
+                    }}
+                    className="touch-btn rounded-[var(--theme-radius-sm)] bg-amber-500 px-3 py-1.5 text-xs font-bold text-zinc-950 shrink-0"
+                  >
+                    Escolher habilidade
+                  </button>
+                </div>
+              )}
+
               {characters.length === 0 ? (
                 <div className="theme-card p-6 text-center text-sm" style={{ color: 'var(--theme-text-muted)' }}>
                   O Mestre ainda não adicionou personagens à lista do lobby.
@@ -2924,6 +3262,8 @@ export function LobbyView({
                         isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
                         isGlobalAdmin={isGlobalAdmin}
                         hideGang={party.universe === 'scream' || isYellowjacketsParty}
+                        isYellowjackets={isYellowjacketsParty}
+                        yjClassCounts={yjClassCounts}
                         assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
                         purchasedSkillCount={charSkillCount}
                         activeTrauma={charTrauma}
@@ -2939,6 +3279,13 @@ export function LobbyView({
                           isGlobalAdmin &&
                           onAssignCharacterGang
                             ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
+                            : undefined
+                        }
+                        onAssignYjClass={
+                          isYellowjacketsParty &&
+                          isGlobalAdmin &&
+                          onAssignCharacterYjClass
+                            ? (nextCls) => onAssignCharacterYjClass(char.id, nextCls)
                             : undefined
                         }
                         onClick={
@@ -2957,9 +3304,6 @@ export function LobbyView({
 
         {/* Fixed In-Lobby Universe Systems (Escola / Scream / Yellowjackets General + Separate Craft Block) */}
         {(() => {
-          const assignedCharacter = currentUserId
-            ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
-            : null;
           const assignedProfile = assignedCharacter?.assignedPlayerId
             ? (assignedPlayerProfiles[assignedCharacter.assignedPlayerId] ?? null)
             : null;
@@ -3036,6 +3380,9 @@ export function LobbyView({
                       seasonName={worldState?.seasonName || 'Outono'}
                       requiredTemperature={worldState?.requiredTemperature ?? 20}
                       onSaveClimate={onSaveYjClimate}
+                      onAssignCharacterYjClass={onAssignCharacterYjClass}
+                      onPurchaseYjHiveSkill={onPurchaseYjHiveSkill}
+                      onResetYjHivePick={onResetYjHivePick}
                       onOpenCraftArea={() => {
                         setYjCraftSectionOpen(true);
                         window.setTimeout(() => {
@@ -3364,6 +3711,182 @@ export function LobbyView({
           )}
           <span>{isPlayerTurnToRoll ? 'Jogar dado!' : 'Dados'}</span>
         </button>
+      )}
+
+      {/* Automatic Yellowjackets Level-Up Hive Skill Choice Modal */}
+      {showYjLevelUpModal && pendingYjLevelUp && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="yj-levelup-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-md"
+          style={{ backgroundColor: 'rgba(6, 8, 14, 0.82)' }}
+        >
+          <div className="theme-card w-full max-w-2xl p-4 sm:p-6 space-y-4 border border-amber-400/50 shadow-2xl max-h-[90dvh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/20 text-amber-300">
+                  <Sparkles className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    Colmeia de Habilidades · {pendingYjLevelUp.classMeta.name}
+                  </p>
+                  <h2
+                    id="yj-levelup-modal-title"
+                    className="theme-heading text-lg sm:text-xl font-extrabold text-white truncate"
+                  >
+                    {pendingYjLevelUp.char.name} subiu para o Nível {pendingYjLevelUp.level}!
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setForcedLevelUpKey(null);
+                  setDismissedLevelUpKey(pendingYjLevelUp.key);
+                }}
+                aria-label="Escolher depois"
+                className="theme-btn-ghost flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--theme-radius-sm)] border border-white/10 bg-black/25 px-3 py-2 text-xs">
+              <span style={{ color: 'var(--theme-text-muted)' }}>
+                Escolha 1 lado (Esquerda ou Direita) para o{' '}
+                <strong className="text-white">
+                  Nível {pendingYjLevelUp.level}
+                  {pendingYjLevelUp.level === 5 ? ' · Ultimate' : ''}
+                </strong>
+                .
+              </span>
+              <div className="flex items-center gap-3 font-mono font-bold tabular-nums">
+                <span className="inline-flex items-center gap-1 text-amber-300">
+                  <Coins className="h-3.5 w-3.5" aria-hidden="true" />$
+                  {pendingYjLevelUp.char.money ?? 0}
+                </span>
+                <span className="inline-flex items-center gap-1 text-purple-300">
+                  <Award className="h-3.5 w-3.5" aria-hidden="true" />★
+                  {pendingYjLevelUp.char.fame ?? 0}
+                </span>
+              </div>
+            </div>
+
+            {levelUpError && (
+              <div className="rounded-[var(--theme-radius-sm)] border border-rose-400/50 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-200">
+                {levelUpError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                {
+                  sideLabel: 'Lado Esquerdo',
+                  skill: pendingYjLevelUp.leftSkill,
+                },
+                {
+                  sideLabel: 'Lado Direito',
+                  skill: pendingYjLevelUp.rightSkill,
+                },
+              ].map(({ sideLabel, skill }) => {
+                if (!skill) {
+                  return (
+                    <div
+                      key={sideLabel}
+                      className="theme-card-inset flex flex-col justify-center p-4 text-center text-xs"
+                      style={{ color: 'var(--theme-text-muted)' }}
+                    >
+                      {sideLabel} indisponível neste nível.
+                    </div>
+                  );
+                }
+                const cost = Math.max(0, skill.skillCost ?? 0);
+                const currBalance =
+                  skill.skillCurrency === 'fame'
+                    ? (pendingYjLevelUp.char.fame ?? 0)
+                    : (pendingYjLevelUp.char.money ?? 0);
+                const canAfford = cost === 0 || currBalance >= cost;
+                const costLabel =
+                  cost === 0
+                    ? 'Grátis'
+                    : skill.skillCurrency === 'fame'
+                      ? `★${cost} Fama`
+                      : `$${cost}`;
+                const isBuyingThis = buyingLevelSkillId === skill.id;
+                return (
+                  <div
+                    key={skill.id}
+                    className="theme-card-inset flex flex-col justify-between gap-3 border border-amber-400/35 p-4"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                          {sideLabel}
+                        </span>
+                        <span className="rounded border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200 tabular-nums">
+                          {costLabel}
+                        </span>
+                      </div>
+                      <h3 className="text-sm font-extrabold text-white">
+                        {skill.name}
+                      </h3>
+                      <p
+                        className="text-xs leading-relaxed"
+                        style={{ color: 'var(--theme-text-muted)' }}
+                      >
+                        {skill.description}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={Boolean(buyingLevelSkillId) || !canAfford}
+                      onClick={async () => {
+                        if (!onPurchaseYjHiveSkill) return;
+                        setLevelUpError(null);
+                        setBuyingLevelSkillId(skill.id);
+                        try {
+                          await onPurchaseYjHiveSkill(pendingYjLevelUp.char.id, skill);
+                          setForcedLevelUpKey(null);
+                        } catch (err) {
+                          setLevelUpError(
+                            err instanceof Error && err.message
+                              ? err.message
+                              : 'Não foi possível comprar esta habilidade.',
+                          );
+                        } finally {
+                          setBuyingLevelSkillId(null);
+                        }
+                      }}
+                      className="touch-btn w-full min-h-[44px] rounded-[var(--theme-radius-sm)] bg-amber-500 px-3 py-2 text-xs font-extrabold text-zinc-950 transition-opacity hover:bg-amber-400 disabled:opacity-50"
+                    >
+                      {isBuyingThis
+                        ? 'Comprando...'
+                        : !canAfford
+                          ? `Saldo insuficiente (${costLabel})`
+                          : `Comprar (${costLabel})`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setForcedLevelUpKey(null);
+                  setDismissedLevelUpKey(pendingYjLevelUp.key);
+                }}
+                className="theme-btn-ghost px-4 py-2 text-xs font-semibold"
+              >
+                Escolher depois
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Centered Session Ended Lock Overlay for Players */}

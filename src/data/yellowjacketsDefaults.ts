@@ -1,3 +1,5 @@
+import type { CharacterAttribute, CharacterSkill, YjClassId } from '../types/character';
+
 export type YellowjacketsCatalogKind =
   | 'class'
   | 'animal'
@@ -7,7 +9,9 @@ export type YellowjacketsCatalogKind =
   | 'building'
   | 'sewing'
   | 'mechanic'
-  | 'trauma';
+  | 'trauma'
+  | 'skill'
+  | 'hive_skill';
 
 export type YellowjacketsCraftKind = 'item' | 'weapon' | 'building' | 'recipe' | 'sewing';
 
@@ -34,7 +38,13 @@ export const YJ_SEASON_PRESETS: string[] = [
   'Nevasca Severa',
 ];
 
-export type YellowjacketsGeneralTabId = 'class' | 'backpack' | 'animal' | 'mechanic' | 'trauma';
+export type YellowjacketsGeneralTabId =
+  | 'class'
+  | 'attributes'
+  | 'backpack'
+  | 'animal'
+  | 'mechanic'
+  | 'trauma';
 
 export interface YellowjacketsRequirement {
   itemName: string;
@@ -56,7 +66,818 @@ export interface YellowjacketsStarterTemplate {
   outputQty: number;
   clothingSlot?: YjClothingSlot | '';
   warmthBonus?: number;
+  yjClassId?: YjClassId | '';
+  attributeCode?: string;
+  hiveLevel?: number;
+  hiveSide?: 'left' | 'right' | '';
+  skillCost?: number;
+  skillCurrency?: 'money' | 'fame';
+  maxPlayers?: number;
   sortOrder: number;
+}
+
+export interface YjBaseAttributeMeta {
+  id: string;
+  code: 'VIG' | 'FOR' | 'DES' | 'INS' | 'INT' | 'PRE';
+  name: string;
+  shortTag: string;
+  summary: string;
+}
+
+export const YJ_BASE_ATTRIBUTES: YjBaseAttributeMeta[] = [
+  {
+    id: 'yj-attr-vig',
+    code: 'VIG',
+    name: 'Vigor (VIG)',
+    shortTag: 'Saúde, Frio, resistência',
+    summary: 'Mede sua resistência física. Também serve para resistir ao frio extremo ou venenos.',
+  },
+  {
+    id: 'yj-attr-for',
+    code: 'FOR',
+    name: 'Força (FOR)',
+    shortTag: 'Dano, combate',
+    summary: 'Mede sua força bruta, carregar aliados feridos, lutar corpo a corpo com animais, carregar coisas.',
+  },
+  {
+    id: 'yj-attr-des',
+    code: 'DES',
+    name: 'Destreza (DES)',
+    shortTag: 'Mira, Furtividade, Agilidade',
+    summary:
+      'Mede sua coordenação e agilidade. Serve para usar arcos, manejar facas com precisão, costurar roupas, esquivar-se de botes de cobras e realizar tarefas manuais delicadas.',
+  },
+  {
+    id: 'yj-attr-ins',
+    code: 'INS',
+    name: 'Instinto (INS)',
+    shortTag: 'Percepção, Rastreio, Sexto Sentido',
+    summary:
+      'É o seu sentido de caçadora. Serve para rastrear animais na neve, perceber predadores escondidos (como o Lince), pescar, usar armas de fogo (mirar) e localizar plantas úteis.',
+  },
+  {
+    id: 'yj-attr-int',
+    code: 'INT',
+    name: 'Intelecto (INT)',
+    shortTag: 'Medicina, Lógica, Estratégia',
+    summary:
+      'Mede seu conhecimento lógico e memória. Serve para criar remédios naturais, construir abrigos complexos, cozinhar receitas avançadas (como bolos e tortas) e consertar itens do avião.',
+  },
+  {
+    id: 'yj-attr-pre',
+    code: 'PRE',
+    name: 'Presença (PRE)',
+    shortTag: 'Liderança, moral, pressão',
+    summary: 'Mede sua presença, impressão, moral e manipulação sobre as pessoas.',
+  },
+];
+
+export interface YjBaseSkillMeta {
+  id: string;
+  name: string;
+  attributeCode: 'VIG' | 'FOR' | 'DES' | 'INS' | 'INT' | 'PRE';
+}
+
+export const YJ_BASE_SKILLS: YjBaseSkillMeta[] = [
+  { id: 'yj-skill-atletismo', name: 'Atletismo', attributeCode: 'DES' },
+  { id: 'yj-skill-primeiros-socorros', name: 'Primeiros Socorros', attributeCode: 'INT' },
+  { id: 'yj-skill-imunidade', name: 'Imunidade', attributeCode: 'VIG' },
+  { id: 'yj-skill-rastreio', name: 'Rastreio', attributeCode: 'INS' },
+  { id: 'yj-skill-luta', name: 'Luta', attributeCode: 'FOR' },
+  { id: 'yj-skill-cozinhar', name: 'Cozinhar', attributeCode: 'INT' },
+  { id: 'yj-skill-criacao', name: 'Criação', attributeCode: 'DES' },
+  { id: 'yj-skill-furtividade', name: 'Furtividade', attributeCode: 'DES' },
+  { id: 'yj-skill-tiro-arremesso', name: 'Tiro/Arremesso', attributeCode: 'DES' },
+  { id: 'yj-skill-vontade-foco', name: 'Vontade/Foco', attributeCode: 'INS' },
+  { id: 'yj-skill-lideranca', name: 'Liderança', attributeCode: 'PRE' },
+  { id: 'yj-skill-ritual', name: 'Ritual', attributeCode: 'INS' },
+  { id: 'yj-skill-adestrar', name: 'Adestrar', attributeCode: 'PRE' },
+];
+
+export interface YjClassMeta {
+  id: YjClassId;
+  catalogId: string;
+  name: string;
+  maxPlayers: number;
+  limitLabel: string;
+  accentHex: string;
+  subtitle: string;
+  description: string;
+  attributesSummary: string;
+  attrBonuses: Record<string, number>;
+  skillBonuses: Record<string, number>;
+}
+
+export const YJ_CLASSES: YjClassMeta[] = [
+  {
+    id: 'capita',
+    catalogId: 'yj_class_capita',
+    name: 'Capitã',
+    maxPlayers: 1,
+    limitLabel: '1',
+    accentHex: '#facc15',
+    subtitle: 'Liderança · Comando de Campo',
+    description:
+      'Coordena a equipe, mantém a moral elevada sob pressão e guia o grupo nas decisões críticas dentro e fora da cabana.',
+    attributesSummary: '+1 Presença · +1 Intelecto · +5 Liderança · +5 Vontade/Foco',
+    attrBonuses: { 'yj-attr-pre': 1, 'yj-attr-int': 1 },
+    skillBonuses: { 'yj-skill-lideranca': 5, 'yj-skill-vontade-foco': 5 },
+  },
+  {
+    id: 'atacante',
+    catalogId: 'yj_class_atacante',
+    name: 'Atacante',
+    maxPlayers: 2,
+    limitLabel: '2',
+    accentHex: '#ef4444',
+    subtitle: 'Caça · Rastreio & Abate',
+    description:
+      'Especialista em seguir pegadas na floresta, abater presas e garantir carne e recursos com precisão cirúrgica.',
+    attributesSummary: '+1 Instinto · +1 Destreza · +5 Tiro/Arremesso · +5 Rastreio',
+    attrBonuses: { 'yj-attr-ins': 1, 'yj-attr-des': 1 },
+    skillBonuses: { 'yj-skill-tiro-arremesso': 5, 'yj-skill-rastreio': 5 },
+  },
+  {
+    id: 'zagueira',
+    catalogId: 'yj_class_zagueira',
+    name: 'Zagueira',
+    maxPlayers: 2,
+    limitLabel: '2',
+    accentHex: '#3b82f6',
+    subtitle: 'Linha de Frente · Proteção & Resistência',
+    description:
+      'Tanque físico do time: suporta o frio extremo, carrega aliadas feridas e segura o impacto contra predadores.',
+    attributesSummary: '+1 Força · +1 Vigor · +5 Luta · +5 Atletismo',
+    attrBonuses: { 'yj-attr-for': 1, 'yj-attr-vig': 1 },
+    skillBonuses: { 'yj-skill-luta': 5, 'yj-skill-atletismo': 5 },
+  },
+  {
+    id: 'goleira',
+    catalogId: 'yj_class_goleira',
+    name: 'Goleira',
+    maxPlayers: 1,
+    limitLabel: '1',
+    accentHex: '#f97316',
+    subtitle: 'Sentinela · Reflexos & Bloqueio',
+    description:
+      'Nunca baixa a guarda: reage primeiro a emboscadas, bloqueia ataques e vigia todo o perímetro do acampamento.',
+    attributesSummary: '+1 Instinto · +1 Força · +5 Furtividade · +5 Luta',
+    attrBonuses: { 'yj-attr-ins': 1, 'yj-attr-for': 1 },
+    skillBonuses: { 'yj-skill-furtividade': 5, 'yj-skill-luta': 5 },
+  },
+  {
+    id: 'reserva',
+    catalogId: 'yj_class_reserva',
+    name: 'Reserva',
+    maxPlayers: 3,
+    limitLabel: '2/3',
+    accentHex: '#22c55e',
+    subtitle: 'Suporte · Cozinha, Coleta & Socorros',
+    description:
+      'Suporte versátil do acampamento: otimiza rações e ervas, trata ferimentos graves e supre qualquer lacuna da equipe.',
+    attributesSummary: '+1 Intelecto · +1 Vigor · +5 Primeiros Socorros · +5 Cozinhar',
+    attrBonuses: { 'yj-attr-int': 1, 'yj-attr-vig': 1 },
+    skillBonuses: { 'yj-skill-primeiros-socorros': 5, 'yj-skill-cozinhar': 5 },
+  },
+];
+
+export interface YjHiveSkillSpec {
+  id: string;
+  yjClassId: YjClassId;
+  level: 1 | 2 | 3 | 4 | 5;
+  side: 'left' | 'right';
+  name: string;
+  description: string;
+  defaultCost: number;
+  defaultCurrency: 'money' | 'fame';
+}
+
+export const YJ_HIVE_SKILLS: YjHiveSkillSpec[] = [
+  // CAPITÃ
+  {
+    id: 'yj_hive_capita_n1_left',
+    yjClassId: 'capita',
+    level: 1,
+    side: 'left',
+    name: 'Voz de Comando',
+    description: 'Aliados que ouvirem seu grito recebem +5 em qualquer teste por 1 turno.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n1_right',
+    yjClassId: 'capita',
+    level: 1,
+    side: 'right',
+    name: 'Voz da Razão',
+    description: 'Você pode forçar um aliado em pânico a refazer um teste de Vontade/Foco com bônus de +5.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n2_left',
+    yjClassId: 'capita',
+    level: 2,
+    side: 'left',
+    name: 'Reagrupar',
+    description: 'Se o grupo estiver disperso em combate, você pode dar um comando que permite que todos se movam sem gastar estamina. (Uma vez por combate)',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n2_right',
+    yjClassId: 'capita',
+    level: 2,
+    side: 'right',
+    name: 'Presença Autoritária',
+    description: 'Intimida alguns animais apenas com a postura, e também intimidade suas colegas com +3 de presença.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n3_left',
+    yjClassId: 'capita',
+    level: 3,
+    side: 'left',
+    name: 'Punição Exemplar',
+    description: 'Cause 2 de dano a um aliado para que ele recupere 15 de Estamina (adrenalina pelo medo).',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n3_right',
+    yjClassId: 'capita',
+    level: 3,
+    side: 'right',
+    name: 'Ordens da Capitã',
+    description: 'Marca um inimigo; todos que o atacarem recuperam 5 de Estamina.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n4_left',
+    yjClassId: 'capita',
+    level: 4,
+    side: 'left',
+    name: 'Treinadora',
+    description: 'Quando você obtém um Sucesso Crítico, todos os aliados recuperam 10 de Estamina.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n4_right',
+    yjClassId: 'capita',
+    level: 4,
+    side: 'right',
+    name: 'Abuso de Autoridade',
+    description: 'Durante um combate, ao usar essa habilidade, você sugere algo a algum jogador, caso ele não obedeça, ele será penalizado com um dado a menos na próxima ação. Ao usar essa habilidade você não se locomove e nem ataca na rodada.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n5_left',
+    yjClassId: 'capita',
+    level: 5,
+    side: 'left',
+    name: 'Exército de Zangões',
+    description: 'Você e suas aliadas podem trocar de posição instantaneamente no campo sem gastar ação e estamina.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_capita_n5_right',
+    yjClassId: 'capita',
+    level: 5,
+    side: 'right',
+    name: 'Pelo Bem da Colméia',
+    description: 'Você da um comando que buffa um aliado dando 10PV de escudo, 2 movimentos de locomoção e 2 de ataque.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+
+  // ATACANTE
+  {
+    id: 'yj_hive_atacante_n1_left',
+    yjClassId: 'atacante',
+    level: 1,
+    side: 'left',
+    name: 'Açougueira',
+    description: 'Devido ao seu conhecimento anatômico, a Atacante extrai sempre +1P de Carne adicional de qualquer animal abatido, sem precisar rolar dados extras.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n1_right',
+    yjClassId: 'atacante',
+    level: 1,
+    side: 'right',
+    name: 'Passo de Predador',
+    description: 'A Atacante ignora penalidades de movimento em terrenos difíceis (lama ou neve fofa) e não faz barulho ao caminhar sobre folhas secas durante o Outono.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n2_left',
+    yjClassId: 'atacante',
+    level: 2,
+    side: 'left',
+    name: 'Sede de Abate',
+    description: 'Recupera 5 de Vida ao dar o golpe final em um animal.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n2_right',
+    yjClassId: 'atacante',
+    level: 2,
+    side: 'right',
+    name: 'Sangue nos Olhos',
+    description: 'Vantagem em rastrear alvos que já perderam metade da vida.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n3_left',
+    yjClassId: 'atacante',
+    level: 3,
+    side: 'left',
+    name: 'Ataque de Salto',
+    description: 'Gasta 12 de Estamina para saltar sobre um inimigo, ignorando a Defesa Passiva.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n3_right',
+    yjClassId: 'atacante',
+    level: 3,
+    side: 'right',
+    name: 'Camuflagem',
+    description: 'Passar sangue de presa no corpo concede +10 em Furtividade na floresta.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n4_left',
+    yjClassId: 'atacante',
+    level: 4,
+    side: 'left',
+    name: 'Lesão Corporal',
+    description: 'Usar esse ataque faz com que reduza a movimentação do alvo pela metade por 3 turnos.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n4_right',
+    yjClassId: 'atacante',
+    level: 4,
+    side: 'right',
+    name: 'Golpe de Oportunidade',
+    description: 'Sempre que um inimigo te ataca e depois tentar recuar em combate, você consegue fazer um ataque antes da locomoção.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n5_left',
+    yjClassId: 'atacante',
+    level: 5,
+    side: 'left',
+    name: 'Predadora Alfa',
+    description: 'Você marca um inimigo, durante o combate você irá andar apenas metade do normal, mas, você ignora qualquer obstáculo e distância para ir até o alvo marcado, ignorando a defesa passiva.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_atacante_n5_right',
+    yjClassId: 'atacante',
+    level: 5,
+    side: 'right',
+    name: 'Frenesi da Alcateia',
+    description: 'Você realiza um ataque contra todos os inimigos visíveis no campo. Para cada acerto, você recupera 10 de Estamina.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+
+  // ZAGUEIRA
+  {
+    id: 'yj_hive_zagueira_n1_left',
+    yjClassId: 'zagueira',
+    level: 1,
+    side: 'left',
+    name: 'Pulmão de Urso',
+    description: 'Consegue carregar um aliado nas costas sem perder velocidade.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n1_right',
+    yjClassId: 'zagueira',
+    level: 1,
+    side: 'right',
+    name: 'Muralha de Carne',
+    description: 'Reduz o dano de área (explosões/desabamentos) para aliados atrás de você.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n2_left',
+    yjClassId: 'zagueira',
+    level: 2,
+    side: 'left',
+    name: 'Rainha dos Ventos',
+    description: 'Não pode ser movida por ventos de tempestade ou correntezas.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n2_right',
+    yjClassId: 'zagueira',
+    level: 2,
+    side: 'right',
+    name: 'Rainha do Inverno',
+    description: 'O dano de hipotermia é reduzido pela metade.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n3_left',
+    yjClassId: 'zagueira',
+    level: 3,
+    side: 'left',
+    name: 'Estômago de Aço',
+    description: 'Pode comer plantas venenosas (nível baixo) sem sofrer efeitos.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n3_right',
+    yjClassId: 'zagueira',
+    level: 3,
+    side: 'right',
+    name: 'Provocação Feral',
+    description: 'Força um animal a te atacar por 1 rodada, protegendo aliados.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n4_left',
+    yjClassId: 'zagueira',
+    level: 4,
+    side: 'left',
+    name: 'Recuperação de Choque',
+    description: 'Recupera 5 PV se sofrer um dano maior que 25 de uma vez.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n4_right',
+    yjClassId: 'zagueira',
+    level: 4,
+    side: 'right',
+    name: 'Impacto Brutal',
+    description: 'Ao atacar com ombrada, empurra o inimigo 3 metros para trás.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n5_left',
+    yjClassId: 'zagueira',
+    level: 5,
+    side: 'left',
+    name: 'Mãe Ursa',
+    description: 'Ao usar essa habilidade, você vira um escudo humano, pelas próximas duas rodadas, o dano cometido pelos inimigos, voltam 90% para eles.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_zagueira_n5_right',
+    yjClassId: 'zagueira',
+    level: 5,
+    side: 'right',
+    name: 'Investida Assassina',
+    description: 'Você corre em uma linha reta afetando tudo que esteja no caminho, causando dano. (1d12)',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+
+  // GOLEIRA
+  {
+    id: 'yj_hive_goleira_n1_left',
+    yjClassId: 'goleira',
+    level: 1,
+    side: 'left',
+    name: 'Franga',
+    description: 'Você calculou errado a onde a bola iria cair. Não sofre dano de quedas de até 5 metros.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n1_right',
+    yjClassId: 'goleira',
+    level: 1,
+    side: 'right',
+    name: 'Mãos Firmes',
+    description: 'Suas armas nunca "escorregam" ou caem da mão, mesmo com lama.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n2_left',
+    yjClassId: 'goleira',
+    level: 2,
+    side: 'left',
+    name: 'Esquiva Perfeita',
+    description: 'Pode rolar para escapar de um ataque, movendo-se 2 metros.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n2_right',
+    yjClassId: 'goleira',
+    level: 2,
+    side: 'right',
+    name: 'Goleira Implacável',
+    description: 'Você consegue segurar flechas e pedras arremessadas contra você. Recebe +5 em testes de coisas atiradas contra você.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n3_left',
+    yjClassId: 'goleira',
+    level: 3,
+    side: 'left',
+    name: 'Em Alerta',
+    description: 'A Goleira nunca é considerada "Surpresa" no primeiro turno de um combate. Se um animal atacar o grupo pelas costas, ela é a única que pode reagir imediatamente.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n3_right',
+    yjClassId: 'goleira',
+    level: 3,
+    side: 'right',
+    name: 'Estática',
+    description: 'Ficar parada, aumenta suas chances de um animal ignorar você e ir embora.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n4_left',
+    yjClassId: 'goleira',
+    level: 4,
+    side: 'left',
+    name: 'Posição de Bloqueio',
+    description: 'Ao ficar parada, sem usar ações de movimento, você bloqueia metade do ataque recebendo apenas 50% do dano.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n4_right',
+    yjClassId: 'goleira',
+    level: 4,
+    side: 'right',
+    name: 'Sentinela',
+    description: 'Você analisa o ambiente, ninguém do seu campo de visão pode escapar de você num combate, nem se esconder.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n5_left',
+    yjClassId: 'goleira',
+    level: 5,
+    side: 'left',
+    name: 'Ninguém Faz Gol',
+    description: 'Você protege uma área de 2 metros (um aliado, um animal) durante 3 rodadas, a defesa da área sobe para 20. Você não deixa ninguém passar.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_goleira_n5_right',
+    yjClassId: 'goleira',
+    level: 5,
+    side: 'right',
+    name: 'Troféu de Goleira',
+    description: 'No gol você sempre fica em posição. A cada rodada que você estiver parada, você estaca 1 ponto de defesa passiva. Caso você ande ou ataque, o medidor zera e volta ao normal.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+
+  // RESERVA
+  {
+    id: 'yj_hive_reserva_n1_left',
+    yjClassId: 'reserva',
+    level: 1,
+    side: 'left',
+    name: 'Nutricionista',
+    description: 'Comidas preparadas por você recuperam +5 de Estamina.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n1_right',
+    yjClassId: 'reserva',
+    level: 1,
+    side: 'right',
+    name: 'Tempo Livre',
+    description: 'Você fica tanto tempo na reserva que arruma outros afazeres. Você sempre coleta mais itens de frutas e vegetais.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n2_left',
+    yjClassId: 'reserva',
+    level: 2,
+    side: 'left',
+    name: 'Economia Doméstica:',
+    description: 'Tem chances de não gastar ingredientes ao cozinhar pratos complexos.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n2_right',
+    yjClassId: 'reserva',
+    level: 2,
+    side: 'right',
+    name: 'Resiliência',
+    description: 'Reduz o consumo de comida necessário, podendo se saciar com frutas e vegetais sem cozinhar.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n3_left',
+    yjClassId: 'reserva',
+    level: 3,
+    side: 'left',
+    name: 'Plano Para Viagem',
+    description: 'Dobra a capacidade de transporte de itens.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n3_right',
+    yjClassId: 'reserva',
+    level: 3,
+    side: 'right',
+    name: 'Toxicofobia',
+    description: 'Pode criar antídotos para Veneno de Cobra ou Víbora usando apenas ervas.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n4_left',
+    yjClassId: 'reserva',
+    level: 4,
+    side: 'left',
+    name: 'Enfermeira',
+    description: 'Bandagens feitas por você, recuperam +10 de Vida.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n4_right',
+    yjClassId: 'reserva',
+    level: 4,
+    side: 'right',
+    name: 'Armazenamento',
+    description: 'Sempre que faltar um vegetal ou fruta para alguma receita, você vasculha seu bolso e encontra algum que tinha estocado a um tempo.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n5_left',
+    yjClassId: 'reserva',
+    level: 5,
+    side: 'left',
+    name: 'Assumir Posição',
+    description: 'Você cansa de ficar sentada na arquibancada esperando. Você pode "copiar" uma habilidade de qualquer outro arquétipo do grupo até o final da sessão, tornando-se a peça que falta no time.',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+  {
+    id: 'yj_hive_reserva_n5_right',
+    yjClassId: 'reserva',
+    level: 5,
+    side: 'right',
+    name: 'Reanimar',
+    description: 'Você aprendeu muito sobre cuidados médicos. Quando um aliado estiver abatido com 0 PV, você gasta 2 rodadas reanimando ele, ele fica incapacitado de lutar mas não morre. (essa habilidade não vale para aliados que foram brutalmente feridos com: membros arrancados, cortes muito profundos e etc).',
+    defaultCost: 1,
+    defaultCurrency: 'money',
+  },
+];
+
+export function createYellowjacketsBaseAttributes(): CharacterAttribute[] {
+  return YJ_BASE_ATTRIBUTES.map((attr) => ({
+    id: attr.id,
+    name: attr.name,
+    value: 0,
+  }));
+}
+
+export function createYellowjacketsBaseSkills(
+  extraCatalogSkills?: { id: string; name: string; attributeCode?: string }[],
+): CharacterSkill[] {
+  const base: CharacterSkill[] = YJ_BASE_SKILLS.map((sk) => ({
+    id: sk.id,
+    name: sk.name,
+    attributeCode: sk.attributeCode,
+    value: 0,
+    notes: '',
+  }));
+  if (!extraCatalogSkills || extraCatalogSkills.length === 0) return base;
+  const seen = new Set(base.map((b) => b.name.toLowerCase()));
+  for (const extra of extraCatalogSkills) {
+    const cleanName = extra.name.trim();
+    if (!cleanName || seen.has(cleanName.toLowerCase())) continue;
+    seen.add(cleanName.toLowerCase());
+    base.push({
+      id: extra.id,
+      name: cleanName,
+      attributeCode: (extra.attributeCode || '').trim().toUpperCase(),
+      value: 0,
+      notes: '',
+    });
+  }
+  return base;
+}
+
+export function getYjClassMeta(classId: YjClassId | '' | undefined | null): YjClassMeta | null {
+  if (!classId) return null;
+  return YJ_CLASSES.find((c) => c.id === classId) || null;
+}
+
+/**
+ * Ensures the 6 base attributes and 13 base skills exist on the sheet,
+ * subtracts the previous class's starting bonuses (if any), and adds the new class's bonuses.
+ * Preserves any free GM edits already on the sheet.
+ */
+export function applyYjClassBonusDelta(
+  currentAttributes: CharacterAttribute[],
+  currentSkills: CharacterSkill[],
+  prevClassId: YjClassId | '' | undefined,
+  nextClassId: YjClassId | '' | undefined,
+): { attributes: CharacterAttribute[]; skills: CharacterSkill[] } {
+  const baseAttrs = createYellowjacketsBaseAttributes();
+  const attrMap = new Map<string, CharacterAttribute>();
+  for (const b of baseAttrs) attrMap.set(b.id, { ...b });
+  for (const existing of currentAttributes) {
+    const byName = baseAttrs.find(
+      (b) => b.name.toLowerCase() === existing.name.toLowerCase(),
+    );
+    const key = attrMap.has(existing.id) ? existing.id : byName ? byName.id : existing.id;
+    const prev = attrMap.get(key);
+    attrMap.set(key, {
+      id: key,
+      name: prev ? prev.name : existing.name,
+      value: existing.value,
+    });
+  }
+
+  const baseSkills = createYellowjacketsBaseSkills();
+  const skillMap = new Map<string, CharacterSkill>();
+  for (const b of baseSkills) skillMap.set(b.id, { ...b });
+  for (const existing of currentSkills) {
+    const byName = baseSkills.find(
+      (b) => b.name.toLowerCase() === existing.name.toLowerCase(),
+    );
+    const key = skillMap.has(existing.id) ? existing.id : byName ? byName.id : existing.id;
+    const prev = skillMap.get(key);
+    skillMap.set(key, {
+      id: key,
+      name: prev ? prev.name : existing.name,
+      attributeCode: existing.attributeCode || prev?.attributeCode || '',
+      value: existing.value,
+      notes: existing.notes || '',
+    });
+  }
+
+  const prevMeta = getYjClassMeta(prevClassId);
+  const nextMeta = getYjClassMeta(nextClassId);
+
+  if (prevMeta) {
+    for (const [attrId, delta] of Object.entries(prevMeta.attrBonuses)) {
+      const target = attrMap.get(attrId);
+      if (target) target.value = Math.max(-999, target.value - delta);
+    }
+    for (const [skillId, delta] of Object.entries(prevMeta.skillBonuses)) {
+      const target = skillMap.get(skillId);
+      if (target) target.value = Math.max(-99, target.value - delta);
+    }
+  }
+
+  if (nextMeta) {
+    for (const [attrId, delta] of Object.entries(nextMeta.attrBonuses)) {
+      const target = attrMap.get(attrId);
+      if (target) target.value = Math.min(9999, target.value + delta);
+    }
+    for (const [skillId, delta] of Object.entries(nextMeta.skillBonuses)) {
+      const target = skillMap.get(skillId);
+      if (target) target.value = Math.min(999, target.value + delta);
+    }
+  }
+
+  return {
+    attributes: Array.from(attrMap.values()),
+    skills: Array.from(skillMap.values()),
+  };
 }
 
 export const YELLOWJACKETS_TAB_META: {
@@ -67,9 +888,15 @@ export const YELLOWJACKETS_TAB_META: {
 }[] = [
   {
     id: 'class',
-    label: 'Classes',
+    label: 'Classes & Colmeia',
     shortLabel: 'Classes',
-    description: 'Papéis de sobrevivência editáveis (nome, atributos, foto e fraqueza).',
+    description: 'As 5 posições oficiais do time, limites de vagas e árvore de habilidades Nível 1→5.',
+  },
+  {
+    id: 'attributes',
+    label: 'Atributos & Perícias',
+    shortLabel: 'Atributos',
+    description: 'Guia oficial dos 6 atributos, 13+ perícias, dificuldade base 35 e fórmula de vida.',
   },
   {
     id: 'backpack',
@@ -118,87 +945,46 @@ export const YELLOWJACKETS_CRAFT_FILTERS: {
 ];
 
 export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
-  // Classes (5 editáveis — GM troca nomes e coloca fotos)
-  {
-    id: 'yj_class_capita',
-    kind: 'class',
-    name: 'Capitã de Campo',
-    subtitle: 'Liderança · Moral do Grupo',
-    description:
-      'Mantém o time unido mesmo quando o pânico se espalha pela floresta. Boa em coordenar buscas e decidir prioridades.',
-    attributes: 'Liderança +2 · Carisma +2 · Furtividade -1',
-    passive: 'Voz de Comando: Aliados próximos recebem +1 em testes de resistência ao medo.',
-    weakness: 'Culpa do Capitão: Sofre pressão extra quando alguém do grupo se fere.',
+  // As 5 Classes Oficiais de Yellowjackets
+  ...YJ_CLASSES.map((cls, idx) => ({
+    id: cls.catalogId,
+    kind: 'class' as const,
+    name: cls.name,
+    subtitle: `${cls.subtitle} · Limite: ${cls.limitLabel}`,
+    description: cls.description,
+    attributes: cls.attributesSummary,
+    passive: `Colmeia de Habilidades Nível 1 ao 5 (Ultimate no Nível 5)`,
+    weakness: '',
     imageUrl: '',
     galleryImages: [],
     requirements: [],
     outputQty: 1,
-    sortOrder: 10,
-  },
-  {
-    id: 'yj_class_cacadora',
-    kind: 'class',
-    name: 'Caçadora da Mata',
-    subtitle: 'Rastreio · Armadilhas & Tiro',
-    description:
-      'Especialista em ler pegadas na neve, montar armadilhas e abater presas para evitar a fome do acampamento.',
-    attributes: 'Pontaria +2 · Sobrevivência +2 · Sociabilidade -1',
-    passive: 'Olho de Predador: +2 ao rastrear animais ou identificar trilhas recentes.',
-    weakness: 'Isolamento: Fica inquieta durante longas discussões dentro da cabana.',
+    yjClassId: cls.id,
+    maxPlayers: cls.maxPlayers,
+    sortOrder: (idx + 1) * 10,
+  })),
+
+  // As 50 Habilidades Oficiais da Colmeia (Nível 1..5 · Esquerda | Direita)
+  ...YJ_HIVE_SKILLS.map((sk, idx) => ({
+    id: sk.id,
+    kind: 'hive_skill' as const,
+    name: sk.name,
+    subtitle: `Nível ${sk.level}${sk.level === 5 ? ' · Ultimate' : ''} · ${sk.side === 'left' ? 'Esquerda' : 'Direita'}`,
+    description: sk.description,
+    attributes: '',
+    passive: '',
+    weakness: '',
     imageUrl: '',
     galleryImages: [],
     requirements: [],
     outputQty: 1,
-    sortOrder: 20,
-  },
-  {
-    id: 'yj_class_curandeira',
-    kind: 'class',
-    name: 'Socorrista Improvisada',
-    subtitle: 'Primeiros Socorros · Ervas',
-    description:
-      'Usa restos de kit médico, ataduras limpas e plantas da mata para estancar sangramentos e evitar infecções.',
-    attributes: 'Medicina +2 · Intelecto +2 · Força -1',
-    passive: 'Mãos Firmes: Recupera +2 de vida extra ao tratar ferimentos com itens médicos.',
-    weakness: 'Esgotamento: Gasta mais fôlego quando falta suprimento médico.',
-    imageUrl: '',
-    galleryImages: [],
-    requirements: [],
-    outputQty: 1,
-    sortOrder: 30,
-  },
-  {
-    id: 'yj_class_batedora',
-    kind: 'class',
-    name: 'Batedora dos Trilhos',
-    subtitle: 'Exploração · Corrida & Coleta',
-    description:
-      'Ágil e resistente, percorre grandes distâncias entre os destroços do avião e o lago atrás de materiais úteis.',
-    attributes: 'Agilidade +2 · Fôlego +2 · Defesa -1',
-    passive: 'Passo Leve: Dobra a chance de achar madeira, corda ou sucata útil em expedições.',
-    weakness: 'Impulsiva: Corre riscos maiores ao explorar sozinha regiões desconhecidas.',
-    imageUrl: '',
-    galleryImages: [],
-    requirements: [],
-    outputQty: 1,
-    sortOrder: 40,
-  },
-  {
-    id: 'yj_class_mistica',
-    kind: 'class',
-    name: 'Mística da Clareira',
-    subtitle: 'Presságios · Instinto da Floresta',
-    description:
-      'Percebe padrões nos sonhos, nos símbolos entalhados e nas mudanças bruscas do clima antes do resto do grupo.',
-    attributes: 'Percepção +2 · Instinto +2 · Vigor -1',
-    passive: 'Visão Noturna: Percebe perigos ocultos e eventos incomuns antes da emboscada.',
-    weakness: 'Mente Aberta: Mais vulnerável a alucinações e traumas psicológicos.',
-    imageUrl: '',
-    galleryImages: [],
-    requirements: [],
-    outputQty: 1,
-    sortOrder: 50,
-  },
+    yjClassId: sk.yjClassId,
+    hiveLevel: sk.level,
+    hiveSide: sk.side,
+    skillCost: sk.defaultCost,
+    skillCurrency: sk.defaultCurrency,
+    sortOrder: idx + 1,
+  })),
 
   // Recursos / Itens iniciais (para Mochila e Craft)
   {

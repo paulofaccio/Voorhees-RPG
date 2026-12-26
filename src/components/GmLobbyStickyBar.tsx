@@ -8,6 +8,7 @@ import {
   Share2,
   Users,
   Volume2,
+  Wrench,
   Zap,
 } from 'lucide-react';
 import { MAX_LOBBY_PLAYERS } from '../types/character';
@@ -19,9 +20,12 @@ interface GmLobbyStickyBarProps {
   charactersCount: number;
   viewersCount: number;
   universeLabel: string;
+  showCraftShortcut?: boolean;
+  craftOpen?: boolean;
   timerRunning?: boolean;
   timerSeconds?: number;
   onJumpSection: (section: GmLobbySectionKey) => void;
+  onJumpCraft?: () => void;
   onExpandAll: () => void;
   onCollapseExtras: () => void;
   onOpenSoundboard?: () => void;
@@ -34,9 +38,12 @@ export function GmLobbyStickyBar({
   charactersCount,
   viewersCount,
   universeLabel,
+  showCraftShortcut = false,
+  craftOpen = false,
   timerRunning = false,
   timerSeconds = 0,
   onJumpSection,
+  onJumpCraft,
   onExpandAll,
   onCollapseExtras,
   onOpenSoundboard,
@@ -47,7 +54,8 @@ export function GmLobbyStickyBar({
     expandedSections.checks ||
     expandedSections.tools ||
     expandedSections.universe ||
-    expandedSections.players;
+    expandedSections.players ||
+    (showCraftShortcut && craftOpen);
 
   const navItems: {
     id: GmLobbySectionKey;
@@ -122,6 +130,21 @@ export function GmLobbyStickyBar({
               </button>
             );
           })}
+          {showCraftShortcut && onJumpCraft && (
+            <button
+              type="button"
+              onClick={onJumpCraft}
+              className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-2.5 py-1.5 text-xs font-bold transition whitespace-nowrap shrink-0 ${
+                craftOpen
+                  ? 'border-amber-400/65 bg-amber-500/20 text-amber-100'
+                  : 'border-white/12 bg-black/30 hover:bg-white/10'
+              }`}
+              style={!craftOpen ? { color: 'var(--theme-text-muted)' } : undefined}
+            >
+              <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Craft &amp; Costura</span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">

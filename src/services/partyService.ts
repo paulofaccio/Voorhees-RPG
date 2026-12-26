@@ -27,6 +27,7 @@ import {
 import {
   CharacterAttribute,
   CharacterCondition,
+  CharacterSkill,
   CharacterState,
   InventoryItem,
   ItemVisualType,
@@ -34,9 +35,15 @@ import {
   SpellItem,
   ThemeId,
   VALID_ICON_IDS,
+  YjClassId,
+  YjSkillPick,
   clamp,
   clampWeight,
   isValidHexColor,
+  sanitizeAttributes,
+  sanitizeSkills,
+  sanitizeYjClassId,
+  sanitizeYjSkillPicks,
 } from '../types/character';
 import {
   ALL_PURCHASABLE_SKILLS_BY_ID,
@@ -53,6 +60,8 @@ import {
 } from '../data/campaignSystemsCatalog';
 import {
   YELLOWJACKETS_STARTER_CATALOG,
+  YJ_CLASSES,
+  YJ_HIVE_SKILLS,
   YellowjacketsCatalogKind,
   YellowjacketsRequirement,
   YjClothingSlot,
@@ -411,6 +420,10 @@ export interface LiveLobbyCharacter {
   assignedPlayerId: string;
   assignedPlayerName: string;
   gangId?: RpgGangId | '';
+  attributes?: CharacterAttribute[];
+  skills?: CharacterSkill[];
+  yjClassId?: YjClassId | '';
+  yjSkillPicks?: YjSkillPick[];
   money?: number;
   fame?: number;
   lastEventKind: LobbyEventKind;
@@ -647,6 +660,26 @@ function buildRemoteLobbyCharacterFields(
     'levelup',
   ];
 
+  const safeAttributes = sanitizeAttributes(c.attributes, []).map((a) => ({
+    id: sanitizeRemoteId(a.id).slice(0, 48),
+    name: a.name.slice(0, 40),
+    value: clamp(a.value, -999, 9999),
+  }));
+  const safeSkills = sanitizeSkills(c.skills, []).map((sk) => ({
+    id: sanitizeRemoteId(sk.id).slice(0, 48),
+    name: sk.name.slice(0, 40),
+    attributeCode: (sk.attributeCode || '').slice(0, 12),
+    value: clamp(sk.value, -99, 999),
+    notes: (sk.notes || '').slice(0, 120),
+  }));
+  const safeYjClassId = sanitizeYjClassId(c.yjClassId);
+  const safeYjSkillPicks = sanitizeYjSkillPicks(c.yjSkillPicks).map((p) => ({
+    level: clamp(p.level, 1, 5),
+    side: p.side,
+    skillId: sanitizeRemoteId(p.skillId).slice(0, 80),
+    skillName: p.skillName.slice(0, 80),
+  }));
+
   return {
     id: sanitizeRemoteId(entry.id),
     ownerId: sanitizeRemoteId(ownerId),
@@ -674,6 +707,10 @@ function buildRemoteLobbyCharacterFields(
     assignedPlayerId: safePlayerId,
     assignedPlayerName: (entry.assignedPlayerName ?? '').trim().slice(0, 80),
     gangId: '' as string,
+    attributes: safeAttributes,
+    skills: safeSkills,
+    yjClassId: safeYjClassId,
+    yjSkillPicks: safeYjSkillPicks,
     money: clamp(c.money ?? 0, -999999, 999999),
     fame: clamp(c.fame ?? 0, -999999, 999999),
     lastEventKind: validEvents.includes(entry.lastEventKind)
@@ -966,6 +1003,8 @@ export async function upsertRemoteLobbyCharacter(
         gangId: _gangId,
         money: _money,
         fame: _fame,
+        yjClassId: _yjClassId,
+        yjSkillPicks: _yjSkillPicks,
         ...mutable
       } = payload;
       await updateDoc(ref, {
@@ -4859,7 +4898,8 @@ export type PurchasedSkillCurrency = 'money' | 'fame';
 export type AnyPurchasedSkillSource =
   | PurchasedSkillSource
   | 'scream_skill'
-  | 'scream_class';
+  | 'scream_class'
+  | 'yj_hive';
 
 export interface PartyPurchasedSkillDoc {
   id: string;
@@ -4871,6 +4911,9 @@ export interface PartyPurchasedSkillDoc {
   source: AnyPurchasedSkillSource;
   categoryLabel: string;
   gangId?: RpgGangId | '';
+  yjClassId?: YjClassId | '';
+  hiveLevel?: number;
+  hiveSide?: 'left' | 'right' | '';
   currency: PurchasedSkillCurrency;
   cost: number;
   buyerUid: string;
@@ -7180,6 +7223,13 @@ export interface YellowjacketsCatalogEntry {
   outputQty: number;
   clothingSlot?: YjClothingSlot | '';
   warmthBonus?: number;
+  yjClassId?: YjClassId | '';
+  attributeCode?: string;
+  hiveLevel?: number;
+  hiveSide?: 'left' | 'right' | '';
+  skillCost?: number;
+  skillCurrency?: 'money' | 'fame';
+  maxPlayers?: number;
   sortOrder: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -7255,6 +7305,8 @@ const VALID_YJ_KINDS: YellowjacketsCatalogKind[] = [
   'sewing',
   'mechanic',
   'trauma',
+  'skill',
+  'hive_skill',
 ];
 
 const VALID_YJ_BACKPACK_CATEGORIES: YjBackpackCategory[] = [
@@ -7406,6 +7458,34 @@ export async function upsertYellowjacketsCatalogEntry(
     validKind === 'sewing' ? sanitizeYjClothingSlot(payload.clothingSlot) : '';
   const resolvedWarmthBonus =
     validKind === 'sewing' ? clamp(Math.round(Number(payload.warmthBonus || 0)), 0, 100) : 0;
+  const resolvedYjClassId =
+    validKind === 'class' || validKind === 'hive_skill'
+      ? sanitizeYjClassId(payload.yjClassId)
+      : '';
+  const resolvedAttributeCode =
+    validKind === 'skill'
+      ? (payload.attributeCode || '').trim().toUpperCase().slice(0, 12)
+      : '';
+  const resolvedHiveLevel =
+    validKind === 'hive_skill'
+      ? clamp(Math.round(Number(payload.hiveLevel || 1)), 1, 5)
+      : 0;
+  const resolvedHiveSide: 'left' | 'right' | '' =
+    validKind === 'hive_skill'
+      ? payload.hiveSide === 'left' || payload.hiveSide === 'right'
+        ? payload.hiveSide
+        : 'left'
+      : '';
+  const resolvedSkillCost =
+    validKind === 'hive_skill'
+      ? clamp(Math.round(Number(payload.skillCost ?? 1)), 0, 999)
+      : 0;
+  const resolvedSkillCurrency: 'money' | 'fame' =
+    payload.skillCurrency === 'fame' ? 'fame' : 'money';
+  const resolvedMaxPlayers =
+    validKind === 'class'
+      ? clamp(Math.round(Number(payload.maxPlayers ?? 0)), 0, 12)
+      : 0;
 
   const baseDoc: Omit<YellowjacketsCatalogEntry, 'createdAt' | 'updatedAt'> = {
     id: safeId,
@@ -7422,6 +7502,14 @@ export async function upsertYellowjacketsCatalogEntry(
     outputQty: clamp(Math.round(Number(payload.outputQty || 1)), 1, 99),
     clothingSlot: resolvedClothingSlot,
     warmthBonus: resolvedWarmthBonus,
+    ...(resolvedYjClassId ? { yjClassId: resolvedYjClassId } : {}),
+    ...(resolvedAttributeCode ? { attributeCode: resolvedAttributeCode } : {}),
+    ...(resolvedHiveLevel > 0 ? { hiveLevel: resolvedHiveLevel } : {}),
+    ...(resolvedHiveSide ? { hiveSide: resolvedHiveSide } : {}),
+    ...(validKind === 'hive_skill'
+      ? { skillCost: resolvedSkillCost, skillCurrency: resolvedSkillCurrency }
+      : {}),
+    ...(resolvedMaxPlayers > 0 ? { maxPlayers: resolvedMaxPlayers } : {}),
     sortOrder: clamp(Math.round(Number(payload.sortOrder || 0)), 0, 10000),
   };
 
@@ -7495,6 +7583,19 @@ export async function seedYellowjacketsStarterCatalog(
       clothingSlot: item.kind === 'sewing' ? sanitizeYjClothingSlot(item.clothingSlot) : '',
       warmthBonus:
         item.kind === 'sewing' ? clamp(Math.round(Number(item.warmthBonus || 0)), 0, 100) : 0,
+      ...(item.yjClassId ? { yjClassId: item.yjClassId } : {}),
+      ...(item.attributeCode ? { attributeCode: item.attributeCode } : {}),
+      ...(typeof item.hiveLevel === 'number' && item.hiveLevel > 0 ? { hiveLevel: item.hiveLevel } : {}),
+      ...(item.hiveSide ? { hiveSide: item.hiveSide } : {}),
+      ...(item.kind === 'hive_skill'
+        ? {
+            skillCost: clamp(Math.round(item.skillCost ?? 1), 0, 999),
+            skillCurrency: item.skillCurrency === 'fame' ? 'fame' : 'money',
+          }
+        : {}),
+      ...(typeof item.maxPlayers === 'number' && item.maxPlayers > 0
+        ? { maxPlayers: item.maxPlayers }
+        : {}),
       sortOrder: clamp(Math.round(item.sortOrder || 0), 0, 10000),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -7502,6 +7603,419 @@ export async function seedYellowjacketsStarterCatalog(
   }
   await batch.commit();
   return toCreate.length;
+}
+
+/**
+ * Sincroniza as 5 Classes oficiais (Capitã, Atacante, Zagueira, Goleira, Reserva)
+ * e todas as 50 Habilidades da Colmeia sem remover itens personalizados criados pelo Mestre.
+ */
+export async function syncOfficialYellowjacketsClassesAndHive(
+  resetClassCards = false,
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode sincronizar as classes e Colmeia oficiais.');
+  }
+  const existingSnap = await getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(300)));
+  const existingById = new Map(
+    existingSnap.docs.map((d) => [d.id, d.data() as YellowjacketsCatalogEntry]),
+  );
+
+  const batch = writeBatch(db);
+  let writes = 0;
+
+  // Remove antigos templates genéricos de classes caso existam
+  const legacyClassIds = [
+    'yj_class_cacadora',
+    'yj_class_curandeira',
+    'yj_class_batedora',
+    'yj_class_mistica',
+  ];
+  for (const legacyId of legacyClassIds) {
+    if (existingById.has(legacyId)) {
+      batch.delete(doc(db, 'yellowjacketsCatalog', legacyId));
+      writes += 1;
+    }
+  }
+
+  for (let i = 0; i < YJ_CLASSES.length; i += 1) {
+    const cls = YJ_CLASSES[i];
+    const prev = existingById.get(cls.catalogId);
+    if (!prev || resetClassCards || !prev.yjClassId) {
+      batch.set(doc(db, 'yellowjacketsCatalog', cls.catalogId), {
+        id: cls.catalogId,
+        kind: 'class',
+        name: cls.name,
+        subtitle: `${cls.subtitle} · Limite: ${cls.limitLabel}`,
+        description: cls.description,
+        attributes: cls.attributesSummary,
+        passive: 'Colmeia de Habilidades Nível 1 ao 5 (Ultimate no Nível 5)',
+        weakness: prev?.weakness || '',
+        imageUrl: prev?.imageUrl || '',
+        galleryImages: prev?.galleryImages || [],
+        requirements: [],
+        outputQty: 1,
+        clothingSlot: '',
+        warmthBonus: 0,
+        yjClassId: cls.id,
+        maxPlayers: cls.maxPlayers,
+        sortOrder: (i + 1) * 10,
+        createdAt: prev?.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      writes += 1;
+    }
+  }
+
+  for (let i = 0; i < YJ_HIVE_SKILLS.length; i += 1) {
+    const sk = YJ_HIVE_SKILLS[i];
+    if (!existingById.has(sk.id)) {
+      batch.set(doc(db, 'yellowjacketsCatalog', sk.id), {
+        id: sk.id,
+        kind: 'hive_skill',
+        name: sk.name,
+        subtitle: `Nível ${sk.level}${sk.level === 5 ? ' · Ultimate' : ''} · ${sk.side === 'left' ? 'Esquerda' : 'Direita'}`,
+        description: sk.description,
+        attributes: '',
+        passive: '',
+        weakness: '',
+        imageUrl: '',
+        galleryImages: [],
+        requirements: [],
+        outputQty: 1,
+        clothingSlot: '',
+        warmthBonus: 0,
+        yjClassId: sk.yjClassId,
+        hiveLevel: sk.level,
+        hiveSide: sk.side,
+        skillCost: sk.defaultCost,
+        skillCurrency: sk.defaultCurrency,
+        sortOrder: i + 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      writes += 1;
+    }
+  }
+
+  if (writes > 0) {
+    await batch.commit();
+  }
+  return writes;
+}
+
+export async function assignLobbyCharacterYjClass(
+  partyId: string,
+  charId: string,
+  nextClassId: YjClassId | '',
+  nextAttributes: CharacterAttribute[],
+  nextSkills: CharacterSkill[],
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode atribuir classe em Yellowjackets.');
+  }
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeClassId = sanitizeYjClassId(nextClassId);
+  const path = `parties/${partyId}/characters/${safeCharId}`;
+
+  const cleanAttrs = sanitizeAttributes(nextAttributes, []).map((a) => ({
+    id: sanitizeRemoteId(a.id).slice(0, 48),
+    name: a.name.slice(0, 40),
+    value: clamp(a.value, -999, 9999),
+  }));
+  const cleanSkills = sanitizeSkills(nextSkills, []).map((sk) => ({
+    id: sanitizeRemoteId(sk.id).slice(0, 48),
+    name: sk.name.slice(0, 40),
+    attributeCode: (sk.attributeCode || '').slice(0, 12),
+    value: clamp(sk.value, -99, 999),
+    notes: (sk.notes || '').slice(0, 120),
+  }));
+
+  try {
+    await updateDoc(doc(db, 'parties', partyId, 'characters', safeCharId), {
+      yjClassId: safeClassId,
+      attributes: cleanAttrs,
+      skills: cleanSkills,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível atribuir a classe.');
+    }
+  }
+}
+
+export async function purchaseYjHiveSkill(
+  partyId: string,
+  charId: string,
+  skillInput: {
+    id: string;
+    name: string;
+    description: string;
+    yjClassId: YjClassId;
+    hiveLevel: number;
+    hiveSide: 'left' | 'right';
+    skillCost: number;
+    skillCurrency: PurchasedSkillCurrency;
+  },
+): Promise<PartyPurchasedSkillDoc> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Entre na sua conta para comprar habilidades da Colmeia.');
+  }
+  if (!isValidPartyCode(partyId)) {
+    throw new Error('Mesa ao vivo inválida.');
+  }
+
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeSkillId = sanitizeRemoteId(skillInput.id).slice(0, 80);
+  const purchaseId = `${safeCharId}__${safeSkillId}`;
+  if (purchaseId.length > 128) {
+    throw new Error('Identificador de habilidade inválido.');
+  }
+
+  const partyRef = doc(db, 'parties', partyId);
+  const charRef = doc(db, 'parties', partyId, 'characters', safeCharId);
+  const purchaseRef = doc(db, 'parties', partyId, 'purchasedSkills', purchaseId);
+  const catalogRef = doc(db, 'yellowjacketsCatalog', safeSkillId);
+  const path = `parties/${partyId}/purchasedSkills/${purchaseId}`;
+
+  try {
+    let createdDoc: PartyPurchasedSkillDoc | null = null;
+    await runTransaction(db, async (tx) => {
+      const [partySnap, charSnap, purchaseSnap, catalogSnap] = await Promise.all([
+        tx.get(partyRef),
+        tx.get(charRef),
+        tx.get(purchaseRef),
+        tx.get(catalogRef),
+      ]);
+
+      if (!partySnap.exists()) {
+        throw new Error('A mesa não foi encontrada.');
+      }
+      const partyData = partySnap.data() as LivePartyDoc;
+      if (partyData.lobbyOpen === false) {
+        throw new Error('Só é possível comprar habilidades com o lobby aberto.');
+      }
+      if (!charSnap.exists()) {
+        throw new Error('Personagem não encontrado no lobby.');
+      }
+      const charData = charSnap.data() as LiveLobbyCharacter;
+      if (!charData.assignedPlayerId || charData.assignedPlayerId !== user.uid) {
+        throw new Error('Apenas o jogador vinculado a este personagem pode comprar habilidades.');
+      }
+      if (purchaseSnap.exists()) {
+        throw new Error('Você já comprou esta habilidade.');
+      }
+
+      // Resolve valores autoritativos do catálogo caso o Mestre tenha editado descrição/custo
+      const catEntry = catalogSnap.exists()
+        ? (catalogSnap.data() as YellowjacketsCatalogEntry)
+        : null;
+      const targetClassId = sanitizeYjClassId(catEntry?.yjClassId || skillInput.yjClassId);
+      if (!targetClassId) {
+        throw new Error('Classe da habilidade inválida.');
+      }
+      const targetLevel = clamp(
+        Math.round(catEntry?.hiveLevel ?? skillInput.hiveLevel),
+        1,
+        5,
+      );
+      const targetSide: 'left' | 'right' =
+        (catEntry?.hiveSide || skillInput.hiveSide) === 'right' ? 'right' : 'left';
+      const resolvedCost = clamp(
+        Math.round(catEntry?.skillCost ?? skillInput.skillCost ?? 0),
+        0,
+        999,
+      );
+      const resolvedCurrency: PurchasedSkillCurrency =
+        (catEntry?.skillCurrency || skillInput.skillCurrency) === 'fame' ? 'fame' : 'money';
+      const resolvedName = (catEntry?.name || skillInput.name || 'Habilidade').trim().slice(0, 80);
+      const resolvedDesc = (
+        catEntry?.description ||
+        skillInput.description ||
+        resolvedName
+      )
+        .trim()
+        .slice(0, 360);
+
+      const charClassId = sanitizeYjClassId(charData.yjClassId);
+      if (charClassId !== targetClassId) {
+        const clsName =
+          YJ_CLASSES.find((c) => c.id === targetClassId)?.name || targetClassId;
+        throw new Error(
+          `Apenas quem possui a classe ${clsName} atribuída pelo Mestre pode comprar esta habilidade.`,
+        );
+      }
+
+      const charLevel = clamp(Math.round(charData.level ?? 1), 1, 999);
+      if (charLevel < targetLevel) {
+        throw new Error(
+          `Nível insuficiente: esta habilidade exige Nível ${targetLevel} (seu personagem está no Nível ${charLevel}).`,
+        );
+      }
+
+      const existingPicks = sanitizeYjSkillPicks(charData.yjSkillPicks);
+      if (existingPicks.some((p) => p.level === targetLevel)) {
+        throw new Error(
+          `Você já escolheu uma habilidade para o Nível ${targetLevel}. Só é permitido 1 lado por nível.`,
+        );
+      }
+
+      const currentMoney =
+        typeof charData.money === 'number' && Number.isFinite(charData.money)
+          ? Math.round(charData.money)
+          : 0;
+      const currentFame =
+        typeof charData.fame === 'number' && Number.isFinite(charData.fame)
+          ? Math.round(charData.fame)
+          : 0;
+
+      let nextMoney = currentMoney;
+      let nextFame = currentFame;
+
+      if (resolvedCost > 0) {
+        if (resolvedCurrency === 'money') {
+          if (currentMoney < resolvedCost) {
+            throw new Error(
+              `Saldo insuficiente ($${currentMoney} disponível, custa $${resolvedCost}).`,
+            );
+          }
+          nextMoney = clamp(currentMoney - resolvedCost, 0, 999999);
+        } else {
+          if (currentFame < resolvedCost) {
+            throw new Error(
+              `Fama insuficiente (★${currentFame} disponível, custa ★${resolvedCost}).`,
+            );
+          }
+          nextFame = clamp(currentFame - resolvedCost, 0, 999999);
+        }
+      }
+
+      const nextPicks: YjSkillPick[] = [
+        ...existingPicks,
+        {
+          level: targetLevel,
+          side: targetSide,
+          skillId: safeSkillId,
+          skillName: resolvedName,
+        },
+      ].sort((a, b) => a.level - b.level);
+
+      tx.update(charRef, {
+        yjSkillPicks: nextPicks,
+        money: nextMoney,
+        fame: nextFame,
+        updatedAt: serverTimestamp(),
+      });
+
+      const classMeta = YJ_CLASSES.find((c) => c.id === targetClassId);
+      const baseDoc: Omit<PartyPurchasedSkillDoc, 'createdAt'> = {
+        id: purchaseId,
+        partyId,
+        charId: safeCharId,
+        skillId: safeSkillId,
+        skillName: resolvedName,
+        description: resolvedDesc,
+        source: 'yj_hive',
+        yjClassId: targetClassId,
+        hiveLevel: targetLevel,
+        hiveSide: targetSide,
+        categoryLabel: `${classMeta?.name || 'Colmeia'} · N${targetLevel}`.slice(0, 40),
+        currency: resolvedCurrency,
+        cost: resolvedCost,
+        buyerUid: user.uid,
+      };
+      tx.set(purchaseRef, {
+        ...baseDoc,
+        createdAt: serverTimestamp(),
+      });
+      createdDoc = baseDoc;
+    });
+
+    if (!createdDoc) {
+      throw new Error('Não foi possível concluir a compra da habilidade.');
+    }
+    return createdDoc;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(
+        wrapped,
+        'Não foi possível comprar esta habilidade da Colmeia agora.',
+      );
+    }
+  }
+}
+
+export async function resetYjCharacterHivePick(
+  partyId: string,
+  charId: string,
+  levelToReset: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode resetar escolhas da Colmeia.');
+  }
+  const safeCharId = sanitizeRemoteId(charId);
+  const targetLevel = clamp(Math.round(levelToReset), 1, 5);
+  const charRef = doc(db, 'parties', partyId, 'characters', safeCharId);
+  const path = `parties/${partyId}/characters/${safeCharId}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const charSnap = await tx.get(charRef);
+      if (!charSnap.exists()) return;
+      const charData = charSnap.data() as LiveLobbyCharacter;
+      const existingPicks = sanitizeYjSkillPicks(charData.yjSkillPicks);
+      const removed = existingPicks.find((p) => p.level === targetLevel);
+      if (!removed) return;
+
+      const nextPicks = existingPicks.filter((p) => p.level !== targetLevel);
+      const purchaseId = `${safeCharId}__${sanitizeRemoteId(removed.skillId).slice(0, 80)}`;
+      const purchaseRef = doc(db, 'parties', partyId, 'purchasedSkills', purchaseId);
+      const purchaseSnap = await tx.get(purchaseRef);
+
+      let nextMoney =
+        typeof charData.money === 'number' && Number.isFinite(charData.money)
+          ? Math.round(charData.money)
+          : 0;
+      let nextFame =
+        typeof charData.fame === 'number' && Number.isFinite(charData.fame)
+          ? Math.round(charData.fame)
+          : 0;
+
+      if (purchaseSnap.exists()) {
+        const pData = purchaseSnap.data() as PartyPurchasedSkillDoc;
+        const refundAmount = clamp(Math.round(pData.cost ?? 0), 0, 999);
+        if (refundAmount > 0) {
+          if (pData.currency === 'fame') {
+            nextFame = clamp(nextFame + refundAmount, -999999, 999999);
+          } else {
+            nextMoney = clamp(nextMoney + refundAmount, -999999, 999999);
+          }
+        }
+        tx.delete(purchaseRef);
+      }
+
+      tx.update(charRef, {
+        yjSkillPicks: nextPicks,
+        money: nextMoney,
+        fame: nextFame,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível resetar a escolha deste nível.');
+    }
+  }
 }
 
 export function subscribeToPartyYjBackpacks(
