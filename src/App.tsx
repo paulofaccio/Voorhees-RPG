@@ -5483,13 +5483,16 @@ export default function App() {
     };
     const viewerYjCounts = {
       classes: yjCatalogEntries.filter((e) => e.kind === 'class').length,
-      recipes: yjCatalogEntries.filter((e) => e.kind === 'recipe').length,
-      buildings: yjCatalogEntries.filter((e) => e.kind === 'building').length,
       animals: yjCatalogEntries.filter((e) => e.kind === 'animal').length,
-      weapons: yjCatalogEntries.filter((e) => e.kind === 'weapon').length,
-      items: yjCatalogEntries.filter((e) => e.kind === 'item').length,
       mechanics: yjCatalogEntries.filter((e) => e.kind === 'mechanic').length,
       traumas: Object.values(yjTraumasByChar).filter((t) => Boolean(t?.title)).length,
+      craft: yjCatalogEntries.filter(
+        (e) =>
+          e.kind === 'item' ||
+          e.kind === 'weapon' ||
+          e.kind === 'building' ||
+          e.kind === 'recipe',
+      ).length,
     };
 
     if (viewerScreen === 'home') {
@@ -6797,13 +6800,16 @@ export default function App() {
     };
     const ownerYjCounts = {
       classes: yjCatalogEntries.filter((e) => e.kind === 'class').length,
-      recipes: yjCatalogEntries.filter((e) => e.kind === 'recipe').length,
-      buildings: yjCatalogEntries.filter((e) => e.kind === 'building').length,
       animals: yjCatalogEntries.filter((e) => e.kind === 'animal').length,
-      weapons: yjCatalogEntries.filter((e) => e.kind === 'weapon').length,
-      items: yjCatalogEntries.filter((e) => e.kind === 'item').length,
       mechanics: yjCatalogEntries.filter((e) => e.kind === 'mechanic').length,
       traumas: Object.values(yjTraumasByChar).filter((t) => Boolean(t?.title)).length,
+      craft: yjCatalogEntries.filter(
+        (e) =>
+          e.kind === 'item' ||
+          e.kind === 'weapon' ||
+          e.kind === 'building' ||
+          e.kind === 'recipe',
+      ).length,
     };
 
     return (

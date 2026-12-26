@@ -22,11 +22,15 @@ import {
   UserCheck,
   Users,
   Utensils,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
+  YELLOWJACKETS_CRAFT_FILTERS,
+  YELLOWJACKETS_CRAFT_TAB_META,
   YELLOWJACKETS_TAB_META,
   YellowjacketsCatalogKind,
+  YellowjacketsCraftKind,
   YellowjacketsRequirement,
 } from '../data/yellowjacketsDefaults';
 import {
@@ -42,6 +46,7 @@ import {
   buildYjStructure,
   clearCharacterTrauma,
   cookYjRecipe,
+  craftYjBackpackEntry,
   deleteYellowjacketsCatalogEntry,
   deleteYjBuilding,
   removeYjBackpackItem,
@@ -52,7 +57,26 @@ import {
 } from '../services/partyService';
 import { compressImageFile } from './IconLibrary';
 
-export type YellowjacketsTab = YellowjacketsCatalogKind | 'backpack';
+export type YellowjacketsTab = 'class' | 'backpack' | 'animal' | 'mechanic' | 'trauma' | 'craft';
+
+function isCraftKind(kind: YellowjacketsCatalogKind): kind is YellowjacketsCraftKind {
+  return kind === 'item' || kind === 'weapon' || kind === 'building' || kind === 'recipe';
+}
+
+function craftKindLabel(kind: YellowjacketsCatalogKind): string {
+  switch (kind) {
+    case 'item':
+      return 'Item';
+    case 'weapon':
+      return 'Arma';
+    case 'building':
+      return 'Construção';
+    case 'recipe':
+      return 'Cozinhar';
+    default:
+      return '';
+  }
+}
 
 interface YellowjacketsCatalogPanelProps {
   mode: 'home' | 'lobby';
@@ -147,12 +171,14 @@ function entryToDraft(entry: YellowjacketsCatalogEntry): YjEditorDraft {
   };
 }
 
-function tabIcon(tab: YellowjacketsTab) {
+function tabIcon(tab: YellowjacketsTab | YellowjacketsCatalogKind) {
   switch (tab) {
     case 'class':
       return Users;
     case 'backpack':
       return Backpack;
+    case 'craft':
+      return Wrench;
     case 'recipe':
       return Utensils;
     case 'building':
@@ -206,6 +232,7 @@ export function YellowjacketsCatalogPanel({
   traumasByChar = {},
 }: YellowjacketsCatalogPanelProps) {
   const [activeTab, setActiveTab] = useState<YellowjacketsTab>(initialTab);
+  const [craftFilter, setCraftFilter] = useState<'all' | YellowjacketsCraftKind>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
@@ -304,9 +331,25 @@ export function YellowjacketsCatalogPanel({
 
   const traumaCatalog = entriesByKind.trauma;
 
+  const craftEntries = useMemo(
+    () =>
+      [
+        ...entriesByKind.item,
+        ...entriesByKind.weapon,
+        ...entriesByKind.building,
+        ...entriesByKind.recipe,
+      ],
+    [entriesByKind],
+  );
+
   const visibleCatalogEntries = useMemo(() => {
     if (activeTab === 'backpack') return [];
-    const list = entriesByKind[activeTab] || [];
+    const list =
+      activeTab === 'craft'
+        ? craftFilter === 'all'
+          ? craftEntries
+          : entriesByKind[craftFilter] || []
+        : entriesByKind[activeTab] || [];
     const q = searchTerm.trim().toLowerCase();
     if (!q) return list;
     return list.filter(
@@ -316,7 +359,7 @@ export function YellowjacketsCatalogPanel({
         e.description.toLowerCase().includes(q) ||
         e.passive.toLowerCase().includes(q),
     );
-  }, [activeTab, entriesByKind, searchTerm]);
+  }, [activeTab, craftFilter, craftEntries, entriesByKind, searchTerm]);
 
   const visibleBackpackItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -329,10 +372,10 @@ export function YellowjacketsCatalogPanel({
     );
   }, [activeBackpackItems, searchTerm]);
 
-  const activeTabMeta = useMemo(
-    () => YELLOWJACKETS_TAB_META.find((t) => t.id === activeTab) || YELLOWJACKETS_TAB_META[0],
-    [activeTab],
-  );
+  const activeTabMeta = useMemo(() => {
+    if (activeTab === 'craft') return YELLOWJACKETS_CRAFT_TAB_META;
+    return YELLOWJACKETS_TAB_META.find((t) => t.id === activeTab) || YELLOWJACKETS_TAB_META[0];
+  }, [activeTab]);
 
   const builtByCatalogId = useMemo(() => {
     const map: Record<string, YjBuildingDoc> = {};
@@ -342,11 +385,11 @@ export function YellowjacketsCatalogPanel({
     return map;
   }, [buildings]);
 
-  const handleSeedTab = async (kind?: YellowjacketsCatalogKind) => {
+  const handleSeedTab = async (kinds?: YellowjacketsCatalogKind[]) => {
     if (!isGlobalAdmin || seeding) return;
     setSeeding(true);
     try {
-      const added = await seedYellowjacketsStarterCatalog(kind ? [kind] : undefined);
+      const added = await seedYellowjacketsStarterCatalog(kinds && kinds.length > 0 ? kinds : undefined);
       setFeedback({
         type: 'ok',
         text:
@@ -564,6 +607,28 @@ export function YellowjacketsCatalogPanel({
     }
   };
 
+  const handleCraftItemOrWeapon = async (entry: YellowjacketsCatalogEntry) => {
+    if (!partyId || !activeSurvivor) {
+      setFeedback({ type: 'err', text: 'Entre ou vincule um sobrevivente em mesa ativa para criar.' });
+      return;
+    }
+    setBusyKey(`craft:${entry.id}`);
+    try {
+      await craftYjBackpackEntry(partyId, activeSurvivor.id, entry, activeSurvivor.name);
+      setFeedback({
+        type: 'ok',
+        text: `${entry.outputQty || 1}x "${entry.name}" criado e guardado na mochila!`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Não foi possível criar este item.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleAssignTrauma = async (char: LiveLobbyCharacter) => {
     if (!isGlobalAdmin || !partyId) return;
     const chosenId = traumaChoiceByChar[char.id] || traumaCatalog[0]?.id;
@@ -628,17 +693,12 @@ export function YellowjacketsCatalogPanel({
     setNewReqQty(1);
   };
 
-  const showSurvivorSelector =
-    activeTab === 'backpack' ||
-    activeTab === 'recipe' ||
-    activeTab === 'building' ||
-    activeTab === 'weapon' ||
-    activeTab === 'item';
+  const showSurvivorSelector = activeTab === 'backpack' || activeTab === 'craft';
 
   return (
     <div className="space-y-4">
-      {/* 9-Tab Horizontal Bar */}
-      <div className="flex flex-wrap gap-1.5">
+      {/* 5 General Tabs + Separated Craft Area */}
+      <div className="flex flex-wrap items-center gap-1.5">
         {YELLOWJACKETS_TAB_META.map((tab) => {
           const Icon = tabIcon(tab.id);
           const isActive = activeTab === tab.id;
@@ -674,6 +734,34 @@ export function YellowjacketsCatalogPanel({
             </button>
           );
         })}
+
+        <div className="mx-1 hidden h-6 w-px bg-white/15 sm:block" aria-hidden="true" />
+
+        {/* Separated Craft Tab */}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('craft');
+            setSearchTerm('');
+          }}
+          className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition whitespace-nowrap shrink-0 ${
+            activeTab === 'craft'
+              ? 'border-amber-400 bg-amber-500/30 text-amber-50 shadow-sm'
+              : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+          }`}
+        >
+          <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{YELLOWJACKETS_CRAFT_TAB_META.label}</span>
+          <span
+            className="rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+            style={{
+              backgroundColor:
+                activeTab === 'craft' ? 'rgba(245, 158, 11, 0.35)' : 'rgba(245, 158, 11, 0.18)',
+            }}
+          >
+            {craftEntries.length}
+          </span>
+        </button>
       </div>
 
       {/* Tab Header & Action Controls */}
@@ -713,7 +801,15 @@ export function YellowjacketsCatalogPanel({
               {visibleCatalogEntries.length === 0 && !searchTerm && (
                 <button
                   type="button"
-                  onClick={() => handleSeedTab(activeTab)}
+                  onClick={() =>
+                    handleSeedTab(
+                      activeTab === 'craft'
+                        ? craftFilter === 'all'
+                          ? ['item', 'weapon', 'building', 'recipe']
+                          : [craftFilter]
+                        : [activeTab],
+                    )
+                  }
                   disabled={seeding}
                   className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
                 >
@@ -723,9 +819,17 @@ export function YellowjacketsCatalogPanel({
               )}
               <button
                 type="button"
-                onClick={() =>
-                  setEditingDraft(emptyDraft(activeTab, (entriesByKind[activeTab]?.length || 0) * 10 + 10))
-                }
+                onClick={() => {
+                  const defaultKind: YellowjacketsCatalogKind =
+                    activeTab === 'craft'
+                      ? craftFilter === 'all'
+                        ? 'item'
+                        : craftFilter
+                      : activeTab;
+                  setEditingDraft(
+                    emptyDraft(defaultKind, (entriesByKind[defaultKind]?.length || 0) * 10 + 10),
+                  );
+                }}
                 className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/60 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 whitespace-nowrap shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -735,6 +839,44 @@ export function YellowjacketsCatalogPanel({
           )}
         </div>
       </div>
+
+      {/* Craft Quick Filters (Todos, Itens, Armas, Construções, Cozinhar) */}
+      {activeTab === 'craft' && (
+        <div
+          role="group"
+          aria-label="Filtros rápidos de Craft"
+          className="flex flex-wrap items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/20 bg-black/25 p-2"
+        >
+          {YELLOWJACKETS_CRAFT_FILTERS.map((flt) => {
+            const selected = craftFilter === flt.id;
+            const fltCount =
+              flt.id === 'all' ? craftEntries.length : entriesByKind[flt.id]?.length || 0;
+            const FilterIcon =
+              flt.id === 'all'
+                ? Wrench
+                : tabIcon(flt.id);
+            return (
+              <button
+                key={flt.id}
+                type="button"
+                onClick={() => setCraftFilter(flt.id)}
+                className={`touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-2.5 py-1.5 text-xs font-bold transition whitespace-nowrap shrink-0 ${
+                  selected
+                    ? 'border-amber-400/80 bg-amber-500/25 text-amber-100'
+                    : 'border-white/10 bg-black/30 hover:bg-white/10'
+                }`}
+                style={!selected ? { color: 'var(--theme-text-muted)' } : undefined}
+              >
+                <FilterIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{flt.label}</span>
+                <span className="text-[10px] font-extrabold opacity-80 tabular-nums">
+                  ({fltCount})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {feedback && (
@@ -997,9 +1139,9 @@ export function YellowjacketsCatalogPanel({
       )}
 
       {/* ==================================================================== */}
-      {/* TAB: CONSTRUÇÕES — Built Camp Strip                                  */}
+      {/* TAB: CRAFT — Built Camp Structures Strip (when viewing Buildings)    */}
       {/* ==================================================================== */}
-      {activeTab === 'building' && partyId && (
+      {activeTab === 'craft' && (craftFilter === 'all' || craftFilter === 'building') && partyId && (
         <div className="rounded-[var(--theme-radius-sm)] border border-emerald-400/25 bg-emerald-950/15 p-3 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
@@ -1196,8 +1338,10 @@ export function YellowjacketsCatalogPanel({
               {visibleCatalogEntries.map((entry) => {
                 const hasCover = Boolean(safeHomeBgImageUrl(entry.imageUrl));
                 const reqs = entry.requirements || [];
+                const hasRequirements = reqs.length > 0;
                 const allReqsMet =
                   Boolean(partyId && activeSurvivor) &&
+                  hasRequirements &&
                   reqs.every((r) => getStockForRequirement(activeBackpackItems, r.itemName) >= r.qty);
                 const builtDoc = builtByCatalogId[entry.id];
 
@@ -1264,8 +1408,10 @@ export function YellowjacketsCatalogPanel({
                             )}
                           </div>
 
-                          {entry.subtitle && (
+                          {(entry.subtitle || activeTab === 'craft') && (
                             <p className="text-xs font-semibold text-amber-300/90 mt-0.5">
+                              {activeTab === 'craft' ? craftKindLabel(entry.kind) : ''}
+                              {activeTab === 'craft' && entry.subtitle ? ' · ' : ''}
                               {entry.subtitle}
                             </p>
                           )}
@@ -1330,25 +1476,26 @@ export function YellowjacketsCatalogPanel({
                         </div>
                       )}
 
-                      {/* Recipe / Building Requirements from Backpack */}
-                      {(entry.kind === 'recipe' || entry.kind === 'building') && (
+                      {/* Craft Requirements from Backpack (for Item, Weapon, Building, Recipe) */}
+                      {isCraftKind(entry.kind) && (
                         <div className="rounded-[var(--theme-radius-sm)] border border-white/10 bg-black/35 p-2.5 space-y-1.5">
                           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider">
                             <span className="text-amber-200">Requisitos da mochila</span>
-                            {entry.kind === 'recipe' && (
-                              <span className="text-emerald-300 tabular-nums">
-                                Rende {entry.outputQty || 1}x
-                              </span>
-                            )}
-                            {entry.kind === 'building' && builtDoc && (
+                            {entry.kind === 'building' && builtDoc ? (
                               <span className="text-emerald-300 tabular-nums">
                                 Construído: {builtDoc.builtCount}x
+                              </span>
+                            ) : (
+                              <span className="text-emerald-300 tabular-nums">
+                                Rende {entry.outputQty || 1}x
                               </span>
                             )}
                           </div>
 
                           {reqs.length === 0 ? (
-                            <p className="text-xs opacity-75">Sem custo de itens.</p>
+                            <p className="text-xs opacity-75">
+                              Sem receita configurada — item obtido por coleta ou adicione requisitos para criar.
+                            </p>
                           ) : (
                             <div className="flex flex-wrap gap-1.5">
                               {reqs.map((req, idx) => {
@@ -1380,7 +1527,7 @@ export function YellowjacketsCatalogPanel({
                       )}
                     </div>
 
-                    {/* Action Footer for Cook / Build / Send to Backpack */}
+                    {/* Craft Action Footer (Item / Weapon / Building / Recipe) */}
                     {entry.kind === 'recipe' && (
                       <button
                         type="button"
@@ -1398,9 +1545,11 @@ export function YellowjacketsCatalogPanel({
                             ? 'Cozinhando...'
                             : !partyId || !activeSurvivor
                               ? 'Vincule um sobrevivente na mesa'
-                              : !allReqsMet
-                                ? 'Itens insuficientes na mochila'
-                                : `Cozinhar (desconta da mochila)`}
+                              : !hasRequirements
+                                ? 'Defina os requisitos para cozinhar'
+                                : !allReqsMet
+                                  ? 'Itens insuficientes na mochila'
+                                  : 'Cozinhar (desconta da mochila)'}
                         </span>
                       </button>
                     )}
@@ -1422,31 +1571,64 @@ export function YellowjacketsCatalogPanel({
                             ? 'Construindo...'
                             : !partyId || !activeSurvivor
                               ? 'Vincule um sobrevivente na mesa'
-                              : !allReqsMet
-                                ? 'Recursos insuficientes na mochila'
-                                : 'Construir (desconta da mochila)'}
+                              : !hasRequirements
+                                ? 'Defina os requisitos para construir'
+                                : !allReqsMet
+                                  ? 'Recursos insuficientes na mochila'
+                                  : 'Construir (desconta da mochila)'}
                         </span>
                       </button>
                     )}
 
-                    {(entry.kind === 'weapon' || entry.kind === 'item') &&
-                      isGlobalAdmin &&
-                      partyId &&
-                      activeSurvivor && (
+                    {(entry.kind === 'item' || entry.kind === 'weapon') && (
+                      <div className="space-y-1.5">
                         <button
                           type="button"
-                          onClick={() => handleSendCatalogItemToBackpack(entry)}
-                          disabled={busyKey === `send:${entry.id}`}
-                          className="touch-btn inline-flex w-full items-center justify-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/35 px-3 py-1.5 text-xs font-bold hover:bg-white/10 whitespace-nowrap"
+                          onClick={() => handleCraftItemOrWeapon(entry)}
+                          disabled={!canCraftNow || !allReqsMet || busyKey === `craft:${entry.id}`}
+                          className={`touch-btn inline-flex w-full items-center justify-center gap-2 rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition whitespace-nowrap ${
+                            canCraftNow && allReqsMet
+                              ? 'border-amber-400/70 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                              : 'border-white/10 bg-black/30 opacity-55 cursor-not-allowed'
+                          }`}
                         >
-                          <UserCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                          {entry.kind === 'weapon' ? (
+                            <Axe className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
                           <span>
-                            {busyKey === `send:${entry.id}`
-                              ? 'Enviando...'
-                              : `Dar para ${activeSurvivor.name}`}
+                            {busyKey === `craft:${entry.id}`
+                              ? 'Criando...'
+                              : !partyId || !activeSurvivor
+                                ? 'Vincule um sobrevivente na mesa'
+                                : !hasRequirements
+                                  ? 'Sem receita configurada'
+                                  : !allReqsMet
+                                    ? 'Itens insuficientes na mochila'
+                                    : entry.kind === 'weapon'
+                                      ? 'Criar Arma (desconta da mochila)'
+                                      : 'Criar Item (desconta da mochila)'}
                           </span>
                         </button>
-                      )}
+
+                        {isGlobalAdmin && partyId && activeSurvivor && (
+                          <button
+                            type="button"
+                            onClick={() => handleSendCatalogItemToBackpack(entry)}
+                            disabled={busyKey === `send:${entry.id}`}
+                            className="touch-btn inline-flex w-full items-center justify-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/35 px-3 py-1.5 text-[11px] font-bold hover:bg-white/10 whitespace-nowrap"
+                          >
+                            <UserCheck className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                            <span>
+                              {busyKey === `send:${entry.id}`
+                                ? 'Enviando...'
+                                : `Dar direto para ${activeSurvivor.name} (Mestre)`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -1486,6 +1668,26 @@ export function YellowjacketsCatalogPanel({
             </header>
 
             <div className="overflow-y-auto p-4 space-y-3.5">
+              {isCraftKind(editingDraft.kind) && (
+                <label className="block space-y-1 text-xs">
+                  <span className="font-bold">Categoria dentro de Craft</span>
+                  <select
+                    value={editingDraft.kind}
+                    onChange={(e) =>
+                      setEditingDraft((p) =>
+                        p ? { ...p, kind: e.target.value as YellowjacketsCraftKind } : null,
+                      )
+                    }
+                    className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs font-semibold focus:border-amber-400 focus:outline-none"
+                  >
+                    <option value="item">Item</option>
+                    <option value="weapon">Arma</option>
+                    <option value="building">Construção</option>
+                    <option value="recipe">Cozinhar (Receita)</option>
+                  </select>
+                </label>
+              )}
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs">
                   <span className="font-bold">Nome *</span>
@@ -1672,8 +1874,8 @@ export function YellowjacketsCatalogPanel({
                 </label>
               </div>
 
-              {/* Requirements Editor for Recipe / Building */}
-              {(editingDraft.kind === 'recipe' || editingDraft.kind === 'building') && (
+              {/* Requirements Editor for ALL Craft Kinds (Item / Weapon / Building / Recipe) */}
+              {isCraftKind(editingDraft.kind) && (
                 <div className="rounded-[var(--theme-radius-sm)] border border-amber-400/25 bg-black/30 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-amber-200">
@@ -1861,8 +2063,7 @@ export function YellowjacketsHomeModal({
   if (!open) return null;
 
   const classCount = entries.filter((e) => e.kind === 'class').length;
-  const recipeCount = entries.filter((e) => e.kind === 'recipe').length;
-  const buildCount = entries.filter((e) => e.kind === 'building').length;
+  const craftCount = entries.filter((e) => isCraftKind(e.kind)).length;
 
   return (
     <div
@@ -1891,7 +2092,7 @@ export function YellowjacketsHomeModal({
                 RPG YELLOWJACKETS — GUIA &amp; SOBREVIVÊNCIA
               </h2>
               <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
-                {classCount} classes · {recipeCount} receitas · {buildCount} construções
+                {classCount} classes · {craftCount} receitas e criações em Craft
                 {partyName ? ` · Mesa ${partyName}` : ''}
               </p>
             </div>

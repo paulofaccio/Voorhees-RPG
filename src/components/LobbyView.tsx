@@ -2626,7 +2626,7 @@ export function LobbyView({
                     {!showUniverseContent && (
                       <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
                         {isYjParty
-                          ? 'Classes, Mochila, Cozinhar, Construções, Animais, Armas, Itens, Mecânicas e Traumas'
+                          ? 'Classes, Mochila, Animais, Mecânicas, Traumas e Craft (Itens, Armas, Construções e Cozinhar)'
                           : isScreamParty
                             ? 'Loja de Habilidades, Classes e Itens de Scream'
                             : 'Loja, Classes, Itens e Gangues'}

@@ -8,6 +8,10 @@ export type YellowjacketsCatalogKind =
   | 'mechanic'
   | 'trauma';
 
+export type YellowjacketsCraftKind = 'item' | 'weapon' | 'building' | 'recipe';
+
+export type YellowjacketsGeneralTabId = 'class' | 'backpack' | 'animal' | 'mechanic' | 'trauma';
+
 export interface YellowjacketsRequirement {
   itemName: string;
   qty: number;
@@ -30,7 +34,7 @@ export interface YellowjacketsStarterTemplate {
 }
 
 export const YELLOWJACKETS_TAB_META: {
-  id: YellowjacketsCatalogKind | 'backpack';
+  id: YellowjacketsGeneralTabId;
   label: string;
   shortLabel: string;
   description: string;
@@ -48,34 +52,10 @@ export const YELLOWJACKETS_TAB_META: {
     description: 'Recursos, alimentos e equipamentos carregados por cada sobrevivente.',
   },
   {
-    id: 'recipe',
-    label: 'Cozinhar',
-    shortLabel: 'Cozinhar',
-    description: 'Receitas que consomem ingredientes da mochila automaticamente ao preparar.',
-  },
-  {
-    id: 'building',
-    label: 'Construções',
-    shortLabel: 'Construções',
-    description: 'Cabanas, abrigos e armadilhas usando recursos da mochila.',
-  },
-  {
     id: 'animal',
     label: 'Animais',
     shortLabel: 'Animais',
     description: 'Fauna da floresta, perigos de caça e recursos obtidos.',
-  },
-  {
-    id: 'weapon',
-    label: 'Armas',
-    shortLabel: 'Armas',
-    description: 'Armas improvisadas ou encontradas no avião e na cabana.',
-  },
-  {
-    id: 'item',
-    label: 'Itens',
-    shortLabel: 'Itens',
-    description: 'Suprimentos médicos, ferramentas e materiais de coleta.',
   },
   {
     id: 'mechanic',
@@ -89,6 +69,25 @@ export const YELLOWJACKETS_TAB_META: {
     shortLabel: 'Traumas',
     description: '1 trauma ativo por jogador, atribuído exclusivamente pelo Mestre.',
   },
+];
+
+export const YELLOWJACKETS_CRAFT_TAB_META = {
+  id: 'craft' as const,
+  label: 'Craft',
+  shortLabel: 'Craft',
+  description: 'Crie itens, armas, construções e receitas gastando automaticamente os materiais da mochila.',
+};
+
+export const YELLOWJACKETS_CRAFT_FILTERS: {
+  id: 'all' | YellowjacketsCraftKind;
+  label: string;
+  singularLabel: string;
+}[] = [
+  { id: 'all', label: 'Todos', singularLabel: 'Craft' },
+  { id: 'item', label: 'Itens', singularLabel: 'Item' },
+  { id: 'weapon', label: 'Armas', singularLabel: 'Arma' },
+  { id: 'building', label: 'Construções', singularLabel: 'Construção' },
+  { id: 'recipe', label: 'Cozinhar', singularLabel: 'Receita' },
 ];
 
 export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
@@ -174,12 +173,12 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     sortOrder: 50,
   },
 
-  // Recursos / Itens iniciais (para Mochila, Cozinhar e Construções)
+  // Recursos / Itens iniciais (para Mochila e Craft)
   {
     id: 'yj_item_carne',
     kind: 'item',
     name: 'Carne Crua',
-    subtitle: 'Recurso · Caça',
+    subtitle: 'Recurso Base · Caça',
     description: 'Corte fresco obtido na caça. Precisa ser assado antes de consumir com segurança.',
     attributes: 'Tipo: Ingrediente de Cozinha',
     passive: 'Usado para preparar refeições nutritivas na fogueira.',
@@ -194,7 +193,7 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_item_ervas',
     kind: 'item',
     name: 'Ervas Silvestres',
-    subtitle: 'Recurso · Coleta',
+    subtitle: 'Recurso Base · Coleta',
     description: 'Folhas, raízes e brotos comestíveis ou medicinais colhidos perto do riacho.',
     attributes: 'Tipo: Ingrediente / Cura leve',
     passive: 'Base para chás calmantes, caldos quentes e cataplasmas.',
@@ -209,7 +208,7 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_item_madeira',
     kind: 'item',
     name: 'Madeira Firme',
-    subtitle: 'Material · Construção',
+    subtitle: 'Recurso Base · Coleta',
     description: 'Toras e galhos secos próprios para fogueira, paredes de cabana e paliçadas.',
     attributes: 'Tipo: Material Estrutural',
     passive: 'Essencial para construções do acampamento e combustível.',
@@ -224,7 +223,7 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_item_corda',
     kind: 'item',
     name: 'Corda de Nylon',
-    subtitle: 'Material · Avião / Construção',
+    subtitle: 'Recurso Base · Coleta',
     description: 'Cabos e tiras resistentes retirados da bagagem e das saídas de emergência.',
     attributes: 'Tipo: Amarração & Armadilhas',
     passive: 'Garante firmeza em cabanas, abrigos e armadilhas de caça.',
@@ -239,7 +238,7 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_item_sucata',
     kind: 'item',
     name: 'Sucata Metálica',
-    subtitle: 'Material · Destroços',
+    subtitle: 'Recurso Base · Coleta',
     description: 'Placas de alumínio, parafusos e peças do avião úteis para reforçar portas e forjar pontas.',
     attributes: 'Tipo: Metal & Ferragem',
     passive: 'Permite construir cercas reforçadas e armas improvisadas.',
@@ -254,16 +253,37 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_item_kit',
     kind: 'item',
     name: 'Atadura Improvisada',
-    subtitle: 'Médico · Sobrevivência',
-    description: 'Tecido fervido e limpo para conter cortes profundos e evitar infecções.',
+    subtitle: 'Médico · Craft de Sobrevivência',
+    description: 'Tecido amarrado e tratado com ervas para conter cortes profundos e evitar infecções.',
     attributes: 'Recupera +6 HP',
     passive: 'Estabiliza aliados em estado grave.',
     weakness: 'Uso único por aplicação.',
     imageUrl: '',
     galleryImages: [],
-    requirements: [],
+    requirements: [
+      { itemName: 'Ervas Silvestres', qty: 2 },
+      { itemName: 'Corda de Nylon', qty: 1 },
+    ],
     outputQty: 1,
     sortOrder: 60,
+  },
+  {
+    id: 'yj_item_tocha',
+    kind: 'item',
+    name: 'Tocha Improvisada',
+    subtitle: 'Iluminação · Craft de Sobrevivência',
+    description: 'Bastão firme envolvido com tiras amarradas para iluminar trilhas noturnas e afastar lobos.',
+    attributes: 'Luz & Defesa contra Frio/Escuridão',
+    passive: 'Reduz desvantagem noturna e ajuda a acender fogueiras.',
+    weakness: 'Consome rápido sob chuva forte.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [
+      { itemName: 'Madeira Firme', qty: 1 },
+      { itemName: 'Corda de Nylon', qty: 1 },
+    ],
+    outputQty: 1,
+    sortOrder: 70,
   },
 
   // Receitas (Cozinhar)
@@ -430,14 +450,17 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_weapon_rifle',
     kind: 'weapon',
     name: 'Rifle de Caça Antigo',
-    subtitle: 'Longo Alcance · Munição Rara',
-    description: 'Espingarda de ferrolho encontrada na cabana. Precisa de mira firme e cuidado com cada cartucho.',
+    subtitle: 'Longo Alcance · Restauração Pesada',
+    description: 'Espingarda de ferrolho restaurada com peças metálicas e coronha firme. Precisa de mira estável.',
     attributes: 'Dano: Alto · Alcance: Longo',
     passive: 'Ideal para abater presas grandes à distância.',
     weakness: 'O estampido ecoa pela floresta inteira.',
     imageUrl: '',
     galleryImages: [],
-    requirements: [],
+    requirements: [
+      { itemName: 'Sucata Metálica', qty: 4 },
+      { itemName: 'Madeira Firme', qty: 2 },
+    ],
     outputQty: 1,
     sortOrder: 10,
   },
@@ -446,13 +469,16 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     kind: 'weapon',
     name: 'Machadinha de Incêndio',
     subtitle: 'Corpo a Corpo & Corte',
-    description: 'Retirada da cabine do avião. Serve tanto para rachar lenha quanto para defesa próxima.',
+    description: 'Lâmina metálica encaixada e amarrada em cabo firme. Serve tanto para rachar lenha quanto para defesa próxima.',
     attributes: 'Dano: Médio/Alto · Ferramenta de Madeira',
     passive: 'Facilita coleta de Madeira Firme.',
     weakness: 'Exige proximidade perigosa em combate.',
     imageUrl: '',
     galleryImages: [],
-    requirements: [],
+    requirements: [
+      { itemName: 'Madeira Firme', qty: 2 },
+      { itemName: 'Sucata Metálica', qty: 2 },
+    ],
     outputQty: 1,
     sortOrder: 20,
   },
@@ -461,13 +487,17 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     kind: 'weapon',
     name: 'Lança Improvisada',
     subtitle: 'Alcance Curto · Artesanal',
-    description: 'Cabo longo de madeira com lâmina amarrada por tiras de nylon.',
+    description: 'Cabo longo de madeira com ponta metálica amarrada por tiras de nylon.',
     attributes: 'Dano: Médio · Mantém distância',
     passive: 'Boa contra lobos e armadilhas de estaca.',
     weakness: 'Pode quebrar em impacto crítico.',
     imageUrl: '',
     galleryImages: [],
-    requirements: [],
+    requirements: [
+      { itemName: 'Madeira Firme', qty: 2 },
+      { itemName: 'Corda de Nylon', qty: 1 },
+      { itemName: 'Sucata Metálica', qty: 1 },
+    ],
     outputQty: 1,
     sortOrder: 30,
   },
@@ -479,7 +509,7 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     name: 'Fome, Frio & Sobrevivência',
     subtitle: 'Regras de Desgaste Diário',
     description:
-      'A cada virada de dia ou tempestade, os sobreviventes perdem pontos de Fome e Sede. Alimentos preparados na aba Cozinhar e abrigos da aba Construções evitam penalidades nos testes.',
+      'A cada virada de dia ou tempestade, os sobreviventes perdem pontos de Fome e Sede. Alimentos preparados e abrigos erguidos na aba Craft evitam penalidades nos testes.',
     attributes: 'Frequência: Por cena / turno de descanso',
     passive: 'Dormir em cabana protegida reduz o desgaste pela metade.',
     weakness: 'Zerar Fome ou Sede aplica desvantagem em força e percepção.',

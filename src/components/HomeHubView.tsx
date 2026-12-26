@@ -2,7 +2,6 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Axe,
   Backpack,
   Bell,
   BookOpen,
@@ -10,14 +9,12 @@ import {
   Clock,
   Compass,
   Flame,
-  Hammer,
   Image as ImageIcon,
   ImagePlus,
   ListOrdered,
   LogIn,
   Map as MapIcon,
   MessageCircle,
-  Package,
   PawPrint,
   Pencil,
   Radio,
@@ -35,10 +32,10 @@ import {
   Type,
   User as UserIcon,
   Users,
-  Utensils,
   Vault,
   Volume2,
   VolumeX,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -120,13 +117,10 @@ interface HomeHubViewProps {
   onOpenYellowjacketsHub?: (initialTab?: YellowjacketsTab) => void;
   yellowjacketsCounts?: {
     classes: number;
-    recipes: number;
-    buildings: number;
     animals: number;
-    weapons: number;
-    items: number;
     mechanics: number;
     traumas: number;
+    craft: number;
   };
 }
 
@@ -1095,7 +1089,7 @@ export function HomeHubView({
             </section>
           )}
 
-          {/* 2.4 Yellowjackets 9-Tab Direct Hub (Home Access before entering lobby) */}
+          {/* 2.4 Yellowjackets 5 General Tabs + Separated Craft Hub */}
           {isYellowjackets && onOpenYellowjacketsHub && (
             <section
               aria-label="Abas de Yellowjackets no Início"
@@ -1112,8 +1106,8 @@ export function HomeHubView({
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
                     {isGlobalAdmin
-                      ? 'Edite classes, fotos, receitas, construções, animais, armas, itens, mecânicas com fotos e traumas antes ou dentro do lobby.'
-                      : 'Consulte classes, mochilas, receitas, construções, animais, armas, itens, mecânicas e traumas antes de entrar no lobby.'}
+                      ? 'Gerencie classes, mochilas, animais, mecânicas com fotos, traumas e a área separada de Craft antes ou dentro do lobby.'
+                      : 'Consulte classes, mochila, animais, mecânicas, traumas e crie itens, armas, construções e receitas na aba Craft.'}
                   </p>
                 </div>
               </div>
@@ -1122,11 +1116,7 @@ export function HomeHubView({
                 {[
                   { id: 'class' as YellowjacketsTab, label: `Classes (${yellowjacketsCounts?.classes ?? 0})`, icon: Users, primary: true },
                   { id: 'backpack' as YellowjacketsTab, label: 'Mochila', icon: Backpack, primary: false },
-                  { id: 'recipe' as YellowjacketsTab, label: `Cozinhar (${yellowjacketsCounts?.recipes ?? 0})`, icon: Utensils, primary: false },
-                  { id: 'building' as YellowjacketsTab, label: `Construções (${yellowjacketsCounts?.buildings ?? 0})`, icon: Hammer, primary: false },
                   { id: 'animal' as YellowjacketsTab, label: `Animais (${yellowjacketsCounts?.animals ?? 0})`, icon: PawPrint, primary: false },
-                  { id: 'weapon' as YellowjacketsTab, label: `Armas (${yellowjacketsCounts?.weapons ?? 0})`, icon: Axe, primary: false },
-                  { id: 'item' as YellowjacketsTab, label: `Itens (${yellowjacketsCounts?.items ?? 0})`, icon: Package, primary: false },
                   { id: 'mechanic' as YellowjacketsTab, label: `Mecânicas (${yellowjacketsCounts?.mechanics ?? 0})`, icon: BookOpen, primary: false },
                   { id: 'trauma' as YellowjacketsTab, label: `Traumas (${yellowjacketsCounts?.traumas ?? 0})`, icon: AlertTriangle, primary: false },
                 ].map((btn) => {
@@ -1148,6 +1138,30 @@ export function HomeHubView({
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="border-t pt-3" style={{ borderColor: 'var(--theme-divider)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenYellowjacketsHub('craft');
+                  }}
+                  className="touch-btn flex min-h-[46px] w-full items-center justify-between gap-3 rounded-[var(--theme-radius-sm)] border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-left transition hover:bg-amber-500/25"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-xs sm:text-sm font-extrabold text-amber-100">
+                        Área de Craft ({yellowjacketsCounts?.craft ?? 0})
+                      </span>
+                      <span className="block text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                        Itens · Armas · Construções · Cozinhar (desconta da mochila)
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                </button>
               </div>
             </section>
           )}

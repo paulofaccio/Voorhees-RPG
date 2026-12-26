@@ -6785,7 +6785,11 @@ export async function revokeUserAchievement(targetUid: string, achievementId: st
 // 8) Sistema Yellowjackets (Catálogo Editável, Mochilas, Cozinha, Construções e Traumas)
 // ============================================================================
 
-export type { YellowjacketsCatalogKind, YellowjacketsRequirement } from '../data/yellowjacketsDefaults';
+export type {
+  YellowjacketsCatalogKind,
+  YellowjacketsCraftKind,
+  YellowjacketsRequirement,
+} from '../data/yellowjacketsDefaults';
 
 export interface YellowjacketsCatalogEntry {
   id: string;
@@ -7278,6 +7282,9 @@ export async function cookYjRecipe(
   const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
   const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
   const reqs = sanitizeYjRequirements(recipe.requirements);
+  if (reqs.length === 0) {
+    throw new Error('Esta receita exige ingredientes configurados para cozinhar.');
+  }
   const outQty = clamp(Math.round(recipe.outputQty || 1), 1, 99);
   const foodName = recipe.name.trim().slice(0, 60);
 
@@ -7287,7 +7294,7 @@ export async function cookYjRecipe(
       const currentItems: YjBackpackItem[] = snap.exists()
         ? [...((snap.data() as YjBackpackDoc).items || [])]
         : [];
-      if (reqs.length > 0 && currentItems.length === 0) {
+      if (currentItems.length === 0) {
         throw new Error('A mochila deste sobrevivente está vazia.');
       }
       const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
@@ -7326,6 +7333,7 @@ export async function cookYjRecipe(
       error instanceof Error &&
       (error.message.includes('Falta "') ||
         error.message.includes('mochila') ||
+        error.message.includes('exige') ||
         error.message.includes('Mochila cheia'))
     ) {
       throw error;
@@ -7340,10 +7348,100 @@ export async function cookYjRecipe(
   await addPartyTimelineEntry(safePartyId, {
     category: 'event',
     title: `Cozinhou ${outQty}x ${foodName}`,
-    detail:
-      reqs.length > 0
-        ? `Consumiu: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`
-        : 'Receita preparada sem gasto de ingredientes.',
+    detail: `Consumiu: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`,
+    actorName: actorName || user.displayName || 'Sobrevivente',
+    accentColor: '#f59e0b',
+  });
+}
+
+export async function craftYjBackpackEntry(
+  partyId: string,
+  charId: string,
+  entry: YellowjacketsCatalogEntry,
+  actorName?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId) throw new Error('Selecione um sobrevivente ativo.');
+  if (entry.kind !== 'item' && entry.kind !== 'weapon') {
+    throw new Error('Tipo de criação inválido para mochila.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+  const reqs = sanitizeYjRequirements(entry.requirements);
+  if (reqs.length === 0) {
+    throw new Error('Esta criação exige materiais configurados na mochila.');
+  }
+  const outQty = clamp(Math.round(entry.outputQty || 1), 1, 99);
+  const craftName = entry.name.trim().slice(0, 60);
+  const targetCategory: YjBackpackCategory = entry.kind === 'weapon' ? 'weapon' : 'item';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      const currentItems: YjBackpackItem[] = snap.exists()
+        ? [...((snap.data() as YjBackpackDoc).items || [])]
+        : [];
+      if (currentItems.length === 0) {
+        throw new Error('A mochila deste sobrevivente está vazia.');
+      }
+      const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
+      const normName = craftName.toLowerCase();
+      const existingIdx = afterDeduction.findIndex(
+        (it) => it.name.trim().toLowerCase() === normName && it.category === targetCategory,
+      );
+      if (existingIdx >= 0) {
+        afterDeduction[existingIdx] = {
+          ...afterDeduction[existingIdx],
+          quantity: clamp(afterDeduction[existingIdx].quantity + outQty, 1, 999),
+          imageUrl: sanitizeYjImageUrl(entry.imageUrl) || afterDeduction[existingIdx].imageUrl || '',
+        };
+      } else {
+        if (afterDeduction.length >= 30) {
+          throw new Error('Mochila cheia (máximo de 30 tipos de item).');
+        }
+        afterDeduction.push({
+          id: sanitizeRemoteId(
+            `${targetCategory}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          ).slice(0, 80),
+          name: craftName,
+          quantity: outQty,
+          category: targetCategory,
+          imageUrl: sanitizeYjImageUrl(entry.imageUrl),
+          notes: (entry.passive || entry.attributes || entry.subtitle || 'Item criado via Craft')
+            .trim()
+            .slice(0, 240),
+        });
+      }
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items: sanitizeBackpackItemsList(afterDeduction),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Falta "') ||
+        error.message.includes('mochila') ||
+        error.message.includes('exige') ||
+        error.message.includes('Mochila cheia'))
+    ) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível criar este item na mochila.');
+    }
+  }
+
+  await addPartyTimelineEntry(safePartyId, {
+    category: 'event',
+    title: `Criou ${outQty}x ${craftName}`,
+    detail: `Consumiu: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`,
     actorName: actorName || user.displayName || 'Sobrevivente',
     accentColor: '#f59e0b',
   });
@@ -7385,6 +7483,9 @@ export async function buildYjStructure(
   const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
   const buildRef = doc(db, 'parties', safePartyId, 'yjBuildings', safeBuildId);
   const reqs = sanitizeYjRequirements(building.requirements);
+  if (reqs.length === 0) {
+    throw new Error('Esta construção exige recursos configurados na mochila.');
+  }
   const outQty = clamp(Math.round(building.outputQty || 1), 1, 99);
   const builderName =
     (actorName || user.displayName || user.email?.split('@')[0] || 'Sobrevivente')
@@ -7400,20 +7501,18 @@ export async function buildYjStructure(
       const currentItems: YjBackpackItem[] = backpackSnap.exists()
         ? [...((snapData(backpackSnap) as YjBackpackDoc).items || [])]
         : [];
-      if (reqs.length > 0 && currentItems.length === 0) {
+      if (currentItems.length === 0) {
         throw new Error('A mochila deste sobrevivente está vazia.');
       }
       const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
       const prevCount = buildSnap.exists() ? Number((buildSnap.data() as YjBuildingDoc).builtCount || 0) : 0;
 
-      if (reqs.length > 0 || backpackSnap.exists()) {
-        tx.set(backpackRef, {
-          charId: safeCharId,
-          partyId: safePartyId,
-          items: sanitizeBackpackItemsList(afterDeduction),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items: sanitizeBackpackItemsList(afterDeduction),
+        updatedAt: serverTimestamp(),
+      });
       tx.set(buildRef, {
         id: safeBuildId,
         partyId: safePartyId,
@@ -7430,7 +7529,9 @@ export async function buildYjStructure(
   } catch (error) {
     if (
       error instanceof Error &&
-      (error.message.includes('Falta "') || error.message.includes('mochila'))
+      (error.message.includes('Falta "') ||
+        error.message.includes('mochila') ||
+        error.message.includes('exige'))
     ) {
       throw error;
     }
@@ -7444,10 +7545,7 @@ export async function buildYjStructure(
   await addPartyTimelineEntry(safePartyId, {
     category: 'event',
     title: `Construiu: ${building.name}`,
-    detail:
-      reqs.length > 0
-        ? `Recursos usados: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`
-        : 'Estrutura erguida no acampamento.',
+    detail: `Recursos usados: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`,
     actorName: builderName,
     accentColor: '#10b981',
   });
