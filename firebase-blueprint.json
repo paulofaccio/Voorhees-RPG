@@ -48,8 +48,8 @@
         },
         "universe": {
           "type": "string",
-          "enum": ["escola", "scream"],
-          "description": "Optional RPG universe identifier ('escola' or 'scream')."
+          "enum": ["escola", "scream", "yellowjackets"],
+          "description": "Optional RPG universe identifier ('escola', 'scream', or 'yellowjackets')."
         },
         "customAccent": {
           "type": "string",
@@ -1094,6 +1094,15 @@
         "worldScreamCoverImage": { "type": "string", "maxLength": 220000 },
         "worldWitchCoverImage": { "type": "string", "maxLength": 220000 },
         "worldCidadeCoverImage": { "type": "string", "maxLength": 220000 },
+        "worldYellowjacketsCoverImage": { "type": "string", "maxLength": 220000 },
+        "yellowjacketsUnlocked": { "type": "boolean", "description": "Whether players can enter the Yellowjackets RPG universe from Pre-Lobby." },
+        "yellowjacketsBgMode": { "type": "string", "enum": ["default", "preset", "upload", "url"] },
+        "yellowjacketsPresetId": { "type": "string", "maxLength": 64 },
+        "yellowjacketsBgImage": { "type": "string", "maxLength": 380000 },
+        "yellowjacketsBgOverlay": { "type": "integer" },
+        "yellowjacketsActivePartyId": { "type": "string", "maxLength": 64 },
+        "yellowjacketsActivePartyName": { "type": "string", "maxLength": 60 },
+        "yellowjacketsActiveLobbyOpen": { "type": "boolean" },
         "updatedByName": {
           "type": "string",
           "minLength": 1,
@@ -1824,7 +1833,7 @@
       "description": "Shared campaign state per RPG universe (recap, interactive map background, and live turn order tracker).",
       "type": "object",
       "properties": {
-        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "universeId": { "type": "string", "enum": ["escola", "scream", "yellowjackets"] },
         "recapEpisode": { "type": "string", "maxLength": 32 },
         "recapTitle": { "type": "string", "maxLength": 80 },
         "recapText": { "type": "string", "maxLength": 1200 },
@@ -1849,7 +1858,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "universeId": { "type": "string", "enum": ["escola", "scream", "yellowjackets"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "category": { "type": "string", "enum": ["evidence", "note", "suspect", "location"] },
         "description": { "type": "string", "maxLength": 800 },
@@ -1867,7 +1876,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "universeId": { "type": "string", "enum": ["escola", "scream", "yellowjackets"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 60 },
         "description": { "type": "string", "maxLength": 400 },
         "x": { "type": "integer", "description": "Horizontal map position in permille (0..1000)." },
@@ -1922,7 +1931,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "universeId": { "type": "string", "enum": ["escola", "scream", "yellowjackets"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "description": { "type": "string", "maxLength": 800 },
         "kind": { "type": "string", "enum": ["main", "side"] },
@@ -1947,7 +1956,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "universeId": { "type": "string", "enum": ["escola", "scream"] },
+        "universeId": { "type": "string", "enum": ["escola", "scream", "yellowjackets"] },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
         "category": { "type": "string", "enum": ["weather", "combat", "mystery", "reward", "twist"] },
         "description": { "type": "string", "maxLength": 320 },
@@ -2048,6 +2057,79 @@
         "unlockedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "uid", "title", "description", "category", "icon", "color", "grantedByUid", "unlockedAt"]
+    },
+    "YellowjacketsCatalogEntry": {
+      "title": "YellowjacketsCatalogEntry",
+      "description": "GM-managed catalog card for Yellowjackets (classes, animals, weapons, items, recipes, buildings, mechanics, traumas).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["class", "animal", "weapon", "item", "recipe", "building", "mechanic", "trauma"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "attributes": { "type": "string", "maxLength": 240 },
+        "passive": { "type": "string", "maxLength": 360 },
+        "weakness": { "type": "string", "maxLength": 360 },
+        "imageUrl": { "type": "string", "maxLength": 380000 },
+        "galleryImages": { "type": "array", "description": "Up to 4 extra photos for mechanics tabs." },
+        "requirements": { "type": "array", "description": "Up to 6 { itemName, qty } requirements for cooking/building." },
+        "outputQty": { "type": "integer", "description": "Output quantity produced when cooking (1..99)." },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "kind", "name", "subtitle", "description", "attributes", "passive", "weakness",
+        "imageUrl", "galleryImages", "requirements", "outputQty", "sortOrder", "createdAt", "updatedAt"
+      ]
+    },
+    "YjBackpack": {
+      "title": "YjBackpack",
+      "description": "Survival backpack items per character inside a Yellowjackets party.",
+      "type": "object",
+      "properties": {
+        "charId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "items": { "type": "array", "description": "Up to 30 item stacks inside the backpack." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["charId", "partyId", "items", "updatedAt"]
+    },
+    "YjBuilding": {
+      "title": "YjBuilding",
+      "description": "Built camp structure tracked under a Yellowjackets party.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "catalogId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 380000 },
+        "builtCount": { "type": "integer" },
+        "builtByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "builtByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "partyId", "catalogId", "name", "description", "imageUrl", "builtCount", "builtByUid", "builtByName", "updatedAt"]
+    },
+    "YjTrauma": {
+      "title": "YjTrauma",
+      "description": "Single active Trauma assigned exclusively by the GM to a character (max 1 per character).",
+      "type": "object",
+      "properties": {
+        "charId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "traumaId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "effect": { "type": "string", "maxLength": 360 },
+        "imageUrl": { "type": "string", "maxLength": 380000 },
+        "assignedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["charId", "partyId", "traumaId", "title", "description", "effect", "imageUrl", "assignedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -2218,6 +2300,22 @@
     "/rpgWorlds/{universeId}/eventCards/{cardId}": {
       "schema": { "$ref": "#/entities/RpgEventCard" },
       "description": "GM custom live event cards per RPG universe."
+    },
+    "/yellowjacketsCatalog/{entryId}": {
+      "schema": { "$ref": "#/entities/YellowjacketsCatalogEntry" },
+      "description": "GM-managed catalog entries for Yellowjackets (classes, animals, weapons, items, cooking, buildings, mechanics, traumas)."
+    },
+    "/parties/{partyId}/yjBackpacks/{charId}": {
+      "schema": { "$ref": "#/entities/YjBackpack" },
+      "description": "Survival backpack items per character inside a Yellowjackets party."
+    },
+    "/parties/{partyId}/yjBuildings/{buildId}": {
+      "schema": { "$ref": "#/entities/YjBuilding" },
+      "description": "Built camp structures inside a Yellowjackets party."
+    },
+    "/parties/{partyId}/yjTraumas/{charId}": {
+      "schema": { "$ref": "#/entities/YjTrauma" },
+      "description": "Single active GM-assigned Trauma per character in a Yellowjackets party."
     }
   }
 }

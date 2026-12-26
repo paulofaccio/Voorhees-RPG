@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
+  AlertTriangle,
   ArrowLeft,
   Award,
   Bell,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Coins,
   Compass,
@@ -71,11 +74,17 @@ import {
   SkillCheckResultDoc,
   SkillCheckSpeed,
   UserPresenceProfile,
+  YellowjacketsCatalogEntry,
+  YjBackpackDoc,
+  YjBuildingDoc,
+  YjTraumaDoc,
   isCompetitionDuelMode,
   safeProfilePhotoUrl,
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
 import { ScreamCatalogPanel } from './ScreamCatalog';
+import { YellowjacketsCatalogPanel } from './YellowjacketsCatalog';
+import { GmLobbyStickyBar, GmLobbySectionKey } from './GmLobbyStickyBar';
 import {
   RPG_GANGS,
   RPG_GANGS_BY_ID,
@@ -198,6 +207,10 @@ interface LobbyViewProps {
   onOpenEventDeck?: () => void;
   onOpenTimeline?: () => void;
   onOpenVaultTrade?: () => void;
+  yjCatalogEntries?: YellowjacketsCatalogEntry[];
+  yjBackpacksByChar?: Record<string, YjBackpackDoc>;
+  yjBuildings?: YjBuildingDoc[];
+  yjTraumasByChar?: Record<string, YjTraumaDoc>;
   onExit: () => void;
 }
 
@@ -222,6 +235,7 @@ function LobbyCharacterCard({
   hideGang = false,
   assignedPlayerPhotoUrl = null,
   purchasedSkillCount = 0,
+  activeTrauma = null,
   onAdjustEconomy,
   onAssignGang,
   onClick,
@@ -232,6 +246,7 @@ function LobbyCharacterCard({
   hideGang?: boolean;
   assignedPlayerPhotoUrl?: string | null;
   purchasedSkillCount?: number;
+  activeTrauma?: YjTraumaDoc | null;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
   onAssignGang?: (gangId: RpgGangId | '') => Promise<void>;
   onClick?: () => void;
@@ -612,6 +627,16 @@ function LobbyCharacterCard({
         </div>
       )}
 
+      {activeTrauma && (
+        <div
+          className="flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-200"
+          title={activeTrauma.effect || activeTrauma.description || activeTrauma.title}
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0 text-rose-300" aria-hidden="true" />
+          <span className="truncate">Trauma: {activeTrauma.title}</span>
+        </div>
+      )}
+
       {/* Money, Fame & Gang Strip */}
       <div
         className="border-t pt-1.5 space-y-1.5"
@@ -897,6 +922,10 @@ export function LobbyView({
   onOpenEventDeck,
   onOpenTimeline,
   onOpenVaultTrade,
+  yjCatalogEntries = [],
+  yjBackpacksByChar = {},
+  yjBuildings = [],
+  yjTraumasByChar = {},
   onExit,
 }: LobbyViewProps) {
   const [scPromptDraft, setScPromptDraft] = useState(skillCheckConfig.prompt);
@@ -913,6 +942,28 @@ export function LobbyView({
   const [deletingDiceId, setDeletingDiceId] = useState<string | null>(null);
   const [confirmClearDice, setConfirmClearDice] = useState(false);
   const [clearingDice, setClearingDice] = useState(false);
+  const [gmSectionsOpen, setGmSectionsOpen] = useState<Record<GmLobbySectionKey, boolean>>({
+    characters: true,
+    checks: false,
+    tools: false,
+    universe: false,
+    players: false,
+  });
+
+  const toggleGmSection = (key: GmLobbySectionKey) => {
+    setGmSectionsOpen((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const jumpToGmSection = (key: GmLobbySectionKey) => {
+    setGmSectionsOpen((prev) => ({ ...prev, [key]: true }));
+    window.setTimeout(() => {
+      document.getElementById(`gm-section-${key}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 40);
+  };
+
   useEffect(() => {
     setScPromptDraft(skillCheckConfig.prompt);
   }, [skillCheckConfig.prompt]);
@@ -936,6 +987,19 @@ export function LobbyView({
     party.bgOverlay ?? 58,
     party.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
   );
+
+  const universeLabel =
+    party.universe === 'yellowjackets'
+      ? 'Yellowjackets'
+      : party.universe === 'scream'
+        ? 'Scream'
+        : 'Loja & Classes';
+
+  const showToolsContent = !isGlobalAdmin || gmSectionsOpen.tools;
+  const showChecksContent = !isGlobalAdmin || gmSectionsOpen.checks;
+  const showCharactersContent = !isGlobalAdmin || gmSectionsOpen.characters;
+  const showUniverseContent = !isGlobalAdmin || gmSectionsOpen.universe;
+  const showPlayersContent = !isGlobalAdmin || gmSectionsOpen.players;
 
   return (
     <div className="relative min-h-dvh px-3 sm:px-6 py-4 sm:py-8 pb-24">
@@ -1148,12 +1212,80 @@ export function LobbyView({
           </div>
         </header>
 
+        {/* Sticky Fixed GM Action Bar */}
+        {isGlobalAdmin && (
+          <GmLobbyStickyBar
+            expandedSections={gmSectionsOpen}
+            charactersCount={characters.length}
+            viewersCount={viewers.length}
+            universeLabel={universeLabel}
+            timerRunning={party.timerRunning}
+            timerSeconds={party.timerDurationSec ?? 0}
+            onJumpSection={jumpToGmSection}
+            onExpandAll={() =>
+              setGmSectionsOpen({
+                characters: true,
+                checks: true,
+                tools: true,
+                universe: true,
+                players: true,
+              })
+            }
+            onCollapseExtras={() =>
+              setGmSectionsOpen({
+                characters: true,
+                checks: false,
+                tools: false,
+                universe: false,
+                players: false,
+              })
+            }
+            onOpenSoundboard={onOpenSoundboard}
+            onInvitePlayers={onInvitePlayers}
+            onExitToEditor={onExit}
+          />
+        )}
+
         {/* Quick Campaign Tools Bar & Live Turn Strip */}
         {(onOpenClues || onOpenMap || onOpenTurnOrder || onOpenRecap || onOpenQuests || onOpenEventDeck || onOpenTimeline || onOpenVaultTrade) && (
           <section
+            id="gm-section-tools"
             aria-label="Ferramentas rápidas da campanha no lobby"
-            className="theme-card p-3 sm:p-3.5 space-y-2.5"
+            className="theme-card p-3 sm:p-3.5 space-y-2.5 scroll-mt-20"
           >
+            {isGlobalAdmin && (
+              <button
+                type="button"
+                onClick={() => toggleGmSection('tools')}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <div className="min-w-0">
+                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                    Ferramentas da Campanha
+                  </h2>
+                  {!showToolsContent && (
+                    <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                      {cluesCount} pistas · {mapPinsCount} pinos · {questsCount} missões · $ {vaultGoldBalance} no baú
+                    </p>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                  {showToolsContent ? (
+                    <>
+                      <span>Recolher</span>
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <span>Abrir</span>
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  )}
+                </span>
+              </button>
+            )}
+
+            {showToolsContent && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 {onOpenClues && (
@@ -1321,6 +1453,7 @@ export function LobbyView({
                 );
               })()}
             </div>
+            )}
           </section>
         )}
 
@@ -1354,8 +1487,47 @@ export function LobbyView({
           </div>
         )}
 
+        {/* Collapsible GM Wrapper for Timer, Históricos & Skill Checks */}
+        {isGlobalAdmin && (
+          <section
+            id="gm-section-checks"
+            aria-label="Testes, Timer e Históricos do Mestre"
+            className="theme-card p-3 sm:p-3.5 scroll-mt-20"
+          >
+            <button
+              type="button"
+              onClick={() => toggleGmSection('checks')}
+              className="flex w-full items-center justify-between gap-2 text-left"
+            >
+              <div className="min-w-0">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                  Testes, Timer &amp; Históricos
+                </h2>
+                {!showChecksContent && (
+                  <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                    {skillCheckConfig.enabled ? 'Skill Check ativo' : 'Skill Check pausado'} · {skillCheckResults.length} testes · {diceRollResults.length} rolagens
+                  </p>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                {showChecksContent ? (
+                  <>
+                    <span>Recolher</span>
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <span>Abrir</span>
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </>
+                )}
+              </span>
+            </button>
+          </section>
+        )}
+
         {/* GM Countdown Timer Presets */}
-        {isGlobalAdmin && (onStartTimer || onStopTimer) && (
+        {showChecksContent && isGlobalAdmin && (onStartTimer || onStopTimer) && (
           <section
             aria-label="Temporizador da Mesa"
             className="theme-card flex flex-wrap items-center justify-between gap-2.5 p-3.5"
@@ -1521,7 +1693,7 @@ export function LobbyView({
         )}
 
         {/* Side-by-Side Row: Skill Checks History + Dice Roll History */}
-        {(skillCheckResults.length > 0 || diceRollResults.length > 0 || !isPreview || isGlobalAdmin) && (
+        {showChecksContent && (skillCheckResults.length > 0 || diceRollResults.length > 0 || !isPreview || isGlobalAdmin) && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
             {/* Skill Check Results Feed */}
             {showSkillCheckHistory ? (
@@ -1845,7 +2017,7 @@ export function LobbyView({
         )}
 
         {/* Admin-Only Skill Check Control Panel */}
-        {isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTriggerTugDuel || onTestSkillCheck) && (() => {
+        {showChecksContent && isGlobalAdmin && (onUpdateSkillCheckConfig || onTriggerSkillCheck || onTriggerTugDuel || onTestSkillCheck) && (() => {
           const targetMap = new Map<string, string>();
           viewers.forEach((v) => {
             if (v.viewerId) targetMap.set(v.viewerId, v.displayName || 'Jogador');
@@ -2333,61 +2505,93 @@ export function LobbyView({
         })()}
 
         {/* Characters Lobby Grid (up to 12) */}
-        <section aria-label="Lista de personagens no lobby" className="space-y-3">
-          <div className="flex items-center justify-between">
+        <section
+          id="gm-section-characters"
+          aria-label="Lista de personagens no lobby"
+          className="space-y-3 scroll-mt-20"
+        >
+          <div className="flex items-center justify-between gap-2">
             <h2 className="theme-heading text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
               Personagens ({characters.length}/{MAX_LOBBY_PLAYERS})
             </h2>
-            <span className="text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
-              Atualizações e efeitos em tempo real
-            </span>
+            {isGlobalAdmin ? (
+              <button
+                type="button"
+                onClick={() => toggleGmSection('characters')}
+                className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold"
+              >
+                {showCharactersContent ? (
+                  <>
+                    <span>Recolher</span>
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <span>Abrir</span>
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            ) : (
+              <span className="text-xs" style={{ color: 'var(--theme-text-subtle)' }}>
+                Atualizações e efeitos em tempo real
+              </span>
+            )}
           </div>
 
-          {characters.length === 0 ? (
-            <div className="theme-card p-6 text-center text-sm" style={{ color: 'var(--theme-text-muted)' }}>
-              O Mestre ainda não adicionou personagens à lista do lobby.
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
-              {characters.map((char) => {
-                const assignedProf = char.assignedPlayerId
-                  ? assignedPlayerProfiles[char.assignedPlayerId]
-                  : undefined;
-                const charSkillCount = purchasedSkills.filter(
-                  (ps) => ps.charId === char.id,
-                ).length;
-                return (
-                  <LobbyCharacterCard
-                    key={char.id}
-                    char={char}
-                    isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
-                    isGlobalAdmin={isGlobalAdmin}
-                    hideGang={party.universe === 'scream'}
-                    assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
-                    purchasedSkillCount={charSkillCount}
-                    onAdjustEconomy={
-                      isGlobalAdmin && onAdjustCharacterEconomy
-                        ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
-                        : undefined
-                    }
-                    onAssignGang={
-                      party.universe !== 'scream' && isGlobalAdmin && onAssignCharacterGang
-                        ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
-                        : undefined
-                    }
-                    onClick={
-                      onInspectCharacter && !sessionClosedForPlayer
-                        ? () => onInspectCharacter(char)
-                        : undefined
-                    }
-                  />
-                );
-              })}
-            </div>
+          {showCharactersContent && (
+            characters.length === 0 ? (
+              <div className="theme-card p-6 text-center text-sm" style={{ color: 'var(--theme-text-muted)' }}>
+                O Mestre ainda não adicionou personagens à lista do lobby.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
+                {characters.map((char) => {
+                  const assignedProf = char.assignedPlayerId
+                    ? assignedPlayerProfiles[char.assignedPlayerId]
+                    : undefined;
+                  const charSkillCount = purchasedSkills.filter(
+                    (ps) => ps.charId === char.id,
+                  ).length;
+                  const charTrauma =
+                    party.universe === 'yellowjackets' ? (yjTraumasByChar[char.id] ?? null) : null;
+                  return (
+                    <LobbyCharacterCard
+                      key={char.id}
+                      char={char}
+                      isMine={Boolean(currentUserId && char.assignedPlayerId === currentUserId)}
+                      isGlobalAdmin={isGlobalAdmin}
+                      hideGang={party.universe === 'scream' || party.universe === 'yellowjackets'}
+                      assignedPlayerPhotoUrl={assignedProf?.avatarPhotoUrl ?? null}
+                      purchasedSkillCount={charSkillCount}
+                      activeTrauma={charTrauma}
+                      onAdjustEconomy={
+                        isGlobalAdmin && onAdjustCharacterEconomy
+                          ? (nextM, nextF) => onAdjustCharacterEconomy(char.id, nextM, nextF)
+                          : undefined
+                      }
+                      onAssignGang={
+                        party.universe !== 'scream' &&
+                        party.universe !== 'yellowjackets' &&
+                        isGlobalAdmin &&
+                        onAssignCharacterGang
+                          ? (nextGang) => onAssignCharacterGang(char.id, nextGang)
+                          : undefined
+                      }
+                      onClick={
+                        onInspectCharacter && !sessionClosedForPlayer
+                          ? () => onInspectCharacter(char)
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </div>
+            )
           )}
         </section>
 
-        {/* Fixed In-Lobby Skill Shop, Classes & Items (or Gangs for Escola) */}
+        {/* Fixed In-Lobby Universe Systems (Escola / Scream / Yellowjackets) */}
         {(() => {
           const assignedCharacter = currentUserId
             ? characters.find((c) => c.assignedPlayerId === currentUserId) ?? null
@@ -2396,41 +2600,99 @@ export function LobbyView({
             ? (assignedPlayerProfiles[assignedCharacter.assignedPlayerId] ?? null)
             : null;
           const isScreamParty = party.universe === 'scream';
+          const isYjParty = party.universe === 'yellowjackets';
           return (
             <section
+              id="gm-section-universe"
+              className="theme-card p-3 sm:p-4 space-y-3 scroll-mt-20"
               aria-label={
-                isScreamParty
-                  ? 'Loja de Habilidades, Classes e Itens de Scream'
-                  : 'Loja de Habilidades, Classes, Itens e Gangues'
+                isYjParty
+                  ? 'Abas de Sobrevivência de Yellowjackets'
+                  : isScreamParty
+                    ? 'Loja de Habilidades, Classes e Itens de Scream'
+                    : 'Loja de Habilidades, Classes, Itens e Gangues'
               }
             >
-              {isScreamParty ? (
-                <ScreamCatalogPanel
-                  mode="lobby"
-                  lobbyOpen={lobbyOpen}
-                  isGlobalAdmin={isGlobalAdmin}
-                  currentUserId={currentUserId}
-                  assignedCharacter={assignedCharacter}
-                  allCharacters={characters}
-                  purchasedSkills={purchasedSkills}
-                  entries={screamCatalogEntries}
-                  onPurchaseSkill={onPurchaseSkill}
-                  onRefundSkill={onRefundSkill}
-                />
-              ) : (
-                <EscolaBiblicaCatalogPanel
-                  mode="lobby"
-                  lobbyOpen={lobbyOpen}
-                  isGlobalAdmin={isGlobalAdmin}
-                  currentUserId={currentUserId}
-                  assignedCharacter={assignedCharacter}
-                  assignedPlayerProfile={assignedProfile}
-                  allCharacters={characters}
-                  purchasedSkills={purchasedSkills}
-                  onPurchaseSkill={onPurchaseSkill}
-                  onRefundSkill={onRefundSkill}
-                  onAssignCharacterGang={onAssignCharacterGang}
-                />
+              {isGlobalAdmin && (
+                <button
+                  type="button"
+                  onClick={() => toggleGmSection('universe')}
+                  className="flex w-full items-center justify-between gap-2 text-left"
+                >
+                  <div className="min-w-0">
+                    <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                      Abas do Universo · {universeLabel}
+                    </h2>
+                    {!showUniverseContent && (
+                      <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                        {isYjParty
+                          ? 'Classes, Mochila, Cozinhar, Construções, Animais, Armas, Itens, Mecânicas e Traumas'
+                          : isScreamParty
+                            ? 'Loja de Habilidades, Classes e Itens de Scream'
+                            : 'Loja, Classes, Itens e Gangues'}
+                      </p>
+                    )}
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                    {showUniverseContent ? (
+                      <>
+                        <span>Recolher</span>
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        <span>Abrir</span>
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </>
+                    )}
+                  </span>
+                </button>
+              )}
+
+              {showUniverseContent && (
+                isYjParty ? (
+                  <YellowjacketsCatalogPanel
+                    mode="lobby"
+                    partyId={party.partyId}
+                    partyName={party.partyName}
+                    lobbyOpen={lobbyOpen}
+                    isGlobalAdmin={isGlobalAdmin}
+                    currentUserId={currentUserId}
+                    assignedCharacter={assignedCharacter}
+                    allCharacters={characters}
+                    entries={yjCatalogEntries}
+                    backpacksByChar={yjBackpacksByChar}
+                    buildings={yjBuildings}
+                    traumasByChar={yjTraumasByChar}
+                  />
+                ) : isScreamParty ? (
+                  <ScreamCatalogPanel
+                    mode="lobby"
+                    lobbyOpen={lobbyOpen}
+                    isGlobalAdmin={isGlobalAdmin}
+                    currentUserId={currentUserId}
+                    assignedCharacter={assignedCharacter}
+                    allCharacters={characters}
+                    purchasedSkills={purchasedSkills}
+                    entries={screamCatalogEntries}
+                    onPurchaseSkill={onPurchaseSkill}
+                    onRefundSkill={onRefundSkill}
+                  />
+                ) : (
+                  <EscolaBiblicaCatalogPanel
+                    mode="lobby"
+                    lobbyOpen={lobbyOpen}
+                    isGlobalAdmin={isGlobalAdmin}
+                    currentUserId={currentUserId}
+                    assignedCharacter={assignedCharacter}
+                    assignedPlayerProfile={assignedProfile}
+                    allCharacters={characters}
+                    purchasedSkills={purchasedSkills}
+                    onPurchaseSkill={onPurchaseSkill}
+                    onRefundSkill={onRefundSkill}
+                    onAssignCharacterGang={onAssignCharacterGang}
+                  />
+                )
               )}
             </section>
           );
@@ -2438,10 +2700,47 @@ export function LobbyView({
 
         {/* Players Roster (2 columns compact grid) */}
         {viewers.length > 0 && (
-          <section className="theme-card p-3 sm:p-4 space-y-2.5" aria-label="Jogadores no lobby">
-            <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
-              Jogadores na mesa ({viewers.length}/{MAX_LOBBY_PLAYERS})
-            </h2>
+          <section
+            id="gm-section-players"
+            className="theme-card p-3 sm:p-4 space-y-2.5 scroll-mt-20"
+            aria-label="Jogadores no lobby"
+          >
+            {isGlobalAdmin ? (
+              <button
+                type="button"
+                onClick={() => toggleGmSection('players')}
+                className="flex w-full items-center justify-between gap-2 text-left"
+              >
+                <div className="min-w-0">
+                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                    Jogadores na mesa ({viewers.length}/{MAX_LOBBY_PLAYERS})
+                  </h2>
+                  {!showPlayersContent && (
+                    <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                      Clique para liberar dado ou remover jogadores da mesa
+                    </p>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                  {showPlayersContent ? (
+                    <>
+                      <span>Recolher</span>
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <span>Abrir</span>
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    </>
+                  )}
+                </span>
+              </button>
+            ) : (
+              <h2 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--theme-text-muted)' }}>
+                Jogadores na mesa ({viewers.length}/{MAX_LOBBY_PLAYERS})
+              </h2>
+            )}
+            {showPlayersContent && (
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
               {viewers.map((v) => {
                 const isTurn = activePlayerId === v.viewerId;
@@ -2565,6 +2864,7 @@ export function LobbyView({
                 );
               })}
             </div>
+            )}
           </section>
         )}
       </div>

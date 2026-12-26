@@ -109,7 +109,7 @@ service cloud.firestore {
         && data.characterName is string && data.characterName.size() <= 60
         && (!('level' in data) || (data.level is int && data.level >= 1 && data.level <= 999))
         && data.themeId in ['dark', 'medieval', 'gothic', 'school', 'slasher']
-        && (!('universe' in data) || (data.universe is string && data.universe in ['escola', 'scream']))
+        && (!('universe' in data) || (data.universe is string && data.universe in ['escola', 'scream', 'yellowjackets']))
         && data.customAccent is string && data.customAccent.size() <= 7 && data.customAccent.matches('^(#[0-9a-fA-F]{6})?$')
         && data.condition in ['alive', 'dead', 'stunned', 'possessed', 'celestial']
         && data.possessionLevel is int && data.possessionLevel >= 0 && data.possessionLevel <= 5
@@ -643,10 +643,51 @@ service cloud.firestore {
         && (list.size() <= 7 || isValidVoorheesSocial(list[7]));
     }
 
+    function isValidHomeScreamFields(data) {
+      return (!('screamBgMode' in data) || (data.screamBgMode is string && data.screamBgMode in ['default', 'preset', 'upload', 'url']))
+        && (!('screamPresetId' in data) || (data.screamPresetId is string && data.screamPresetId.size() <= 64))
+        && (!('screamBgImage' in data) || isValidHomeBgUrl(data.screamBgImage))
+        && (!('screamBgOverlay' in data) || (data.screamBgOverlay is int && data.screamBgOverlay >= 20 && data.screamBgOverlay <= 90))
+        && (!('screamActivePartyId' in data) || (
+          data.screamActivePartyId is string
+          && data.screamActivePartyId.size() <= 64
+          && (data.screamActivePartyId.size() == 0 || isValidId(data.screamActivePartyId))
+        ))
+        && (!('screamActivePartyName' in data) || (data.screamActivePartyName is string && data.screamActivePartyName.size() <= 60))
+        && (!('screamActiveLobbyOpen' in data) || data.screamActiveLobbyOpen is bool);
+    }
+
+    function isValidHomeYjFields(data) {
+      return (!('yellowjacketsUnlocked' in data) || data.yellowjacketsUnlocked is bool)
+        && (!('yellowjacketsBgMode' in data) || (data.yellowjacketsBgMode is string && data.yellowjacketsBgMode in ['default', 'preset', 'upload', 'url']))
+        && (!('yellowjacketsPresetId' in data) || (data.yellowjacketsPresetId is string && data.yellowjacketsPresetId.size() <= 64))
+        && (!('yellowjacketsBgImage' in data) || isValidHomeBgUrl(data.yellowjacketsBgImage))
+        && (!('yellowjacketsBgOverlay' in data) || (data.yellowjacketsBgOverlay is int && data.yellowjacketsBgOverlay >= 20 && data.yellowjacketsBgOverlay <= 90))
+        && (!('yellowjacketsActivePartyId' in data) || (
+          data.yellowjacketsActivePartyId is string
+          && data.yellowjacketsActivePartyId.size() <= 64
+          && (data.yellowjacketsActivePartyId.size() == 0 || isValidId(data.yellowjacketsActivePartyId))
+        ))
+        && (!('yellowjacketsActivePartyName' in data) || (data.yellowjacketsActivePartyName is string && data.yellowjacketsActivePartyName.size() <= 60))
+        && (!('yellowjacketsActiveLobbyOpen' in data) || data.yellowjacketsActiveLobbyOpen is bool);
+    }
+
+    function isValidHomeWorldCovers(data) {
+      return (!('worldEscolaCoverImage' in data) || isValidNotificationImage(data.worldEscolaCoverImage))
+        && (!('worldScreamCoverImage' in data) || isValidNotificationImage(data.worldScreamCoverImage))
+        && (!('worldWitchCoverImage' in data) || isValidNotificationImage(data.worldWitchCoverImage))
+        && (!('worldCidadeCoverImage' in data) || isValidNotificationImage(data.worldCidadeCoverImage))
+        && (!('worldYellowjacketsCoverImage' in data) || isValidNotificationImage(data.worldYellowjacketsCoverImage));
+    }
+
     // Validation blueprint: HomeConfig
     function isValidHomeConfig(data) {
       return data.keys().hasAll(['bgMode', 'presetId', 'bgImage', 'bgOverlay', 'updatedByName', 'updatedAt'])
-        && data.keys().hasOnly([
+        && data.keys().removeAll([
+          'yellowjacketsUnlocked', 'yellowjacketsBgMode', 'yellowjacketsPresetId', 'yellowjacketsBgImage',
+          'yellowjacketsBgOverlay', 'yellowjacketsActivePartyId', 'yellowjacketsActivePartyName',
+          'yellowjacketsActiveLobbyOpen', 'worldYellowjacketsCoverImage'
+        ]).hasOnly([
           'bgMode', 'presetId', 'bgImage', 'bgOverlay',
           'preLobbyBgMode', 'preLobbyPresetId', 'preLobbyBgImage', 'preLobbyBgOverlay',
           'preLobbyEffect', 'preLobbySlideDurationSec', 'preLobbySlideCount',
@@ -676,17 +717,6 @@ service cloud.firestore {
         ))
         && (!('activePartyName' in data) || (data.activePartyName is string && data.activePartyName.size() <= 60))
         && (!('activeLobbyOpen' in data) || data.activeLobbyOpen is bool)
-        && (!('screamBgMode' in data) || (data.screamBgMode is string && data.screamBgMode in ['default', 'preset', 'upload', 'url']))
-        && (!('screamPresetId' in data) || (data.screamPresetId is string && data.screamPresetId.size() <= 64))
-        && (!('screamBgImage' in data) || isValidHomeBgUrl(data.screamBgImage))
-        && (!('screamBgOverlay' in data) || (data.screamBgOverlay is int && data.screamBgOverlay >= 20 && data.screamBgOverlay <= 90))
-        && (!('screamActivePartyId' in data) || (
-          data.screamActivePartyId is string
-          && data.screamActivePartyId.size() <= 64
-          && (data.screamActivePartyId.size() == 0 || isValidId(data.screamActivePartyId))
-        ))
-        && (!('screamActivePartyName' in data) || (data.screamActivePartyName is string && data.screamActivePartyName.size() <= 60))
-        && (!('screamActiveLobbyOpen' in data) || data.screamActiveLobbyOpen is bool)
         && (!('activeCidadeRoomId' in data) || (
           data.activeCidadeRoomId is string
           && data.activeCidadeRoomId.size() <= 64
@@ -695,10 +725,9 @@ service cloud.firestore {
         && (!('activeCidadeOpen' in data) || data.activeCidadeOpen is bool)
         && (!('voorheesBio' in data) || (data.voorheesBio is string && data.voorheesBio.size() <= 500))
         && (!('voorheesSocials' in data) || isValidVoorheesSocialList(data.voorheesSocials))
-        && (!('worldEscolaCoverImage' in data) || isValidNotificationImage(data.worldEscolaCoverImage))
-        && (!('worldScreamCoverImage' in data) || isValidNotificationImage(data.worldScreamCoverImage))
-        && (!('worldWitchCoverImage' in data) || isValidNotificationImage(data.worldWitchCoverImage))
-        && (!('worldCidadeCoverImage' in data) || isValidNotificationImage(data.worldCidadeCoverImage))
+        && isValidHomeScreamFields(data)
+        && isValidHomeYjFields(data)
+        && isValidHomeWorldCovers(data)
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 80
         && data.updatedAt is timestamp;
     }
@@ -744,6 +773,113 @@ service cloud.firestore {
         && isValidHomeBgUrl(data.imageUrl)
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidYjRequirementItem(item) {
+      return item is map
+        && item.keys().hasAll(['itemName', 'qty'])
+        && item.keys().hasOnly(['itemName', 'qty'])
+        && item.itemName is string && item.itemName.size() >= 1 && item.itemName.size() <= 60
+        && item.qty is int && item.qty >= 1 && item.qty <= 99;
+    }
+
+    function isValidYjRequirementsList(list) {
+      return list is list
+        && list.size() <= 6
+        && (list.size() <= 0 || isValidYjRequirementItem(list[0]))
+        && (list.size() <= 1 || isValidYjRequirementItem(list[1]))
+        && (list.size() <= 2 || isValidYjRequirementItem(list[2]))
+        && (list.size() <= 3 || isValidYjRequirementItem(list[3]))
+        && (list.size() <= 4 || isValidYjRequirementItem(list[4]))
+        && (list.size() <= 5 || isValidYjRequirementItem(list[5]));
+    }
+
+    function isValidYjGalleryList(list) {
+      return list is list
+        && list.size() <= 4
+        && (list.size() <= 0 || isValidHomeBgUrl(list[0]))
+        && (list.size() <= 1 || isValidHomeBgUrl(list[1]))
+        && (list.size() <= 2 || isValidHomeBgUrl(list[2]))
+        && (list.size() <= 3 || isValidHomeBgUrl(list[3]));
+    }
+
+    // Validation blueprint: YellowjacketsCatalogEntry
+    function isValidYellowjacketsCatalogEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'kind', 'name', 'subtitle', 'description', 'attributes', 'passive', 'weakness',
+          'imageUrl', 'galleryImages', 'requirements', 'outputQty', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'kind', 'name', 'subtitle', 'description', 'attributes', 'passive', 'weakness',
+          'imageUrl', 'galleryImages', 'requirements', 'outputQty', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.kind is string && data.kind in ['class', 'animal', 'weapon', 'item', 'recipe', 'building', 'mechanic', 'trauma']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.subtitle is string && data.subtitle.size() <= 80
+        && data.description is string && data.description.size() <= 1200
+        && data.attributes is string && data.attributes.size() <= 240
+        && data.passive is string && data.passive.size() <= 360
+        && data.weakness is string && data.weakness.size() <= 360
+        && isValidHomeBgUrl(data.imageUrl)
+        && isValidYjGalleryList(data.galleryImages)
+        && isValidYjRequirementsList(data.requirements)
+        && data.outputQty is int && data.outputQty >= 1 && data.outputQty <= 99
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidYjBackpackItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'name', 'quantity', 'category', 'imageUrl', 'notes'])
+        && item.keys().hasOnly(['id', 'name', 'quantity', 'category', 'imageUrl', 'notes'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 80 && isValidId(item.id)
+        && item.name is string && item.name.size() >= 1 && item.name.size() <= 60
+        && item.quantity is int && item.quantity >= 1 && item.quantity <= 999
+        && item.category is string && item.category in ['resource', 'food', 'weapon', 'item']
+        && isValidHomeBgUrl(item.imageUrl)
+        && item.notes is string && item.notes.size() <= 240;
+    }
+
+    function isValidYjBackpack(data, partyId, charId) {
+      return data.keys().hasAll(['charId', 'partyId', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['charId', 'partyId', 'items', 'updatedAt'])
+        && data.charId is string && data.charId == charId && isValidId(data.charId)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.items is list && data.items.size() <= 30
+        && (data.items.size() == 0 || isValidYjBackpackItem(data.items[0]))
+        && (data.items.size() <= 1 || isValidYjBackpackItem(data.items[data.items.size() - 1]))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidYjBuilding(data, partyId, buildId) {
+      return data.keys().hasAll(['id', 'partyId', 'catalogId', 'name', 'description', 'imageUrl', 'builtCount', 'builtByUid', 'builtByName', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'partyId', 'catalogId', 'name', 'description', 'imageUrl', 'builtCount', 'builtByUid', 'builtByName', 'updatedAt'])
+        && data.id is string && data.id == buildId && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.catalogId is string && isValidId(data.catalogId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 400
+        && isValidHomeBgUrl(data.imageUrl)
+        && data.builtCount is int && data.builtCount >= 1 && data.builtCount <= 999
+        && data.builtByUid is string && isValidId(data.builtByUid)
+        && data.builtByName is string && data.builtByName.size() >= 1 && data.builtByName.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidYjTrauma(data, partyId, charId) {
+      return data.keys().hasAll(['charId', 'partyId', 'traumaId', 'title', 'description', 'effect', 'imageUrl', 'assignedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['charId', 'partyId', 'traumaId', 'title', 'description', 'effect', 'imageUrl', 'assignedByUid', 'updatedAt'])
+        && data.charId is string && data.charId == charId && isValidId(data.charId)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.traumaId is string && isValidId(data.traumaId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.description is string && data.description.size() <= 500
+        && data.effect is string && data.effect.size() <= 360
+        && isValidHomeBgUrl(data.imageUrl)
+        && data.assignedByUid is string && isValidId(data.assignedByUid)
         && data.updatedAt is timestamp;
     }
 
@@ -836,7 +972,7 @@ service cloud.firestore {
           'mapTitle', 'mapImageUrl', 'turnRound', 'turnActiveIndex', 'turnEntries',
           'updatedByUid', 'updatedAt'
         ])
-        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream', 'yellowjackets']
         && data.recapEpisode is string && data.recapEpisode.size() <= 32
         && data.recapTitle is string && data.recapTitle.size() <= 80
         && data.recapText is string && data.recapText.size() <= 1200
@@ -861,7 +997,7 @@ service cloud.firestore {
           'revealed', 'createdByUid', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == clueId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream', 'yellowjackets']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && data.category is string && data.category in ['evidence', 'note', 'suspect', 'location']
         && data.description is string && data.description.size() <= 800
@@ -881,7 +1017,7 @@ service cloud.firestore {
           'id', 'universeId', 'title', 'description', 'x', 'y', 'color', 'kind', 'unlocked', 'updatedAt'
         ])
         && data.id is string && data.id == pinId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream', 'yellowjackets']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 60
         && data.description is string && data.description.size() <= 400
         && data.x is int && data.x >= 0 && data.x <= 1000
@@ -906,7 +1042,7 @@ service cloud.firestore {
           'createdByUid', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == questId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream', 'yellowjackets']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && data.description is string && data.description.size() <= 800
         && data.kind is string && data.kind in ['main', 'side']
@@ -932,7 +1068,7 @@ service cloud.firestore {
           'createdByUid', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == cardId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream']
+        && data.universeId is string && data.universeId == universeId && data.universeId in ['escola', 'scream', 'yellowjackets']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
         && data.category is string && data.category in ['weather', 'combat', 'mystery', 'reward', 'twist']
         && data.description is string && data.description.size() <= 320
@@ -2059,6 +2195,129 @@ service cloud.firestore {
           && isValidId(tradeId)
           && (isPartyOwner(partyId) || isAdmin());
       }
+
+      match /yjBackpacks/{charId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && isValidYjBackpack(incoming(), partyId, charId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || (
+              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId))
+              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
+            )
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && isValidYjBackpack(incoming(), partyId, charId)
+          && incoming().charId == existing().charId
+          && incoming().partyId == existing().partyId
+          && incoming().updatedAt == request.time
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || (
+              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId))
+              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && (isPartyOwner(partyId) || isAdmin());
+      }
+
+      match /yjBuildings/{buildId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(buildId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(buildId)
+          && isValidYjBuilding(incoming(), partyId, buildId)
+          && incoming().builtByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          );
+
+        allow update: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(buildId)
+          && isValidYjBuilding(incoming(), partyId, buildId)
+          && incoming().id == existing().id
+          && incoming().partyId == existing().partyId
+          && incoming().catalogId == existing().catalogId
+          && incoming().builtByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && (
+            isPartyOwner(partyId)
+            || isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(buildId)
+          && (isPartyOwner(partyId) || isAdmin());
+      }
+
+      match /yjTraumas/{charId} {
+        allow get: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow create: if isAdmin()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && isValidYjTrauma(incoming(), partyId, charId)
+          && incoming().assignedByUid == request.auth.uid
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/parties/$(partyId));
+
+        allow update: if isAdmin()
+          && isValidId(partyId)
+          && isValidId(charId)
+          && isValidYjTrauma(incoming(), partyId, charId)
+          && incoming().charId == existing().charId
+          && incoming().partyId == existing().partyId
+          && incoming().assignedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isAdmin()
+          && isValidId(partyId)
+          && isValidId(charId);
+      }
     }
 
     match /users/{uid} {
@@ -2357,6 +2616,26 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(entryId);
     }
 
+    match /yellowjacketsCatalog/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin()
+        && isValidId(entryId)
+        && isValidYellowjacketsCatalogEntry(incoming(), entryId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(entryId)
+        && isValidYellowjacketsCatalogEntry(incoming(), entryId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
     match /npcProfiles/{npcId} {
       allow get: if isSignedIn() && isValidId(npcId);
       allow list: if isSignedIn();
@@ -2378,35 +2657,35 @@ service cloud.firestore {
     }
 
     match /rpgWorlds/{universeId} {
-      allow get: if isSignedIn() && universeId in ['escola', 'scream'];
+      allow get: if isSignedIn() && universeId in ['escola', 'scream', 'yellowjackets'];
       allow list: if isSignedIn();
 
       allow create: if isAdmin()
-        && universeId in ['escola', 'scream']
+        && universeId in ['escola', 'scream', 'yellowjackets']
         && isValidRpgWorldState(incoming(), universeId)
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time;
 
       allow update: if isAdmin()
-        && universeId in ['escola', 'scream']
+        && universeId in ['escola', 'scream', 'yellowjackets']
         && isValidRpgWorldState(incoming(), universeId)
         && incoming().universeId == existing().universeId
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedAt == request.time;
 
-      allow delete: if isAdmin() && universeId in ['escola', 'scream'];
+      allow delete: if isAdmin() && universeId in ['escola', 'scream', 'yellowjackets'];
 
       match /clues/{clueId} {
         allow get: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(clueId)
           && (isAdmin() || existing().revealed == true);
         allow list: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && (isAdmin() || existing().revealed == true);
 
         allow create: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(clueId)
           && isValidRpgClue(incoming(), universeId, clueId)
           && incoming().createdByUid == request.auth.uid
@@ -2414,7 +2693,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
 
         allow update: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(clueId)
           && isValidRpgClue(incoming(), universeId, clueId)
           && incoming().id == existing().id
@@ -2423,46 +2702,46 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(clueId);
+        allow delete: if isAdmin() && universeId in ['escola', 'scream', 'yellowjackets'] && isValidId(clueId);
       }
 
       match /mapPins/{pinId} {
         allow get: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(pinId)
           && (isAdmin() || existing().unlocked == true);
         allow list: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && (isAdmin() || existing().unlocked == true);
 
         allow create: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(pinId)
           && isValidRpgMapPin(incoming(), universeId, pinId)
           && incoming().updatedAt == request.time;
 
         allow update: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(pinId)
           && isValidRpgMapPin(incoming(), universeId, pinId)
           && incoming().id == existing().id
           && incoming().universeId == existing().universeId
           && incoming().updatedAt == request.time;
 
-        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(pinId);
+        allow delete: if isAdmin() && universeId in ['escola', 'scream', 'yellowjackets'] && isValidId(pinId);
       }
 
       match /quests/{questId} {
         allow get: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(questId)
           && (isAdmin() || existing().revealed == true);
         allow list: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && (isAdmin() || existing().revealed == true);
 
         allow create: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(questId)
           && isValidRpgQuest(incoming(), universeId, questId)
           && incoming().createdByUid == request.auth.uid
@@ -2470,7 +2749,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
 
         allow update: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(questId)
           && isValidRpgQuest(incoming(), universeId, questId)
           && incoming().id == existing().id
@@ -2479,18 +2758,18 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(questId);
+        allow delete: if isAdmin() && universeId in ['escola', 'scream', 'yellowjackets'] && isValidId(questId);
       }
 
       match /eventCards/{cardId} {
         allow get: if isSignedIn()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(cardId);
         allow list: if isSignedIn()
-          && universeId in ['escola', 'scream'];
+          && universeId in ['escola', 'scream', 'yellowjackets'];
 
         allow create: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(cardId)
           && isValidRpgEventCard(incoming(), universeId, cardId)
           && incoming().createdByUid == request.auth.uid
@@ -2498,7 +2777,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
 
         allow update: if isAdmin()
-          && universeId in ['escola', 'scream']
+          && universeId in ['escola', 'scream', 'yellowjackets']
           && isValidId(cardId)
           && isValidRpgEventCard(incoming(), universeId, cardId)
           && incoming().id == existing().id
@@ -2507,7 +2786,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time;
 
-        allow delete: if isAdmin() && universeId in ['escola', 'scream'] && isValidId(cardId);
+        allow delete: if isAdmin() && universeId in ['escola', 'scream', 'yellowjackets'] && isValidId(cardId);
       }
     }
 

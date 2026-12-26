@@ -1,17 +1,24 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  Axe,
+  Backpack,
   Bell,
   BookOpen,
   ChevronRight,
   Clock,
   Compass,
+  Flame,
+  Hammer,
   Image as ImageIcon,
   ImagePlus,
   ListOrdered,
   LogIn,
   Map as MapIcon,
   MessageCircle,
+  Package,
+  PawPrint,
   Pencil,
   Radio,
   ScrollText,
@@ -28,6 +35,7 @@ import {
   Type,
   User as UserIcon,
   Users,
+  Utensils,
   Vault,
   Volume2,
   VolumeX,
@@ -42,6 +50,7 @@ import {
 } from '../services/partyService';
 import { SoundPreferences, soundEngine } from '../utils/soundEngine';
 import { PWAInstallButton } from './PWAInstallButton';
+import type { YellowjacketsTab } from './YellowjacketsCatalog';
 
 interface HomeHubViewProps {
   userDisplayName: string | null;
@@ -108,6 +117,17 @@ interface HomeHubViewProps {
     classes: number;
     items: number;
   };
+  onOpenYellowjacketsHub?: (initialTab?: YellowjacketsTab) => void;
+  yellowjacketsCounts?: {
+    classes: number;
+    recipes: number;
+    buildings: number;
+    animals: number;
+    weapons: number;
+    items: number;
+    mechanics: number;
+    traumas: number;
+  };
 }
 
 export function HomeHubView({
@@ -170,8 +190,11 @@ export function HomeHubView({
   onBackToPreLobby,
   universe = 'escola',
   screamCounts,
+  onOpenYellowjacketsHub,
+  yellowjacketsCounts,
 }: HomeHubViewProps) {
   const isScream = universe === 'scream';
+  const isYellowjackets = universe === 'yellowjackets';
   const [codeDraft, setCodeDraft] = useState('');
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const personalizeRef = useRef<HTMLDivElement | null>(null);
@@ -273,7 +296,11 @@ export function HomeHubView({
                 className="hidden sm:inline-block text-xs font-semibold tracking-wide truncate"
                 style={{ color: 'var(--theme-text-muted)' }}
               >
-                {isScream ? 'RPG DE SCREAM' : 'ESCOLA BÍBLICA DE FÉRIAS'}
+                {isYellowjackets
+                  ? 'RPG YELLOWJACKETS'
+                  : isScream
+                    ? 'RPG DE SCREAM'
+                    : 'ESCOLA BÍBLICA DE FÉRIAS'}
               </span>
             )}
           </div>
@@ -472,7 +499,7 @@ export function HomeHubView({
       </nav>
 
       {/* Floating "Personagens" Bubble (Top-Right inside Escola Bíblica Home) */}
-      {!isScream && onOpenCharacters && (
+      {!isScream && !isYellowjackets && onOpenCharacters && (
         <button
           type="button"
           onClick={() => {
@@ -505,12 +532,17 @@ export function HomeHubView({
           {/* Hero Title */}
           <header
             className={
-              !isScream && onOpenCharacters
+              !isScream && !isYellowjackets && onOpenCharacters
                 ? 'pt-12 sm:pt-4 pb-1 text-center space-y-1'
                 : 'pt-2 pb-1 text-center space-y-1'
             }
           >
-            {isScream ? (
+            {isYellowjackets ? (
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-300">
+                <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Sobrevivência na Floresta · Yellowjackets
+              </div>
+            ) : isScream ? (
               <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.2em] text-red-400">
                 <Skull className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 Universo Slasher · Woodsboro
@@ -522,13 +554,17 @@ export function HomeHubView({
               </div>
             )}
             <h1 className="theme-heading text-3xl sm:text-5xl font-extrabold tracking-wide leading-none">
-              {isScream ? 'RPG DE SCREAM' : 'RPG - ESCOLA BÍBLICA DE FÉRIAS'}
+              {isYellowjackets
+                ? 'RPG YELLOWJACKETS'
+                : isScream
+                  ? 'RPG DE SCREAM'
+                  : 'RPG - ESCOLA BÍBLICA DE FÉRIAS'}
             </h1>
             <p
               className="text-xs sm:text-sm font-medium tracking-wider"
               style={{ color: 'var(--theme-text-muted)' }}
             >
-              {isScream ? 'Mesa separada · por Voorhees_S2' : 'por Voorhees_S2'}
+              {isYellowjackets || isScream ? 'Mesa separada · por Voorhees_S2' : 'por Voorhees_S2'}
             </p>
           </header>
 
@@ -647,7 +683,11 @@ export function HomeHubView({
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="theme-heading text-xl sm:text-2xl font-bold">
-                    {isScream ? 'Sessão de Scream' : 'Sessão de RPG'}
+                    {isYellowjackets
+                      ? 'Sessão de Yellowjackets'
+                      : isScream
+                        ? 'Sessão de Scream'
+                        : 'Sessão de RPG'}
                   </h2>
                   <span
                     className="text-xs font-semibold"
@@ -1055,8 +1095,65 @@ export function HomeHubView({
             </section>
           )}
 
+          {/* 2.4 Yellowjackets 9-Tab Direct Hub (Home Access before entering lobby) */}
+          {isYellowjackets && onOpenYellowjacketsHub && (
+            <section
+              aria-label="Abas de Yellowjackets no Início"
+              className="theme-card p-5 space-y-3.5"
+              style={{ borderColor: 'rgba(245, 158, 11, 0.45)' }}
+            >
+              <div className="flex items-start gap-3.5 min-w-0">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/45 bg-amber-500/20 text-amber-300">
+                  <Flame className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
+                    YELLOWJACKETS — SOBREVIVÊNCIA &amp; GUIAS
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
+                    {isGlobalAdmin
+                      ? 'Edite classes, fotos, receitas, construções, animais, armas, itens, mecânicas com fotos e traumas antes ou dentro do lobby.'
+                      : 'Consulte classes, mochilas, receitas, construções, animais, armas, itens, mecânicas e traumas antes de entrar no lobby.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {[
+                  { id: 'class' as YellowjacketsTab, label: `Classes (${yellowjacketsCounts?.classes ?? 0})`, icon: Users, primary: true },
+                  { id: 'backpack' as YellowjacketsTab, label: 'Mochila', icon: Backpack, primary: false },
+                  { id: 'recipe' as YellowjacketsTab, label: `Cozinhar (${yellowjacketsCounts?.recipes ?? 0})`, icon: Utensils, primary: false },
+                  { id: 'building' as YellowjacketsTab, label: `Construções (${yellowjacketsCounts?.buildings ?? 0})`, icon: Hammer, primary: false },
+                  { id: 'animal' as YellowjacketsTab, label: `Animais (${yellowjacketsCounts?.animals ?? 0})`, icon: PawPrint, primary: false },
+                  { id: 'weapon' as YellowjacketsTab, label: `Armas (${yellowjacketsCounts?.weapons ?? 0})`, icon: Axe, primary: false },
+                  { id: 'item' as YellowjacketsTab, label: `Itens (${yellowjacketsCounts?.items ?? 0})`, icon: Package, primary: false },
+                  { id: 'mechanic' as YellowjacketsTab, label: `Mecânicas (${yellowjacketsCounts?.mechanics ?? 0})`, icon: BookOpen, primary: false },
+                  { id: 'trauma' as YellowjacketsTab, label: `Traumas (${yellowjacketsCounts?.traumas ?? 0})`, icon: AlertTriangle, primary: false },
+                ].map((btn) => {
+                  const Icon = btn.icon;
+                  return (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.unlock();
+                        onOpenYellowjacketsHub(btn.id);
+                      }}
+                      className={`touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs font-bold ${
+                        btn.primary ? 'theme-btn-primary' : 'theme-btn-ghost'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{btn.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* 2.5 Universe Catalog & Shop */}
-          {onOpenSkillShop && (
+          {!isYellowjackets && onOpenSkillShop && (
             <section
               aria-label={
                 isScream

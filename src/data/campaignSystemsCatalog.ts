@@ -127,6 +127,53 @@ export const BUILTIN_EVENT_CARDS: BuiltInEventCard[] = [
       'Um arquivo de áudio ou fita revela que alguém presente mentiu sobre onde estava na noite do primeiro ataque.',
     color: '#a855f7',
   },
+
+  // YELLOWJACKETS / Sobrevivência na Mata
+  {
+    id: 'builtin_yj_nevasca',
+    universeId: 'yellowjackets',
+    title: 'Nevasca Repentina',
+    category: 'weather',
+    description:
+      'O vento gelado corta a clareira e a temperatura despenca. Fogueiras descobertas se apagam e quem não tiver abrigo sente o frio.',
+    color: '#38bdf8',
+  },
+  {
+    id: 'builtin_yj_alcateia',
+    universeId: 'yellowjackets',
+    title: 'Uivos na Mata Fechada',
+    category: 'combat',
+    description:
+      'Olhos amarelos cercam o perímetro do acampamento à noite. Os lobos testam as defesas e o estoque de carne.',
+    color: '#ef4444',
+  },
+  {
+    id: 'builtin_yj_simbolo',
+    universeId: 'yellowjackets',
+    title: 'Símbolo Entalhado na Árvore',
+    category: 'mystery',
+    description:
+      'Uma árvore antiga exibe o símbolo estranho entalhado recentemente na casca. A bússola gira sem parar perto dela.',
+    color: '#a855f7',
+  },
+  {
+    id: 'builtin_yj_caca',
+    universeId: 'yellowjackets',
+    title: 'Rastro Fresco na Neve',
+    category: 'reward',
+    description:
+      'Pegadas recentes levam até uma clareira com frutas silvestres preservadas e uma trilha clara de caça.',
+    color: '#f59e0b',
+  },
+  {
+    id: 'builtin_yj_sussurros',
+    universeId: 'yellowjackets',
+    title: 'A Floresta Escolhe',
+    category: 'twist',
+    description:
+      'O silêncio toma a mata por dez segundos exatos. Um personagem ouve seu nome vindo de dentro da cabana vazia.',
+    color: '#ec4899',
+  },
 ];
 
 export interface AchievementDefinition {

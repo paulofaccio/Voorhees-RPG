@@ -4,6 +4,7 @@ import {
   Camera,
   ChevronRight,
   Compass,
+  Flame,
   ImagePlus,
   KeyRound,
   Lock,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Skull,
   Trash2,
+  Unlock,
   User as UserIcon,
   UserPlus,
   Wand2,
@@ -36,7 +38,8 @@ export type WorldCoverField =
   | 'worldEscolaCoverImage'
   | 'worldScreamCoverImage'
   | 'worldWitchCoverImage'
-  | 'worldCidadeCoverImage';
+  | 'worldCidadeCoverImage'
+  | 'worldYellowjacketsCoverImage';
 
 interface PreLobbyViewProps {
   user: User | null;
@@ -50,6 +53,8 @@ interface PreLobbyViewProps {
   activeCidadeOpen?: boolean;
   onEnterWorld: () => void;
   onEnterScream: () => void;
+  onEnterYellowjackets?: () => void;
+  onToggleYellowjacketsLock?: () => Promise<void>;
   onOpenCidadeDorme?: (roomId?: string | null) => void;
   onUpdateWorldCover?: (field: WorldCoverField, coverDataUrl: string) => Promise<void>;
   onOpenAccount: () => void;
@@ -135,6 +140,8 @@ export function PreLobbyView({
   activeCidadeOpen = false,
   onEnterWorld,
   onEnterScream,
+  onEnterYellowjackets,
+  onToggleYellowjacketsLock,
   onOpenCidadeDorme,
   onUpdateWorldCover,
   onOpenAccount,
@@ -149,6 +156,8 @@ export function PreLobbyView({
   const [error, setError] = useState<string | null>(null);
   const [lockedNotice, setLockedNotice] = useState(false);
   const [screamLockedNotice, setScreamLockedNotice] = useState(false);
+  const [yjLockedNotice, setYjLockedNotice] = useState(false);
+  const [togglingYjLock, setTogglingYjLock] = useState(false);
 
   const [savingCoverField, setSavingCoverField] = useState<WorldCoverField | null>(null);
   const [cropPending, setCropPending] = useState<{
@@ -165,6 +174,8 @@ export function PreLobbyView({
   const screamCover = safeProfilePhotoUrl(homeConfig?.worldScreamCoverImage);
   const witchCover = safeProfilePhotoUrl(homeConfig?.worldWitchCoverImage);
   const cidadeCover = safeProfilePhotoUrl(homeConfig?.worldCidadeCoverImage);
+  const yellowjacketsCover = safeProfilePhotoUrl(homeConfig?.worldYellowjacketsCoverImage);
+  const yellowjacketsUnlocked = Boolean(homeConfig?.yellowjacketsUnlocked);
 
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -224,6 +235,11 @@ export function PreLobbyView({
   const handleScreamLockedClick = () => {
     setScreamLockedNotice(true);
     onNotify?.('O RPG de Scream está temporariamente trancado pelo Mestre.');
+  };
+
+  const handleYjLockedClick = () => {
+    setYjLockedNotice(true);
+    onNotify?.('O RPG Yellowjackets está trancado pelo Mestre. Aguarde ele liberar!');
   };
 
   const handleSelectCoverFile = async (
@@ -549,7 +565,7 @@ export function PreLobbyView({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
               {/* Unlocked World 1: RPG - Escola Bíblica de Férias */}
               <div
                 className="group relative flex flex-col justify-between gap-6 overflow-hidden rounded-2xl border border-amber-400/55 p-6 text-left shadow-2xl transition-all hover:border-amber-300 hover:-translate-y-0.5"
@@ -848,6 +864,181 @@ export function PreLobbyView({
                   <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </div>
               </div>
+
+              {/* World 4: RPG - YELLOWJACKETS (Starts locked, GM has direct Open/Lock button) */}
+              {(() => {
+                const canEnterYj = isGlobalAdmin || yellowjacketsUnlocked;
+                return (
+                  <div
+                    className={`group relative flex flex-col justify-between gap-6 overflow-hidden rounded-2xl border p-6 text-left shadow-2xl transition-all ${
+                      canEnterYj
+                        ? 'border-amber-400/55 hover:border-amber-300 hover:-translate-y-0.5'
+                        : 'border-amber-500/20 opacity-90 hover:border-amber-400/40'
+                    }`}
+                    style={{
+                      background:
+                        'linear-gradient(155deg, rgba(180, 83, 9, 0.30) 0%, rgba(16, 22, 16, 0.94) 65%)',
+                    }}
+                  >
+                    {yellowjacketsCover && (
+                      <>
+                        <img
+                          src={yellowjacketsCover}
+                          alt=""
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-500 ${
+                            canEnterYj ? 'opacity-55 group-hover:scale-105' : 'opacity-40'
+                          }`}
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/70 to-black/35"
+                        />
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      aria-disabled={!canEnterYj}
+                      aria-label={
+                        canEnterYj
+                          ? 'Entrar em RPG - Yellowjackets'
+                          : 'RPG - Yellowjackets trancado'
+                      }
+                      onClick={() => {
+                        if (canEnterYj && onEnterYellowjackets) {
+                          soundEngine.unlock();
+                          onEnterYellowjackets();
+                        } else {
+                          handleYjLockedClick();
+                        }
+                      }}
+                      className={`absolute inset-0 z-10 ${canEnterYj ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                    />
+
+                    <div className="relative z-10 pointer-events-none flex items-start justify-between gap-3">
+                      <span
+                        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl shadow-lg ${
+                          yellowjacketsUnlocked
+                            ? 'bg-amber-400 text-zinc-950'
+                            : 'border border-amber-400/35 bg-amber-950/75 text-amber-300'
+                        }`}
+                      >
+                        <Flame className="h-6 w-6" aria-hidden="true" />
+                      </span>
+                      <div className="flex flex-col items-end gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-right drop-shadow ${
+                            yellowjacketsUnlocked ? 'text-emerald-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {yellowjacketsUnlocked ? (
+                            <>
+                              <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Aberto aos jogadores</span>
+                            </>
+                          ) : (
+                            <>
+                              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>{isGlobalAdmin ? 'Trancado · Só Mestre' : 'Trancado'}</span>
+                            </>
+                          )}
+                        </span>
+
+                        {isGlobalAdmin && (
+                          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+                            {onToggleYellowjacketsLock && (
+                              <button
+                                type="button"
+                                disabled={togglingYjLock}
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  setTogglingYjLock(true);
+                                  try {
+                                    await onToggleYellowjacketsLock();
+                                  } finally {
+                                    setTogglingYjLock(false);
+                                  }
+                                }}
+                                className={`touch-btn relative z-20 flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-extrabold backdrop-blur-md transition-colors whitespace-nowrap ${
+                                  yellowjacketsUnlocked
+                                    ? 'border-rose-400/50 bg-black/75 text-rose-200 hover:bg-rose-950/80'
+                                    : 'border-emerald-400/60 bg-emerald-600/80 text-white hover:bg-emerald-500'
+                                }`}
+                              >
+                                {yellowjacketsUnlocked ? (
+                                  <>
+                                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>{togglingYjLock ? '...' : 'Trancar'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>{togglingYjLock ? '...' : 'Abrir para jogadores'}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            {onUpdateWorldCover && (
+                              <CoverEditorControls
+                                label="Yellowjackets"
+                                hasCover={Boolean(yellowjacketsCover)}
+                                busy={savingCoverField === 'worldYellowjacketsCoverImage'}
+                                onSelectFile={(e) =>
+                                  void handleSelectCoverFile(
+                                    'worldYellowjacketsCoverImage',
+                                    'RPG Yellowjackets',
+                                    '#f59e0b',
+                                    e,
+                                  )
+                                }
+                                onClearCover={() =>
+                                  void handleClearCover(
+                                    'worldYellowjacketsCoverImage',
+                                    'RPG Yellowjackets',
+                                  )
+                                }
+                              />
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="relative z-10 pointer-events-none space-y-1.5">
+                      <h2 className="theme-heading text-xl font-extrabold uppercase tracking-wide text-white drop-shadow">
+                        RPG - YELLOWJACKETS
+                      </h2>
+                      <p className="text-xs leading-relaxed text-zinc-200 drop-shadow">
+                        {!canEnterYj && yjLockedNotice
+                          ? 'O Mestre ainda está preparando a floresta de Yellowjackets. Aguarde ele abrir!'
+                          : 'Sobrevivência na floresta: classes editáveis, mochila, cozinhar, construções, animais, armas, mecânicas e traumas.'}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`relative z-10 pointer-events-none flex min-h-[48px] w-full items-center justify-between rounded-xl px-4 text-sm font-extrabold uppercase tracking-wider shadow-md whitespace-nowrap ${
+                        canEnterYj
+                          ? 'bg-amber-400 text-zinc-950 transition-colors group-hover:bg-amber-300'
+                          : 'border border-white/15 bg-black/50 text-zinc-300'
+                      }`}
+                    >
+                      <span>
+                        {yellowjacketsUnlocked
+                          ? 'Entrar em Yellowjackets'
+                          : isGlobalAdmin
+                            ? 'Entrar (Mestre)'
+                            : 'Opção Bloqueada'}
+                      </span>
+                      {canEnterYj ? (
+                        <ChevronRight className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Dedicated Cidade Dorme Card right below the RPG worlds */}

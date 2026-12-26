@@ -23,6 +23,7 @@ import {
   resetHomeConfig,
   resetPreLobbyConfig,
   resetScreamHomeConfig,
+  resetYellowjacketsHomeConfig,
   safeHomeBgImageUrl,
   updateHomeConfig,
 } from '../services/partyService';
@@ -37,7 +38,7 @@ import {
 import { compressImageFile } from './IconLibrary';
 import { WallpaperSceneArt } from './WallpaperSceneArt';
 
-export type HomeBgTarget = 'home' | 'prelobby' | 'scream';
+export type HomeBgTarget = 'home' | 'prelobby' | 'scream' | 'yellowjackets';
 
 interface HomeBackgroundModalProps {
   open: boolean;
@@ -108,25 +109,33 @@ export function HomeBackgroundModal({
         ? (config.preLobbyBgMode ?? 'default')
         : nextTarget === 'scream'
           ? (config.screamBgMode ?? 'default')
-          : config.bgMode;
+          : nextTarget === 'yellowjackets'
+            ? (config.yellowjacketsBgMode ?? 'default')
+            : config.bgMode;
     const preset =
       nextTarget === 'prelobby'
         ? (config.preLobbyPresetId ?? '')
         : nextTarget === 'scream'
           ? (config.screamPresetId ?? '')
-          : config.presetId;
+          : nextTarget === 'yellowjackets'
+            ? (config.yellowjacketsPresetId ?? '')
+            : config.presetId;
     const image =
       nextTarget === 'prelobby'
         ? (config.preLobbyBgImage ?? '')
         : nextTarget === 'scream'
           ? (config.screamBgImage ?? '')
-          : config.bgImage;
+          : nextTarget === 'yellowjackets'
+            ? (config.yellowjacketsBgImage ?? '')
+            : config.bgImage;
     const overlay =
       nextTarget === 'prelobby'
         ? (config.preLobbyBgOverlay ?? 48)
         : nextTarget === 'scream'
           ? (config.screamBgOverlay ?? 50)
-          : config.bgOverlay;
+          : nextTarget === 'yellowjackets'
+            ? (config.yellowjacketsBgOverlay ?? 50)
+            : config.bgOverlay;
     setError(null);
     setUploadProgressLabel(null);
     setBgMode(mode);
@@ -359,6 +368,15 @@ export function HomeBackgroundModal({
           updatedByName: adminDisplayName,
         });
         onNotify?.('Fundo do RPG de Scream atualizado para todos!');
+      } else if (target === 'yellowjackets') {
+        await updateHomeConfig({
+          yellowjacketsBgMode: singleMode,
+          yellowjacketsPresetId: presetId,
+          yellowjacketsBgImage: bgImage,
+          yellowjacketsBgOverlay: bgOverlay,
+          updatedByName: adminDisplayName,
+        });
+        onNotify?.('Fundo do RPG Yellowjackets atualizado para todos!');
       } else {
         await updateHomeConfig({
           bgMode: singleMode,
@@ -391,6 +409,9 @@ export function HomeBackgroundModal({
       } else if (target === 'scream') {
         await resetScreamHomeConfig(adminDisplayName);
         onNotify?.('Fundo padrão do RPG de Scream restaurado para todos!');
+      } else if (target === 'yellowjackets') {
+        await resetYellowjacketsHomeConfig(adminDisplayName);
+        onNotify?.('Fundo padrão de Yellowjackets restaurado para todos!');
       } else {
         await resetHomeConfig(adminDisplayName);
         onNotify?.('Fundo padrão restaurado para todos!');
@@ -446,14 +467,18 @@ export function HomeBackgroundModal({
                   ? 'Editar Pré-Início — Atualização Global'
                   : target === 'scream'
                     ? 'Editar RPG de Scream — Atualização Global'
-                    : 'Editar Início — Atualização Global'}
+                    : target === 'yellowjackets'
+                      ? 'Editar Yellowjackets — Atualização Global'
+                      : 'Editar Início — Atualização Global'}
               </h2>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
                 {target === 'prelobby'
                   ? 'Todos verão este fundo ao abrir o app no Pré-Início.'
                   : target === 'scream'
                     ? 'Todos verão este fundo ao entrar no universo de Scream.'
-                    : 'Todos os jogadores verão este fundo ao vivo na tela inicial.'}
+                    : target === 'yellowjackets'
+                      ? 'Todos verão este fundo ao entrar no universo Yellowjackets.'
+                      : 'Todos os jogadores verão este fundo ao vivo na tela inicial.'}
               </p>
             </div>
           </div>
@@ -476,7 +501,7 @@ export function HomeBackgroundModal({
         <div className="p-5 space-y-4">
           {/* Target screen selector */}
           <div
-            className="grid grid-cols-3 gap-1.5 rounded-2xl p-1 border"
+            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl p-1 border"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-color)',
@@ -512,7 +537,7 @@ export function HomeBackgroundModal({
                   : { color: 'var(--text-secondary)' }
               }
             >
-              Início RPG
+              Escola Bíblica
             </button>
             <button
               type="button"
@@ -528,7 +553,23 @@ export function HomeBackgroundModal({
                   : { color: 'var(--text-secondary)' }
               }
             >
-              RPG de Scream
+              Scream
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setTarget('yellowjackets');
+                syncFormForTarget('yellowjackets');
+              }}
+              className="flex min-h-[40px] items-center justify-center rounded-xl px-2 text-xs font-bold cursor-pointer"
+              style={
+                target === 'yellowjackets'
+                  ? { backgroundColor: '#d97706', color: '#ffffff' }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              Yellowjackets
             </button>
           </div>
 

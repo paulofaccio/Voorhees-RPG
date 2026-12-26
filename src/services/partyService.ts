@@ -51,10 +51,15 @@ import {
   EventCardCategory,
   TimelineCategory,
 } from '../data/campaignSystemsCatalog';
+import {
+  YELLOWJACKETS_STARTER_CATALOG,
+  YellowjacketsCatalogKind,
+  YellowjacketsRequirement,
+} from '../data/yellowjacketsDefaults';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
 export type LobbyEventKind = '' | 'damage' | 'heal' | 'shield' | 'levelup';
-export type RpgUniverse = 'escola' | 'scream';
+export type RpgUniverse = 'escola' | 'scream' | 'yellowjackets';
 
 export interface LivePartyDoc {
   partyId: string;
@@ -252,6 +257,15 @@ export interface HomeConfigDoc {
   worldScreamCoverImage?: string;
   worldWitchCoverImage?: string;
   worldCidadeCoverImage?: string;
+  worldYellowjacketsCoverImage?: string;
+  yellowjacketsUnlocked?: boolean;
+  yellowjacketsBgMode?: HomeBgMode;
+  yellowjacketsPresetId?: string;
+  yellowjacketsBgImage?: string;
+  yellowjacketsBgOverlay?: number;
+  yellowjacketsActivePartyId?: string;
+  yellowjacketsActivePartyName?: string;
+  yellowjacketsActiveLobbyOpen?: boolean;
   updatedByName: string;
   updatedAt?: Timestamp;
 }
@@ -286,6 +300,15 @@ export const DEFAULT_HOME_CONFIG: HomeConfigDoc = {
   worldScreamCoverImage: '',
   worldWitchCoverImage: '',
   worldCidadeCoverImage: '',
+  worldYellowjacketsCoverImage: '',
+  yellowjacketsUnlocked: false,
+  yellowjacketsBgMode: 'default',
+  yellowjacketsPresetId: '',
+  yellowjacketsBgImage: '',
+  yellowjacketsBgOverlay: 50,
+  yellowjacketsActivePartyId: '',
+  yellowjacketsActivePartyName: '',
+  yellowjacketsActiveLobbyOpen: true,
   updatedByName: 'Admin',
 };
 
@@ -665,7 +688,12 @@ export async function createLiveParty(
     partyName,
     user.displayName,
   );
-  const resolvedUniverse: RpgUniverse = universe === 'scream' ? 'scream' : 'escola';
+  const resolvedUniverse: RpgUniverse =
+    universe === 'yellowjackets'
+      ? 'yellowjackets'
+      : universe === 'scream'
+        ? 'scream'
+        : 'escola';
 
   try {
     await setDoc(doc(db, 'parties', partyId), {
@@ -2198,7 +2226,9 @@ export async function findMyOwnedParties(
   if (!ownerUid) return [];
   const matchesUniverse = (p: LivePartyDoc) => {
     if (!universe) return true;
-    return universe === 'scream' ? p.universe === 'scream' : p.universe !== 'scream';
+    if (universe === 'yellowjackets') return p.universe === 'yellowjackets';
+    if (universe === 'scream') return p.universe === 'scream';
+    return p.universe !== 'scream' && p.universe !== 'yellowjackets';
   };
   try {
     const snap = await getDocs(
@@ -2600,6 +2630,10 @@ export function subscribeToHomeConfig(
         data.screamBgMode && validModes.includes(data.screamBgMode)
           ? data.screamBgMode
           : 'default';
+      const yellowjacketsBgMode: HomeBgMode =
+        data.yellowjacketsBgMode && validModes.includes(data.yellowjacketsBgMode)
+          ? data.yellowjacketsBgMode
+          : 'default';
       onConfig({
         bgMode,
         presetId: typeof data.presetId === 'string' ? data.presetId.slice(0, 64) : '',
@@ -2659,6 +2693,29 @@ export function subscribeToHomeConfig(
         worldScreamCoverImage: safeNotificationImageUrl(data.worldScreamCoverImage),
         worldWitchCoverImage: safeNotificationImageUrl(data.worldWitchCoverImage),
         worldCidadeCoverImage: safeNotificationImageUrl(data.worldCidadeCoverImage),
+        worldYellowjacketsCoverImage: safeNotificationImageUrl(data.worldYellowjacketsCoverImage),
+        yellowjacketsUnlocked:
+          typeof data.yellowjacketsUnlocked === 'boolean' ? data.yellowjacketsUnlocked : false,
+        yellowjacketsBgMode,
+        yellowjacketsPresetId:
+          typeof data.yellowjacketsPresetId === 'string'
+            ? data.yellowjacketsPresetId.slice(0, 64)
+            : '',
+        yellowjacketsBgImage: safeHomeBgImageUrl(data.yellowjacketsBgImage),
+        yellowjacketsBgOverlay: clamp(data.yellowjacketsBgOverlay ?? 50, 20, 90),
+        yellowjacketsActivePartyId:
+          typeof data.yellowjacketsActivePartyId === 'string' &&
+          isValidPartyCode(data.yellowjacketsActivePartyId)
+            ? data.yellowjacketsActivePartyId
+            : '',
+        yellowjacketsActivePartyName:
+          typeof data.yellowjacketsActivePartyName === 'string'
+            ? data.yellowjacketsActivePartyName.slice(0, 60)
+            : '',
+        yellowjacketsActiveLobbyOpen:
+          typeof data.yellowjacketsActiveLobbyOpen === 'boolean'
+            ? data.yellowjacketsActiveLobbyOpen
+            : true,
         updatedByName:
           typeof data.updatedByName === 'string' && data.updatedByName.trim()
             ? data.updatedByName.slice(0, 80)
@@ -2708,6 +2765,15 @@ export async function updateHomeConfig(payload: {
   worldScreamCoverImage?: string;
   worldWitchCoverImage?: string;
   worldCidadeCoverImage?: string;
+  worldYellowjacketsCoverImage?: string;
+  yellowjacketsUnlocked?: boolean;
+  yellowjacketsBgMode?: HomeBgMode;
+  yellowjacketsPresetId?: string;
+  yellowjacketsBgImage?: string;
+  yellowjacketsBgOverlay?: number;
+  yellowjacketsActivePartyId?: string;
+  yellowjacketsActivePartyName?: string;
+  yellowjacketsActiveLobbyOpen?: boolean;
   updatedByName?: string;
 }): Promise<void> {
   const user = auth.currentUser;
@@ -2734,7 +2800,11 @@ export async function updateHomeConfig(payload: {
       payload.worldEscolaCoverImage === undefined ||
       payload.worldScreamCoverImage === undefined ||
       payload.worldWitchCoverImage === undefined ||
-      payload.worldCidadeCoverImage === undefined;
+      payload.worldCidadeCoverImage === undefined ||
+      payload.worldYellowjacketsCoverImage === undefined ||
+      payload.yellowjacketsUnlocked === undefined ||
+      payload.yellowjacketsBgMode === undefined ||
+      payload.yellowjacketsActivePartyId === undefined;
     if (needsPrev) {
       const snap = await getDoc(doc(db, 'appConfig', 'home'));
       if (snap.exists()) {
@@ -2913,6 +2983,58 @@ export async function updateHomeConfig(payload: {
       payload.worldCidadeCoverImage !== undefined
         ? safeNotificationImageUrl(payload.worldCidadeCoverImage)
         : safeNotificationImageUrl(prev?.worldCidadeCoverImage);
+    const nextWorldYellowjacketsCoverImage =
+      payload.worldYellowjacketsCoverImage !== undefined
+        ? safeNotificationImageUrl(payload.worldYellowjacketsCoverImage)
+        : safeNotificationImageUrl(prev?.worldYellowjacketsCoverImage);
+
+    const nextYjUnlocked =
+      payload.yellowjacketsUnlocked !== undefined
+        ? Boolean(payload.yellowjacketsUnlocked)
+        : typeof prev?.yellowjacketsUnlocked === 'boolean'
+          ? prev.yellowjacketsUnlocked
+          : false;
+    const nextYjBgMode: HomeBgMode =
+      payload.yellowjacketsBgMode !== undefined
+        ? payload.yellowjacketsBgMode
+        : prev?.yellowjacketsBgMode && validModes.includes(prev.yellowjacketsBgMode)
+          ? prev.yellowjacketsBgMode
+          : 'default';
+    const nextYjPresetId =
+      payload.yellowjacketsPresetId !== undefined
+        ? payload.yellowjacketsPresetId.trim().slice(0, 64)
+        : typeof prev?.yellowjacketsPresetId === 'string'
+          ? prev.yellowjacketsPresetId.slice(0, 64)
+          : '';
+    const nextYjBgImage =
+      payload.yellowjacketsBgImage !== undefined
+        ? safeHomeBgImageUrl(payload.yellowjacketsBgImage)
+        : safeHomeBgImageUrl(prev?.yellowjacketsBgImage);
+    const nextYjBgOverlay =
+      payload.yellowjacketsBgOverlay !== undefined
+        ? clamp(payload.yellowjacketsBgOverlay, 20, 90)
+        : clamp(prev?.yellowjacketsBgOverlay ?? 50, 20, 90);
+    const nextYjPartyId =
+      payload.yellowjacketsActivePartyId !== undefined
+        ? isValidPartyCode(payload.yellowjacketsActivePartyId)
+          ? payload.yellowjacketsActivePartyId
+          : ''
+        : typeof prev?.yellowjacketsActivePartyId === 'string' &&
+            isValidPartyCode(prev.yellowjacketsActivePartyId)
+          ? prev.yellowjacketsActivePartyId
+          : '';
+    const nextYjPartyName =
+      payload.yellowjacketsActivePartyName !== undefined
+        ? payload.yellowjacketsActivePartyName.trim().slice(0, 60)
+        : typeof prev?.yellowjacketsActivePartyName === 'string'
+          ? prev.yellowjacketsActivePartyName.slice(0, 60)
+          : '';
+    const nextYjLobbyOpen =
+      payload.yellowjacketsActiveLobbyOpen !== undefined
+        ? payload.yellowjacketsActiveLobbyOpen
+        : typeof prev?.yellowjacketsActiveLobbyOpen === 'boolean'
+          ? prev.yellowjacketsActiveLobbyOpen
+          : true;
 
     await setDoc(doc(db, 'appConfig', 'home'), {
       bgMode: nextBgMode,
@@ -2944,6 +3066,15 @@ export async function updateHomeConfig(payload: {
       worldScreamCoverImage: nextWorldScreamCoverImage,
       worldWitchCoverImage: nextWorldWitchCoverImage,
       worldCidadeCoverImage: nextWorldCidadeCoverImage,
+      worldYellowjacketsCoverImage: nextWorldYellowjacketsCoverImage,
+      yellowjacketsUnlocked: nextYjUnlocked,
+      yellowjacketsBgMode: nextYjBgMode,
+      yellowjacketsPresetId: nextYjPresetId,
+      yellowjacketsBgImage: nextYjBgImage,
+      yellowjacketsBgOverlay: nextYjBgOverlay,
+      yellowjacketsActivePartyId: nextYjPartyId,
+      yellowjacketsActivePartyName: nextYjPartyName,
+      yellowjacketsActiveLobbyOpen: nextYjLobbyOpen,
       updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
       updatedAt: serverTimestamp(),
     });
@@ -2979,6 +3110,14 @@ export async function publishHomeActiveParty(payload: {
 }): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) return;
+  if (payload.universe === 'yellowjackets') {
+    return updateHomeConfig({
+      yellowjacketsActivePartyId: payload.partyId,
+      yellowjacketsActivePartyName: payload.partyName,
+      yellowjacketsActiveLobbyOpen: payload.lobbyOpen,
+      updatedByName: payload.updatedByName || user.displayName || 'Admin',
+    });
+  }
   if (payload.universe === 'scream') {
     return updateHomeConfig({
       screamActivePartyId: payload.partyId,
@@ -3127,6 +3266,16 @@ export async function resetScreamHomeConfig(updatedByName?: string): Promise<voi
     screamPresetId: '',
     screamBgImage: '',
     screamBgOverlay: 50,
+    updatedByName,
+  });
+}
+
+export async function resetYellowjacketsHomeConfig(updatedByName?: string): Promise<void> {
+  return updateHomeConfig({
+    yellowjacketsBgMode: 'default',
+    yellowjacketsPresetId: '',
+    yellowjacketsBgImage: '',
+    yellowjacketsBgOverlay: 50,
     updatedByName,
   });
 }
@@ -5187,7 +5336,12 @@ export function createDefaultRpgWorldState(universeId: RpgUniverse): RpgWorldSta
     recapTitle: '',
     recapText: '',
     recapUpdatedAtMs: 0,
-    mapTitle: universeId === 'scream' ? 'Mapa de Woodsboro' : 'Mapa do Internato',
+    mapTitle:
+      universeId === 'yellowjackets'
+        ? 'Mapa do Acampamento'
+        : universeId === 'scream'
+          ? 'Mapa de Woodsboro'
+          : 'Mapa do Internato',
     mapImageUrl: '',
     turnRound: 1,
     turnActiveIndex: 0,
@@ -6625,6 +6779,770 @@ export async function revokeUserAchievement(targetUid: string, achievementId: st
   await deleteDoc(
     doc(db, 'users', sanitizeRemoteId(targetUid), 'achievements', sanitizeRemoteId(achievementId)),
   );
+}
+
+// ============================================================================
+// 8) Sistema Yellowjackets (Catálogo Editável, Mochilas, Cozinha, Construções e Traumas)
+// ============================================================================
+
+export type { YellowjacketsCatalogKind, YellowjacketsRequirement } from '../data/yellowjacketsDefaults';
+
+export interface YellowjacketsCatalogEntry {
+  id: string;
+  kind: YellowjacketsCatalogKind;
+  name: string;
+  subtitle: string;
+  description: string;
+  attributes: string;
+  passive: string;
+  weakness: string;
+  imageUrl: string;
+  galleryImages: string[];
+  requirements: YellowjacketsRequirement[];
+  outputQty: number;
+  sortOrder: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type YjBackpackCategory = 'resource' | 'food' | 'weapon' | 'item';
+
+export interface YjBackpackItem {
+  id: string;
+  name: string;
+  quantity: number;
+  category: YjBackpackCategory;
+  imageUrl: string;
+  notes: string;
+}
+
+export interface YjBackpackDoc {
+  charId: string;
+  partyId: string;
+  items: YjBackpackItem[];
+  updatedAt?: Timestamp;
+}
+
+export interface YjBuildingDoc {
+  id: string;
+  partyId: string;
+  catalogId: string;
+  name: string;
+  description: string;
+  imageUrl: string;
+  builtCount: number;
+  builtByUid: string;
+  builtByName: string;
+  updatedAt?: Timestamp;
+}
+
+export interface YjTraumaDoc {
+  charId: string;
+  partyId: string;
+  traumaId: string;
+  title: string;
+  description: string;
+  effect: string;
+  imageUrl: string;
+  assignedByUid: string;
+  updatedAt?: Timestamp;
+}
+
+const VALID_YJ_KINDS: YellowjacketsCatalogKind[] = [
+  'class',
+  'animal',
+  'weapon',
+  'item',
+  'recipe',
+  'building',
+  'mechanic',
+  'trauma',
+];
+
+const VALID_YJ_BACKPACK_CATEGORIES: YjBackpackCategory[] = ['resource', 'food', 'weapon', 'item'];
+
+function sanitizeYjImageUrl(raw: string | undefined): string {
+  const val = (raw || '').trim();
+  if (!val) return '';
+  if (val.startsWith('/src/assets/images/') && val.length <= 200) return val;
+  if (/^https:\/\/[^\s]+$/.test(val) && val.length <= 1000) return val;
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val) && val.length <= 380000) {
+    return val;
+  }
+  return '';
+}
+
+function sanitizeYjRequirements(list: YellowjacketsRequirement[] | undefined): YellowjacketsRequirement[] {
+  if (!Array.isArray(list)) return [];
+  const result: YellowjacketsRequirement[] = [];
+  for (const req of list) {
+    const itemName = (req?.itemName || '').trim().slice(0, 60);
+    if (!itemName) continue;
+    const qty = clamp(Math.round(Number(req?.qty || 1)), 1, 99);
+    result.push({ itemName, qty });
+    if (result.length >= 6) break;
+  }
+  return result;
+}
+
+function sanitizeYjGallery(list: string[] | undefined): string[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((u) => sanitizeYjImageUrl(u))
+    .filter((u) => u.length > 0)
+    .slice(0, 4);
+}
+
+export function subscribeToYellowjacketsCatalog(
+  enabled: boolean,
+  onEntries: (entries: YellowjacketsCatalogEntry[]) => void,
+  onError?: (err: unknown) => void,
+) {
+  if (!enabled) {
+    onEntries([]);
+    return () => {};
+  }
+  const path = 'yellowjacketsCatalog';
+  return onSnapshot(
+    query(collection(db, 'yellowjacketsCatalog'), limit(300)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as YellowjacketsCatalogEntry)
+        .sort((a, b) => {
+          const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+          if (orderDiff !== 0) return orderDiff;
+          return (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0);
+        });
+      onEntries(list);
+    },
+    (error) => {
+      if (onError) {
+        try {
+          handleFirestoreError(error, OperationType.LIST, path);
+        } catch (wrapped) {
+          onError(wrapped);
+        }
+      }
+    },
+  );
+}
+
+export async function upsertYellowjacketsCatalogEntry(
+  payload: Omit<YellowjacketsCatalogEntry, 'createdAt' | 'updatedAt' | 'id'> & { id?: string },
+): Promise<YellowjacketsCatalogEntry> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode editar o catálogo de Yellowjackets.');
+  }
+  const isNew = !payload.id?.trim();
+  const safeId = isNew
+    ? sanitizeRemoteId(`yj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 60)
+    : sanitizeRemoteId(payload.id!).slice(0, 80);
+  if (!safeId) throw new Error('Identificador inválido.');
+  const path = `yellowjacketsCatalog/${safeId}`;
+  const validKind: YellowjacketsCatalogKind = VALID_YJ_KINDS.includes(payload.kind)
+    ? payload.kind
+    : 'item';
+  const cleanName = (payload.name || '').trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Informe o nome do registro.');
+  }
+  const entryRef = doc(db, 'yellowjacketsCatalog', safeId);
+  let createdAtValue: Timestamp | ReturnType<typeof serverTimestamp> = serverTimestamp();
+  if (!isNew) {
+    try {
+      const existingSnap = await getDoc(entryRef);
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data() as Partial<YellowjacketsCatalogEntry>;
+        if (existingData.createdAt) {
+          createdAtValue = existingData.createdAt;
+        }
+      }
+    } catch {
+      // fall through with serverTimestamp
+    }
+  }
+
+  const baseDoc: Omit<YellowjacketsCatalogEntry, 'createdAt' | 'updatedAt'> = {
+    id: safeId,
+    kind: validKind,
+    name: cleanName,
+    subtitle: (payload.subtitle || '').trim().slice(0, 80),
+    description: (payload.description || '').trim().slice(0, 1200),
+    attributes: (payload.attributes || '').trim().slice(0, 240),
+    passive: (payload.passive || '').trim().slice(0, 360),
+    weakness: (payload.weakness || '').trim().slice(0, 360),
+    imageUrl: sanitizeYjImageUrl(payload.imageUrl),
+    galleryImages: sanitizeYjGallery(payload.galleryImages),
+    requirements: sanitizeYjRequirements(payload.requirements),
+    outputQty: clamp(Math.round(Number(payload.outputQty || 1)), 1, 99),
+    sortOrder: clamp(Math.round(Number(payload.sortOrder || 0)), 0, 10000),
+  };
+
+  try {
+    await setDoc(entryRef, {
+      ...baseDoc,
+      createdAt: createdAtValue,
+      updatedAt: serverTimestamp(),
+    });
+    return baseDoc;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível salvar no catálogo de Yellowjackets.');
+    }
+    throw error;
+  }
+}
+
+export async function deleteYellowjacketsCatalogEntry(entryId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode excluir registros de Yellowjackets.');
+  }
+  const safeId = sanitizeRemoteId(entryId).slice(0, 80);
+  if (!safeId) return;
+  const path = `yellowjacketsCatalog/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'yellowjacketsCatalog', safeId));
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível excluir este item.');
+    }
+  }
+}
+
+export async function seedYellowjacketsStarterCatalog(
+  onlyKinds?: YellowjacketsCatalogKind[],
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode carregar os modelos iniciais.');
+  }
+  const existingSnap = await getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(300)));
+  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  const kindFilter = onlyKinds && onlyKinds.length > 0 ? new Set(onlyKinds) : null;
+  const toCreate = YELLOWJACKETS_STARTER_CATALOG.filter(
+    (item) => (!kindFilter || kindFilter.has(item.kind)) && !existingIds.has(item.id),
+  );
+  if (toCreate.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const item of toCreate) {
+    const safeId = sanitizeRemoteId(item.id).slice(0, 80);
+    batch.set(doc(db, 'yellowjacketsCatalog', safeId), {
+      id: safeId,
+      kind: item.kind,
+      name: item.name.trim().slice(0, 80),
+      subtitle: item.subtitle.trim().slice(0, 80),
+      description: item.description.trim().slice(0, 1200),
+      attributes: item.attributes.trim().slice(0, 240),
+      passive: item.passive.trim().slice(0, 360),
+      weakness: item.weakness.trim().slice(0, 360),
+      imageUrl: sanitizeYjImageUrl(item.imageUrl),
+      galleryImages: sanitizeYjGallery(item.galleryImages),
+      requirements: sanitizeYjRequirements(item.requirements),
+      outputQty: clamp(Math.round(item.outputQty || 1), 1, 99),
+      sortOrder: clamp(Math.round(item.sortOrder || 0), 0, 10000),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+  return toCreate.length;
+}
+
+export function subscribeToPartyYjBackpacks(
+  partyId: string | null,
+  enabled: boolean,
+  onBackpacks: (byCharId: Record<string, YjBackpackDoc>) => void,
+) {
+  if (!partyId || !enabled) {
+    onBackpacks({});
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  return onSnapshot(
+    query(collection(db, 'parties', safePartyId, 'yjBackpacks'), limit(30)),
+    (snap) => {
+      const map: Record<string, YjBackpackDoc> = {};
+      for (const d of snap.docs) {
+        const data = d.data() as YjBackpackDoc;
+        map[d.id] = {
+          ...data,
+          charId: data.charId || d.id,
+          partyId: data.partyId || safePartyId,
+          items: Array.isArray(data.items) ? data.items : [],
+        };
+      }
+      onBackpacks(map);
+    },
+    () => onBackpacks({}),
+  );
+}
+
+function sanitizeBackpackItemsList(items: YjBackpackItem[]): YjBackpackItem[] {
+  const cleaned: YjBackpackItem[] = [];
+  for (const raw of items) {
+    const cleanName = (raw.name || '').trim().slice(0, 60);
+    const qty = Math.round(Number(raw.quantity || 0));
+    if (!cleanName || qty <= 0) continue;
+    const cat: YjBackpackCategory = VALID_YJ_BACKPACK_CATEGORIES.includes(raw.category)
+      ? raw.category
+      : 'item';
+    const safeItemId =
+      sanitizeRemoteId(raw.id || `bpi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`).slice(
+        0,
+        80,
+      ) || `bpi_${cleaned.length}`;
+    cleaned.push({
+      id: safeItemId,
+      name: cleanName,
+      quantity: clamp(qty, 1, 999),
+      category: cat,
+      imageUrl: sanitizeYjImageUrl(raw.imageUrl),
+      notes: (raw.notes || '').trim().slice(0, 240),
+    });
+    if (cleaned.length >= 30) break;
+  }
+  return cleaned;
+}
+
+export async function upsertYjBackpackItem(
+  partyId: string,
+  charId: string,
+  payload: {
+    name: string;
+    quantity: number;
+    category: YjBackpackCategory;
+    imageUrl?: string;
+    notes?: string;
+    id?: string;
+  },
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId) throw new Error('Sessão ou sobrevivente inválido.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const cleanName = (payload.name || '').trim().slice(0, 60);
+  if (!cleanName) throw new Error('Informe o nome do item.');
+  const addQty = clamp(Math.round(Number(payload.quantity || 1)), 1, 999);
+  const cat: YjBackpackCategory = VALID_YJ_BACKPACK_CATEGORIES.includes(payload.category)
+    ? payload.category
+    : 'item';
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      const currentItems: YjBackpackItem[] = snap.exists()
+        ? [...((snap.data() as YjBackpackDoc).items || [])]
+        : [];
+      const normalizedTarget = cleanName.toLowerCase();
+      const idx = currentItems.findIndex(
+        (it) =>
+          (payload.id && it.id === payload.id) ||
+          it.name.trim().toLowerCase() === normalizedTarget,
+      );
+      if (idx >= 0) {
+        const existing = currentItems[idx];
+        currentItems[idx] = {
+          ...existing,
+          name: cleanName,
+          quantity: clamp(existing.quantity + addQty, 1, 999),
+          category: cat,
+          imageUrl: sanitizeYjImageUrl(payload.imageUrl) || existing.imageUrl || '',
+          notes: (payload.notes ?? existing.notes ?? '').trim().slice(0, 240),
+        };
+      } else {
+        if (currentItems.length >= 30) {
+          throw new Error('Mochila cheia (máximo de 30 tipos de item).');
+        }
+        currentItems.push({
+          id: sanitizeRemoteId(`bpi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 80),
+          name: cleanName,
+          quantity: addQty,
+          category: cat,
+          imageUrl: sanitizeYjImageUrl(payload.imageUrl),
+          notes: (payload.notes || '').trim().slice(0, 240),
+        });
+      }
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items: sanitizeBackpackItemsList(currentItems),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Mochila cheia')) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível atualizar a mochila.');
+    }
+  }
+}
+
+export async function adjustYjBackpackItemQty(
+  partyId: string,
+  charId: string,
+  itemId: string,
+  delta: number,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId || !itemId) return;
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      if (!snap.exists()) return;
+      const items = [...((snap.data() as YjBackpackDoc).items || [])];
+      const next: YjBackpackItem[] = [];
+      for (const it of items) {
+        if (it.id === itemId) {
+          const newQty = it.quantity + Math.round(delta);
+          if (newQty > 0) {
+            next.push({ ...it, quantity: clamp(newQty, 1, 999) });
+          }
+        } else {
+          next.push(it);
+        }
+      }
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items: sanitizeBackpackItemsList(next),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível ajustar a quantidade.');
+    }
+  }
+}
+
+export async function removeYjBackpackItem(
+  partyId: string,
+  charId: string,
+  itemId: string,
+): Promise<void> {
+  return adjustYjBackpackItemQty(partyId, charId, itemId, -9999);
+}
+
+function deductRequirementsFromItems(
+  currentItems: YjBackpackItem[],
+  requirements: YellowjacketsRequirement[],
+): YjBackpackItem[] {
+  const working = currentItems.map((it) => ({ ...it }));
+  for (const req of requirements) {
+    const targetName = req.itemName.trim().toLowerCase();
+    let remaining = Math.max(1, Math.round(req.qty));
+    for (const item of working) {
+      if (item.name.trim().toLowerCase() === targetName && item.quantity > 0) {
+        const take = Math.min(item.quantity, remaining);
+        item.quantity -= take;
+        remaining -= take;
+        if (remaining <= 0) break;
+      }
+    }
+    if (remaining > 0) {
+      throw new Error(`Falta "${req.itemName}" na mochila (${req.qty}x necessários).`);
+    }
+  }
+  return working.filter((it) => it.quantity > 0);
+}
+
+export async function cookYjRecipe(
+  partyId: string,
+  charId: string,
+  recipe: YellowjacketsCatalogEntry,
+  actorName?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId) throw new Error('Selecione um sobrevivente ativo.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const path = `parties/${safePartyId}/yjBackpacks/${safeCharId}`;
+  const reqs = sanitizeYjRequirements(recipe.requirements);
+  const outQty = clamp(Math.round(recipe.outputQty || 1), 1, 99);
+  const foodName = recipe.name.trim().slice(0, 60);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(backpackRef);
+      const currentItems: YjBackpackItem[] = snap.exists()
+        ? [...((snap.data() as YjBackpackDoc).items || [])]
+        : [];
+      if (reqs.length > 0 && currentItems.length === 0) {
+        throw new Error('A mochila deste sobrevivente está vazia.');
+      }
+      const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
+      const normFood = foodName.toLowerCase();
+      const existingFoodIdx = afterDeduction.findIndex(
+        (it) => it.name.trim().toLowerCase() === normFood && it.category === 'food',
+      );
+      if (existingFoodIdx >= 0) {
+        afterDeduction[existingFoodIdx] = {
+          ...afterDeduction[existingFoodIdx],
+          quantity: clamp(afterDeduction[existingFoodIdx].quantity + outQty, 1, 999),
+          imageUrl: sanitizeYjImageUrl(recipe.imageUrl) || afterDeduction[existingFoodIdx].imageUrl || '',
+        };
+      } else {
+        if (afterDeduction.length >= 30) {
+          throw new Error('Mochila cheia (máximo de 30 tipos de item).');
+        }
+        afterDeduction.push({
+          id: sanitizeRemoteId(`food_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`).slice(0, 80),
+          name: foodName,
+          quantity: outQty,
+          category: 'food',
+          imageUrl: sanitizeYjImageUrl(recipe.imageUrl),
+          notes: (recipe.passive || recipe.subtitle || 'Refeição preparada').trim().slice(0, 240),
+        });
+      }
+      tx.set(backpackRef, {
+        charId: safeCharId,
+        partyId: safePartyId,
+        items: sanitizeBackpackItemsList(afterDeduction),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Falta "') ||
+        error.message.includes('mochila') ||
+        error.message.includes('Mochila cheia'))
+    ) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível preparar esta receita.');
+    }
+  }
+
+  await addPartyTimelineEntry(safePartyId, {
+    category: 'event',
+    title: `Cozinhou ${outQty}x ${foodName}`,
+    detail:
+      reqs.length > 0
+        ? `Consumiu: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`
+        : 'Receita preparada sem gasto de ingredientes.',
+    actorName: actorName || user.displayName || 'Sobrevivente',
+    accentColor: '#f59e0b',
+  });
+}
+
+export function subscribeToPartyYjBuildings(
+  partyId: string | null,
+  enabled: boolean,
+  onBuildings: (list: YjBuildingDoc[]) => void,
+) {
+  if (!partyId || !enabled) {
+    onBuildings([]);
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  return onSnapshot(
+    query(collection(db, 'parties', safePartyId, 'yjBuildings'), limit(40)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as YjBuildingDoc)
+        .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+      onBuildings(list);
+    },
+    () => onBuildings([]),
+  );
+}
+
+export async function buildYjStructure(
+  partyId: string,
+  charId: string,
+  building: YellowjacketsCatalogEntry,
+  actorName?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !charId) throw new Error('Selecione um sobrevivente ativo.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeBuildId = sanitizeRemoteId(building.id).slice(0, 80);
+  const backpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeCharId);
+  const buildRef = doc(db, 'parties', safePartyId, 'yjBuildings', safeBuildId);
+  const reqs = sanitizeYjRequirements(building.requirements);
+  const outQty = clamp(Math.round(building.outputQty || 1), 1, 99);
+  const builderName =
+    (actorName || user.displayName || user.email?.split('@')[0] || 'Sobrevivente')
+      .trim()
+      .slice(0, 80) || 'Sobrevivente';
+  const path = `parties/${safePartyId}/yjBuildings/${safeBuildId}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const backpackSnap = await tx.get(backpackRef);
+      const buildSnap = await tx.get(buildRef);
+
+      const currentItems: YjBackpackItem[] = backpackSnap.exists()
+        ? [...((snapData(backpackSnap) as YjBackpackDoc).items || [])]
+        : [];
+      if (reqs.length > 0 && currentItems.length === 0) {
+        throw new Error('A mochila deste sobrevivente está vazia.');
+      }
+      const afterDeduction = deductRequirementsFromItems(currentItems, reqs);
+      const prevCount = buildSnap.exists() ? Number((buildSnap.data() as YjBuildingDoc).builtCount || 0) : 0;
+
+      if (reqs.length > 0 || backpackSnap.exists()) {
+        tx.set(backpackRef, {
+          charId: safeCharId,
+          partyId: safePartyId,
+          items: sanitizeBackpackItemsList(afterDeduction),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      tx.set(buildRef, {
+        id: safeBuildId,
+        partyId: safePartyId,
+        catalogId: safeBuildId,
+        name: building.name.trim().slice(0, 80),
+        description: (building.description || building.passive || '').trim().slice(0, 400),
+        imageUrl: sanitizeYjImageUrl(building.imageUrl),
+        builtCount: clamp(prevCount + outQty, 1, 999),
+        builtByUid: user.uid,
+        builtByName: builderName,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Falta "') || error.message.includes('mochila'))
+    ) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível concluir esta construção.');
+    }
+  }
+
+  await addPartyTimelineEntry(safePartyId, {
+    category: 'event',
+    title: `Construiu: ${building.name}`,
+    detail:
+      reqs.length > 0
+        ? `Recursos usados: ${reqs.map((r) => `${r.qty}x ${r.itemName}`).join(', ')}`
+        : 'Estrutura erguida no acampamento.',
+    actorName: builderName,
+    accentColor: '#10b981',
+  });
+}
+
+function snapData(snap: { data: () => unknown }) {
+  return snap.data();
+}
+
+export async function deleteYjBuilding(partyId: string, buildId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode remover construções do acampamento.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeBuildId = sanitizeRemoteId(buildId);
+  await deleteDoc(doc(db, 'parties', safePartyId, 'yjBuildings', safeBuildId));
+}
+
+export function subscribeToPartyYjTraumas(
+  partyId: string | null,
+  enabled: boolean,
+  onTraumas: (byCharId: Record<string, YjTraumaDoc>) => void,
+) {
+  if (!partyId || !enabled) {
+    onTraumas({});
+    return () => {};
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  return onSnapshot(
+    query(collection(db, 'parties', safePartyId, 'yjTraumas'), limit(30)),
+    (snap) => {
+      const map: Record<string, YjTraumaDoc> = {};
+      for (const d of snap.docs) {
+        map[d.id] = d.data() as YjTraumaDoc;
+      }
+      onTraumas(map);
+    },
+    () => onTraumas({}),
+  );
+}
+
+export async function assignCharacterTrauma(
+  partyId: string,
+  charId: string,
+  trauma: YellowjacketsCatalogEntry,
+  targetCharName?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode atribuir traumas.');
+  }
+  if (!partyId || !charId) throw new Error('Personagem inválido.');
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeTraumaId = sanitizeRemoteId(trauma.id).slice(0, 80);
+  const path = `parties/${safePartyId}/yjTraumas/${safeCharId}`;
+  try {
+    await setDoc(doc(db, 'parties', safePartyId, 'yjTraumas', safeCharId), {
+      charId: safeCharId,
+      partyId: safePartyId,
+      traumaId: safeTraumaId,
+      title: trauma.name.trim().slice(0, 80),
+      description: (trauma.description || '').trim().slice(0, 500),
+      effect: (trauma.weakness || trauma.passive || trauma.subtitle || '').trim().slice(0, 360),
+      imageUrl: sanitizeYjImageUrl(trauma.imageUrl),
+      assignedByUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível atribuir o trauma.');
+    }
+  }
+
+  await addPartyTimelineEntry(safePartyId, {
+    category: 'status',
+    title: `Trauma atribuído: ${trauma.name}`,
+    detail: targetCharName ? `Sobrevivente marcado: ${targetCharName}` : 'Novo trauma ativo.',
+    actorName: 'Mestre',
+    accentColor: '#f43f5e',
+  });
+}
+
+export async function clearCharacterTrauma(partyId: string, charId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode remover traumas.');
+  }
+  if (!partyId || !charId) return;
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeCharId = sanitizeRemoteId(charId);
+  await deleteDoc(doc(db, 'parties', safePartyId, 'yjTraumas', safeCharId));
 }
 
 
