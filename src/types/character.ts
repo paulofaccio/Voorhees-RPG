@@ -142,6 +142,8 @@ export interface CharacterSkill {
 
 export type YjClassId = 'capita' | 'atacante' | 'zagueira' | 'goleira' | 'reserva';
 
+export type YjHierarchyRole = 'sobrevivente' | 'profetiza' | 'lider' | 'rainha';
+
 export interface YjSkillPick {
   level: number;
   side: 'left' | 'right';
@@ -176,6 +178,8 @@ export interface CharacterState {
   skills?: CharacterSkill[];
   yjClassId?: YjClassId | '';
   yjSkillPicks?: YjSkillPick[];
+  savagery?: number;
+  yjHierarchyRole?: YjHierarchyRole | '';
   hp: {
     current: number;
     max: number;
@@ -729,6 +733,18 @@ export function sanitizeYjClassId(raw: unknown): YjClassId | '' {
     : '';
 }
 
+export function sanitizeSavagery(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  return clamp(raw, 0, 100);
+}
+
+export function sanitizeYjHierarchyRole(raw: unknown): YjHierarchyRole | '' {
+  const valid: YjHierarchyRole[] = ['sobrevivente', 'profetiza', 'lider', 'rainha'];
+  return typeof raw === 'string' && valid.includes(raw as YjHierarchyRole)
+    ? (raw as YjHierarchyRole)
+    : '';
+}
+
 export function sanitizeYjSkillPicks(raw: unknown): YjSkillPick[] {
   if (!Array.isArray(raw)) return [];
   const picks: YjSkillPick[] = [];
@@ -782,6 +798,13 @@ export function loadCharacterState(): CharacterState {
       yjClassId: parsed.yjClassId ? sanitizeYjClassId(parsed.yjClassId) : undefined,
       yjSkillPicks: Array.isArray(parsed.yjSkillPicks)
         ? sanitizeYjSkillPicks(parsed.yjSkillPicks)
+        : undefined,
+      savagery:
+        typeof parsed.savagery === 'number' && Number.isFinite(parsed.savagery)
+          ? sanitizeSavagery(parsed.savagery)
+          : 0,
+      yjHierarchyRole: parsed.yjHierarchyRole
+        ? sanitizeYjHierarchyRole(parsed.yjHierarchyRole)
         : undefined,
       hp: sanitizeMeter(parsed.hp, DEFAULT_CHARACTER.hp),
       shield:

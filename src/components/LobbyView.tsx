@@ -61,7 +61,10 @@ import {
   MAX_LOBBY_PLAYERS,
   POSSESSION_STAGES,
   YjClassId,
+  YjHierarchyRole,
   clamp,
+  sanitizeSavagery,
+  sanitizeYjHierarchyRole,
 } from '../types/character';
 import {
   DEFAULT_SKILL_CHECK_CONFIG,
@@ -89,6 +92,7 @@ import {
   computeSurvivorWarmth,
   isCompetitionDuelMode,
   safeProfilePhotoUrl,
+  syncAllOfficialYellowjackets,
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
 import { ScreamCatalogPanel } from './ScreamCatalog';
@@ -102,8 +106,11 @@ import {
 } from '../data/escolaBiblicaCatalog';
 import {
   YJ_CLASSES,
+  YJ_HIERARCHY_ROLES,
   YJ_HIVE_SKILLS,
   getYjClassMeta,
+  getYjHierarchyRoleMeta,
+  getYjSavageryStage,
 } from '../data/yellowjacketsDefaults';
 import { VisualThumbnail } from './IconLibrary';
 import { AnimatedBackground } from './AnimatedBackground';
@@ -232,6 +239,11 @@ interface LobbyViewProps {
     charId: string,
     nextClassId: YjClassId | '',
   ) => Promise<void>;
+  onUpdateCharacterYjSavagery?: (
+    charId: string,
+    nextSavagery: number,
+    nextRole?: YjHierarchyRole | '',
+  ) => Promise<void>;
   onPurchaseYjHiveSkill?: (
     charId: string,
     skillInput: {
@@ -277,6 +289,7 @@ function LobbyCharacterCard({
   onAdjustEconomy,
   onAssignGang,
   onAssignYjClass,
+  onUpdateYjSavagery,
   onClick,
 }: {
   char: LiveLobbyCharacter;
@@ -296,6 +309,7 @@ function LobbyCharacterCard({
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void>;
   onAssignGang?: (gangId: RpgGangId | '') => Promise<void>;
   onAssignYjClass?: (nextClassId: YjClassId | '') => Promise<void>;
+  onUpdateYjSavagery?: (nextSavagery: number, nextRole?: YjHierarchyRole | '') => Promise<void>;
   onClick?: () => void;
 }) {
   const [editingEco, setEditingEco] = useState(false);
@@ -303,6 +317,7 @@ function LobbyCharacterCard({
   const [savingEco, setSavingEco] = useState(false);
   const [savingGang, setSavingGang] = useState(false);
   const [savingYjClass, setSavingYjClass] = useState(false);
+  const [savingSavagery, setSavingSavagery] = useState(false);
   const [fx, setFx] = useState<LobbyCardFx | null>(null);
   const prevRef = useRef({
     hp: char.hpCurrent,
@@ -849,6 +864,128 @@ function LobbyCharacterCard({
               </div>
             )}
 
+            {/* Selvageria % + Raízes do Mal */}
+            {(() => {
+              const safeSav = sanitizeSavagery(char.savagery);
+              const savStage = getYjSavageryStage(safeSav);
+              const safeRole = sanitizeYjHierarchyRole(char.yjHierarchyRole) || 'sobrevivente';
+              const roleMeta = getYjHierarchyRoleMeta(safeRole);
+              return (
+                <div className="space-y-1.5 rounded-[var(--theme-radius-sm)] border border-white/10 bg-black/25 p-2">
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-semibold" style={{ color: 'var(--theme-text-muted)' }}>
+                      Selvageria · <strong style={{ color: savStage.color }}>{savStage.title}</strong>
+                    </span>
+                    <span className="font-mono font-bold tabular-nums" style={{ color: savStage.color }}>
+                      {safeSav}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${safeSav}%`,
+                        background:
+                          'linear-gradient(90deg, #10b981 0%, #eab308 28%, #f97316 55%, #ef4444 85%, #be123c 100%)',
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                    <span style={{ color: 'var(--theme-text-muted)' }}>Raízes do Mal:</span>
+                    <span className="font-bold truncate" style={{ color: roleMeta.color }}>
+                      {roleMeta.title}
+                    </span>
+                  </div>
+
+                  {isGlobalAdmin && onUpdateYjSavagery && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="pt-1 border-t border-white/10 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-semibold" style={{ color: 'var(--theme-text-muted)' }}>
+                          Editar %:
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={savingSavagery || safeSav <= 0}
+                            onClick={async () => {
+                              setSavingSavagery(true);
+                              try {
+                                await onUpdateYjSavagery(clamp(safeSav - 5, 0, 100));
+                              } finally {
+                                setSavingSavagery(false);
+                              }
+                            }}
+                            className="theme-btn-ghost h-6 px-1.5 text-[10px] font-mono font-bold tabular-nums disabled:opacity-35"
+                          >
+                            -5
+                          </button>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            disabled={savingSavagery}
+                            value={safeSav}
+                            onChange={(e) => {
+                              const raw = Number.parseInt(e.target.value, 10);
+                              const nextVal = Number.isFinite(raw) ? clamp(raw, 0, 100) : 0;
+                              void onUpdateYjSavagery(nextVal);
+                            }}
+                            aria-label={`Selvageria de ${char.name || 'Personagem'}`}
+                            className="theme-input h-6 w-12 px-1 text-center font-mono text-[10px] font-bold tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingSavagery || safeSav >= 100}
+                            onClick={async () => {
+                              setSavingSavagery(true);
+                              try {
+                                await onUpdateYjSavagery(clamp(safeSav + 5, 0, 100));
+                              } finally {
+                                setSavingSavagery(false);
+                              }
+                            }}
+                            className="theme-btn-ghost h-6 px-1.5 text-[10px] font-mono font-bold tabular-nums disabled:opacity-35"
+                          >
+                            +5
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[10px] font-semibold shrink-0" style={{ color: 'var(--theme-text-muted)' }}>
+                          Cargo:
+                        </span>
+                        <select
+                          aria-label={`Cargo Raízes do Mal de ${char.name || 'Personagem'}`}
+                          disabled={savingSavagery}
+                          value={safeRole}
+                          onChange={async (e) => {
+                            const nextRole = sanitizeYjHierarchyRole(e.target.value) || 'sobrevivente';
+                            setSavingSavagery(true);
+                            try {
+                              await onUpdateYjSavagery(safeSav, nextRole);
+                            } finally {
+                              setSavingSavagery(false);
+                            }
+                          }}
+                          className="theme-input h-6 min-w-0 flex-1 max-w-[165px] px-1.5 text-[10px] font-semibold"
+                        >
+                          {YJ_HIERARCHY_ROLES.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {attrs.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {attrs.map((attr) => (
@@ -1179,6 +1316,7 @@ export function LobbyView({
   yjTraumasByChar = {},
   onSaveYjClimate,
   onAssignCharacterYjClass,
+  onUpdateCharacterYjSavagery,
   onPurchaseYjHiveSkill,
   onResetYjHivePick,
   onExit,
@@ -1209,6 +1347,8 @@ export function LobbyView({
   const [forcedLevelUpKey, setForcedLevelUpKey] = useState<string | null>(null);
   const [buyingLevelSkillId, setBuyingLevelSkillId] = useState<string | null>(null);
   const [levelUpError, setLevelUpError] = useState<string | null>(null);
+  const [syncingYjHeader, setSyncingYjHeader] = useState(false);
+  const [yjHeaderSyncMsg, setYjHeaderSyncMsg] = useState<string | null>(null);
 
   const toggleGmSection = (key: GmLobbySectionKey) => {
     setGmSectionsOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -3288,6 +3428,14 @@ export function LobbyView({
                             ? (nextCls) => onAssignCharacterYjClass(char.id, nextCls)
                             : undefined
                         }
+                        onUpdateYjSavagery={
+                          isYellowjacketsParty &&
+                          isGlobalAdmin &&
+                          onUpdateCharacterYjSavagery
+                            ? (nextSav, nextRole) =>
+                                onUpdateCharacterYjSavagery(char.id, nextSav, nextRole)
+                            : undefined
+                        }
                         onClick={
                           onInspectCharacter && !sessionClosedForPlayer
                             ? () => onInspectCharacter(char)
@@ -3324,41 +3472,79 @@ export function LobbyView({
                 }
               >
                 {isGlobalAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => toggleGmSection('universe')}
-                    className="flex w-full items-center justify-between gap-2 text-left"
-                  >
-                    <div className="min-w-0">
-                      <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
-                        {isYjParty
-                          ? 'Sobrevivência & Vestuário · Yellowjackets'
-                          : `Abas do Universo · ${universeLabel}`}
-                      </h2>
-                      {!showUniverseContent && (
-                        <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleGmSection('universe')}
+                      className="flex flex-1 min-w-0 items-center justify-between gap-2 text-left"
+                    >
+                      <div className="min-w-0">
+                        <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
                           {isYjParty
-                            ? 'Classes, Mochila & Vestuário (Slots Fixos), Animais, Mecânicas e Traumas'
-                            : isScreamParty
-                              ? 'Loja de Habilidades, Classes e Itens de Scream'
-                              : 'Loja, Classes, Itens e Gangues'}
-                        </p>
-                      )}
-                    </div>
-                    <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
-                      {showUniverseContent ? (
-                        <>
-                          <span>Recolher</span>
-                          <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                        </>
-                      ) : (
-                        <>
-                          <span>Abrir</span>
-                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        </>
-                      )}
-                    </span>
-                  </button>
+                            ? 'Sobrevivência & Vestuário · Yellowjackets'
+                            : `Abas do Universo · ${universeLabel}`}
+                        </h2>
+                        {!showUniverseContent && (
+                          <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
+                            {isYjParty
+                              ? 'Classes, Mochila & Vestuário (Slots Fixos), Animais, Mecânicas e Traumas'
+                              : isScreamParty
+                                ? 'Loja de Habilidades, Classes e Itens de Scream'
+                                : 'Loja, Classes, Itens e Gangues'}
+                          </p>
+                        )}
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded border border-white/15 bg-black/30 px-2 py-1 text-[11px] font-bold shrink-0">
+                        {showUniverseContent ? (
+                          <>
+                            <span>Recolher</span>
+                            <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Abrir</span>
+                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </>
+                        )}
+                      </span>
+                    </button>
+
+                    {isYjParty && (
+                      <button
+                        type="button"
+                        disabled={syncingYjHeader}
+                        onClick={async () => {
+                          if (syncingYjHeader) return;
+                          setSyncingYjHeader(true);
+                          setYjHeaderSyncMsg(null);
+                          try {
+                            const { classesAndHiveWrites, mechanicsWrites } =
+                              await syncAllOfficialYellowjackets();
+                            setYjHeaderSyncMsg(
+                              `Sincronizado (${classesAndHiveWrites} classe/colmeia, ${mechanicsWrites} mecânicas)`,
+                            );
+                            window.setTimeout(() => setYjHeaderSyncMsg(null), 4000);
+                          } catch (err) {
+                            setYjHeaderSyncMsg(
+                              err instanceof Error ? err.message : 'Erro ao sincronizar.',
+                            );
+                          } finally {
+                            setSyncingYjHeader(false);
+                          }
+                        }}
+                        className="touch-btn inline-flex items-center gap-1 rounded border border-emerald-400/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 shrink-0"
+                        title="Sincronizar Classes, Colmeia e Mecânicas Oficiais no banco"
+                      >
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        <span>{syncingYjHeader ? 'Sincronizando...' : 'Sincronizar'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                {isGlobalAdmin && isYjParty && yjHeaderSyncMsg && (
+                  <p className="text-[11px] font-semibold text-emerald-300">
+                    {yjHeaderSyncMsg}
+                  </p>
                 )}
 
                 {showUniverseContent && (

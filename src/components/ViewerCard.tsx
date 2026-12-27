@@ -3,11 +3,14 @@ import {
   ArrowLeft,
   Award,
   Backpack,
+  Bell,
   Coins,
+  Crown,
   Dices,
   Droplets,
   Eye,
   FileText,
+  Flame,
   Gem,
   Ghost,
   Heart,
@@ -29,13 +32,17 @@ import {
   Wand2,
   Zap,
 } from 'lucide-react';
-import { PartyPurchasedSkillDoc } from '../services/partyService';
+import { PartyPurchasedSkillDoc, RpgUniverse } from '../services/partyService';
 import {
   RPG_GANGS_BY_ID,
   RpgGangId,
   VALID_GANG_IDS,
 } from '../data/escolaBiblicaCatalog';
-import { getYjClassMeta } from '../data/yellowjacketsDefaults';
+import {
+  getYjClassMeta,
+  getYjHierarchyRoleMeta,
+  getYjSavageryStage,
+} from '../data/yellowjacketsDefaults';
 import {
   CONDITION_OPTIONS,
   CharacterCondition,
@@ -45,6 +52,8 @@ import {
   calculateTotalWeight,
   clamp,
   formatWeight,
+  sanitizeSavagery,
+  sanitizeYjHierarchyRole,
 } from '../types/character';
 import { VisualThumbnail } from './IconLibrary';
 import { DiceRollerModal } from './DiceRollerModal';
@@ -61,6 +70,7 @@ interface ViewerCardProps {
   character: CharacterState;
   partyName: string;
   ownerName?: string;
+  universe?: RpgUniverse;
   isLive: boolean;
   isPreview?: boolean;
   viewerJoined?: boolean;
@@ -167,6 +177,7 @@ export function ViewerCard({
   character,
   partyName,
   ownerName,
+  universe = 'escola',
   isLive,
   isPreview = false,
   viewerJoined = false,
@@ -266,6 +277,10 @@ export function ViewerCard({
   const skills = character.skills ?? [];
   const yjClassMeta = getYjClassMeta(character.yjClassId);
   const yjSkillPicks = character.yjSkillPicks ?? [];
+  const safeSavagery = sanitizeSavagery(character.savagery);
+  const isYellowjackets = universe === 'yellowjackets' || Boolean(yjClassMeta) || safeSavagery > 0;
+  const savageryStage = getYjSavageryStage(safeSavagery);
+  const yjRoleMeta = getYjHierarchyRoleMeta(sanitizeYjHierarchyRole(character.yjHierarchyRole));
   const tableBgImage = character.theme?.backgroundImage ?? null;
   const tableBgOverlay = character.theme?.backgroundOverlay ?? 68;
   const effectiveBg = resolveEffectiveBackground(
@@ -454,6 +469,7 @@ export function ViewerCard({
                   >
                     Nível {character.level ?? 1}
                     {yjClassMeta ? ` · ${yjClassMeta.name}` : ''}
+                    {isYellowjackets ? ` · ${yjRoleMeta.title}` : ''}
                     {` · ${partyName}`}
                     {ownerName ? ` · Mestre: ${ownerName}` : ''}
                     {!hideGang && gangId && VALID_GANG_IDS.includes(gangId as RpgGangId)
@@ -755,6 +771,88 @@ export function ViewerCard({
                 );
               })()}
             </div>
+
+            {/* Yellowjackets Selvageria & Raízes do Mal */}
+            {isYellowjackets && (
+              <div
+                className="border-t pt-4 space-y-3"
+                style={{ borderColor: 'var(--theme-divider)' }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Flame
+                      className="h-4 w-4 shrink-0"
+                      style={{ color: savageryStage.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="text-xs font-bold" style={{ color: 'var(--theme-text)' }}>
+                      Selvageria · <span style={{ color: savageryStage.color }}>{savageryStage.title}</span>
+                    </span>
+                  </div>
+                  <span
+                    className="font-mono text-sm font-bold tabular-nums"
+                    style={{ color: savageryStage.color }}
+                  >
+                    {safeSavagery}%
+                  </span>
+                </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    className="h-full rounded-full transition-all duration-200"
+                    style={{
+                      width: `${safeSavagery}%`,
+                      background:
+                        'linear-gradient(90deg, #10b981 0%, #eab308 28%, #f97316 55%, #ef4444 85%, #be123c 100%)',
+                    }}
+                  />
+                </div>
+
+                <div className="theme-card-inset flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <Crown className="h-3.5 w-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+                    <span style={{ color: 'var(--theme-text-muted)' }}>Raízes do Mal:</span>
+                    <span className="font-bold" style={{ color: yjRoleMeta.color }}>
+                      {yjRoleMeta.title}
+                    </span>
+                  </div>
+                  <span className="text-[11px]" style={{ color: 'var(--theme-text-subtle)' }}>
+                    {yjRoleMeta.tierLabel}
+                  </span>
+                </div>
+
+                {(savageryStage.advantages.length > 0 || savageryStage.disadvantages.length > 0) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    {savageryStage.advantages.length > 0 && (
+                      <div className="rounded-[var(--theme-radius-sm)] border border-emerald-500/25 bg-emerald-500/[0.07] p-2.5 space-y-1">
+                        <div className="font-bold uppercase tracking-wider text-[10px] text-emerald-400">
+                          Vantagens
+                        </div>
+                        {savageryStage.advantages.map((adv, idx) => (
+                          <p key={idx} className="leading-relaxed" style={{ color: 'var(--theme-text)' }}>
+                            {adv.title ? <strong className="text-emerald-300">{adv.title}: </strong> : null}
+                            {adv.text}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {savageryStage.disadvantages.length > 0 && (
+                      <div className="rounded-[var(--theme-radius-sm)] border border-rose-500/25 bg-rose-500/[0.07] p-2.5 space-y-1">
+                        <div className="font-bold uppercase tracking-wider text-[10px] text-rose-400">
+                          Desvantagens
+                        </div>
+                        {savageryStage.disadvantages.map((dis, idx) => (
+                          <p key={idx} className="leading-relaxed" style={{ color: 'var(--theme-text)' }}>
+                            {dis.title ? <strong className="text-rose-300">{dis.title}: </strong> : null}
+                            {dis.text}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Compact Attributes & Perícias Side-by-Side */}
             {(attributes.length > 0 || skills.length > 0) && (

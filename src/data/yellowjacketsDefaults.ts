@@ -1,4 +1,9 @@
-import type { CharacterAttribute, CharacterSkill, YjClassId } from '../types/character';
+import type {
+  CharacterAttribute,
+  CharacterSkill,
+  YjClassId,
+  YjHierarchyRole,
+} from '../types/character';
 
 export type YellowjacketsCatalogKind =
   | 'class'
@@ -880,6 +885,237 @@ export function applyYjClassBonusDelta(
   };
 }
 
+export interface YjSavageryStage {
+  minPercent: number;
+  maxPercent: number;
+  id: 'civilizada' | 'adaptada' | 'barbara' | 'feral' | 'bestial' | 'rainha';
+  title: string;
+  color: string;
+  summary: string;
+  advantages: { title?: string; text: string }[];
+  disadvantages: { title?: string; text: string }[];
+}
+
+export const YJ_SAVAGERY_STAGES: YjSavageryStage[] = [
+  {
+    minPercent: 0,
+    maxPercent: 24,
+    id: 'civilizada',
+    title: 'Civilizada',
+    color: '#10b981',
+    summary: 'Esse é o estado inicial, você não apresenta nenhuma característica desumana.',
+    advantages: [],
+    disadvantages: [],
+  },
+  {
+    minPercent: 25,
+    maxPercent: 49,
+    id: 'adaptada',
+    title: 'Adaptada',
+    color: '#eab308',
+    summary: 'Você está começando a perder a esperança em ser resgatada e começa a perder alguns sentidos.',
+    advantages: [
+      {
+        text: '+2 em Instinto. Você ganha a perícia Rastreio (caso não tenha) ou recebe +5 nela.',
+      },
+    ],
+    disadvantages: [
+      {
+        text: '-2 em Presença. Sua educação começa a falhar; você soa mais ríspida e impaciente.',
+      },
+    ],
+  },
+  {
+    minPercent: 50,
+    maxPercent: 74,
+    id: 'barbara',
+    title: 'Bárbara',
+    color: '#f97316',
+    summary:
+      'A floresta faz sentido para você. A moralidade humana parece distante: a sobrevivência do grupo é a única lei que importa.',
+    advantages: [
+      {
+        text: '+2 em Vigor e +2 em Força. Seus músculos se tornam densos e sua resistência ao frio aumenta.',
+      },
+    ],
+    disadvantages: [
+      {
+        text: '-2 em Intelecto. Pensar em soluções complexas ou tecnologia (como consertar o rádio) torna-se irritante e confuso.',
+      },
+    ],
+  },
+  {
+    minPercent: 75,
+    maxPercent: 89,
+    id: 'feral',
+    title: 'Feral',
+    color: '#fb7185',
+    summary: 'Acima da média, você se sente cada vez com mais sede e perdeu todas as esperanças de ser salva.',
+    advantages: [
+      {
+        text: '+5 em todas as perícias de Luta, Furtividade e Atletismo. Você ganha "Visão na Penumbra" (ignora escuridão leve).',
+      },
+    ],
+    disadvantages: [
+      {
+        text: '-5 em todas as perícias de Primeiros Socorros, Cozinhar e Liderança. Seus dedos parecem "grossos" demais para tarefas delicadas e sua voz soa como um rosnado. Você não consegue mais usar armas de fogo com precisão (sofre -10 no teste), preferindo armas brancas ou as mãos.',
+      },
+    ],
+  },
+  {
+    minPercent: 90,
+    maxPercent: 99,
+    id: 'bestial',
+    title: 'Bestial',
+    color: '#ef4444',
+    summary: 'Você é uma besta, uma guerreira, a sua sede fica cada vez maior pelo poder.',
+    advantages: [
+      {
+        text: '+4 em Destreza e Instinto. Você ganha um bônus de +10 em Vontade/Foco contra qualquer efeito de medo ou pânico.',
+      },
+    ],
+    disadvantages: [
+      {
+        text: 'Seu atributo Intelecto e Presença são reduzidos a 0. Você não consegue mais ler mapas ou formular frases complexas.',
+      },
+    ],
+  },
+  {
+    minPercent: 100,
+    maxPercent: 100,
+    id: 'rainha',
+    title: 'Rainha dos Chifres',
+    color: '#be123c',
+    summary:
+      'Você foi coroada a rainha, anseia pelo poder, sua humanidade esgotou, você é uma ditadora cruel e todos estão à sua disposição.',
+    advantages: [
+      {
+        title: 'Rainha',
+        text: 'Você ganha a perícia Ritual (+15). Ela substitui a Liderança. Quando você comanda, as outras não obedecem por respeito, mas por temor religioso.',
+      },
+      {
+        title: 'Comissária da morte',
+        text: 'Você aponta para uma pessoa (NPC ou Jogadora). Todos os aliados ganham +10 de bônus para atacar ou rastrear aquele alvo específico.',
+      },
+      {
+        title: 'Sentença de Sangue',
+        text: 'Quando você fere alguém, a ferida nunca cicatriza naturalmente enquanto você estiver viva.',
+      },
+      {
+        title: 'Banquete',
+        text: 'Quem comer da carne que você abençoou ignora qualquer penalidade de Sanidade (Vontade/Foco) por canibalismo naquela noite.',
+      },
+    ],
+    disadvantages: [
+      {
+        title: 'Voz do Abismo',
+        text: 'Você perde a capacidade de falar normalmente. Sua comunicação se torna gestos, olhares e sons guturais. Qualquer teste que envolva diplomacia ou lógica moderna falha automaticamente.',
+      },
+      {
+        title: 'Dependência de Sacrifício',
+        text: 'Se passar mais de 3 dias sem que um ritual de sangue seja realizado em sua honra, você começa a perder 10 de Vida máxima por dia. A Rainha precisa ser alimentada.',
+      },
+      {
+        title: 'Incapacidade Técnica',
+        text: 'Você esquece como usar qualquer tecnologia. Não consegue usar bússolas, armas de fogo complexas ou sinalizadores. Para você, apenas o osso, a pedra e o aço bruto fazem sentido.',
+      },
+    ],
+  },
+];
+
+export function getYjSavageryStage(savagery?: number | null): YjSavageryStage {
+  const val = typeof savagery === 'number' && Number.isFinite(savagery)
+    ? Math.min(Math.max(Math.round(savagery), 0), 100)
+    : 0;
+  for (let i = YJ_SAVAGERY_STAGES.length - 1; i >= 0; i -= 1) {
+    if (val >= YJ_SAVAGERY_STAGES[i].minPercent) {
+      return YJ_SAVAGERY_STAGES[i];
+    }
+  }
+  return YJ_SAVAGERY_STAGES[0];
+}
+
+export interface YjLossOfHopeAction {
+  id: string;
+  label: string;
+  delta: number;
+}
+
+export const YJ_LOSS_OF_HOPE_ACTIONS: YjLossOfHopeAction[] = [
+  { id: 'hope-raw-meat', label: 'Comer carne crua pela primeira vez', delta: 5 },
+  { id: 'hope-three-nights', label: 'Passar 3 noites seguidas sem dormir na escuridão', delta: 10 },
+  { id: 'hope-sleep-cold', label: 'Dormir no frio sem fogo ou abrigo, aceitando o frio', delta: 10 },
+  { id: 'hope-alpha-predator', label: 'Matar predador alfa (Urso ou Lobo Branco) corpo a corpo', delta: 10 },
+  { id: 'hope-assault-ally', label: 'Agredir violentamente membro do grupo por recursos', delta: 10 },
+  { id: 'hope-keep-cannibalism', label: 'Continuar cometendo canibalismo', delta: 10 },
+  { id: 'hope-drink-blood', label: 'Beber o sangue de uma presa recém-abatida para se hidratar', delta: 15 },
+  { id: 'hope-leave-wounded', label: 'Deixar um aliado ferido para trás pela própria segurança', delta: 15 },
+  { id: 'hope-first-ritual', label: 'Participar do primeiro ritual de sangue coletivo do grupo', delta: 15 },
+  { id: 'hope-self-sacrifice', label: 'Auto-sacrifício de membro ou marcar pele com símbolos da Rainha', delta: 20 },
+  { id: 'hope-first-cannibal', label: 'Comer carne humana por necessidade extrema (1ª vez)', delta: 25 },
+  { id: 'hope-burn-keepsake', label: 'Destruir ou queimar objeto sentimental do mundo civilizado', delta: 25 },
+  { id: 'hope-altar-sacrifice', label: 'Sacrificar animal de grande porte em altar ritualístico', delta: 30 },
+  { id: 'hope-hunt-marked', label: 'Caçar e abater deliberadamente um "aliado" marcado pela floresta', delta: 30 },
+  { id: 'hope-pleasure-cannibal', label: 'Comer carne humana por prazer ou busca de poder', delta: 30 },
+];
+
+export interface YjHierarchyRoleMeta {
+  id: YjHierarchyRole;
+  title: string;
+  tierLabel: string;
+  howToBecome: string;
+  description: string;
+  color: string;
+}
+
+export const YJ_HIERARCHY_ROLES: YjHierarchyRoleMeta[] = [
+  {
+    id: 'rainha',
+    title: 'Rainha dos Chifres',
+    tierLabel: 'O Ápice',
+    howToBecome: '100% de Selvageria',
+    description:
+      'Personificação da própria vontade da floresta. Transcendeu a humanidade, tornando-se o árbitro final da vida, da morte e do banquete.',
+    color: '#be123c',
+  },
+  {
+    id: 'lider',
+    title: 'Líder do Bando',
+    tierLabel: 'O Comando',
+    howToBecome: 'Sobreviver a uma caçada de cartas',
+    description:
+      'Escolhida pela sorte das cartas, carrega o peso da sobrevivência prática, comanda a caça e mantém a ordem entre os famintos.',
+    color: '#f97316',
+  },
+  {
+    id: 'profetiza',
+    title: 'A Profetiza',
+    tierLabel: 'Elo Espiritual',
+    howToBecome: 'Nível de ritual',
+    description:
+      'Interpreta os sussurros do vento e as visões das sombras. É o elo espiritual e a bússola que justifica o injustificável.',
+    color: '#a855f7',
+  },
+  {
+    id: 'sobrevivente',
+    title: 'Sobrevivente',
+    tierLabel: 'O Alicerce',
+    howToBecome: 'Base inicial do bando',
+    description:
+      'A força de trabalho, a carne e os olhos do bando. Sua lealdade é testada a cada pôr do sol para subir na hierarquia ou servir ao ritual.',
+    color: '#64748b',
+  },
+];
+
+export function getYjHierarchyRoleMeta(
+  role: YjHierarchyRole | '' | undefined | null,
+): YjHierarchyRoleMeta {
+  return (
+    YJ_HIERARCHY_ROLES.find((r) => r.id === role) ||
+    YJ_HIERARCHY_ROLES[YJ_HIERARCHY_ROLES.length - 1]
+  );
+}
+
 export const YELLOWJACKETS_TAB_META: {
   id: YellowjacketsGeneralTabId;
   label: string;
@@ -1463,6 +1699,89 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     requirements: [],
     outputQty: 1,
     sortOrder: 20,
+  },
+  {
+    id: 'yj_mech_selvageria',
+    kind: 'mechanic',
+    name: 'Termômetro de Selvageria',
+    subtitle: '0% Civilizada até 100% Rainha dos Chifres',
+    description:
+      'Mede a perda de humanidade sob influência da floresta: 0% Civilizada · 25% Adaptada (começa a perder sentidos) · 50% Bárbara (sobrevivência acima da moral) · 75% Feral (perdeu esperança de resgate) · 90% Bestial (sede por poder) · 100% Rainha dos Chifres (coroada ditadora cruel).',
+    attributes: 'Estágios: 0% · 25% · 50% · 75% · 90% · 100%',
+    passive: 'O Mestre ajusta a % na ficha de cada sobrevivente para liberar referência de estágio.',
+    weakness: 'Quanto maior a %, mais distante da civilização a personagem se torna.',
+    imageUrl: '/assets/aistudio/11_20261225_232715_0008_be4b969c.png',
+    galleryImages: ['/assets/aistudio/11_20261225_232715_0008_be4b969c.png'],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 30,
+  },
+  {
+    id: 'yj_mech_vantagens_selvageria',
+    kind: 'mechanic',
+    name: 'Vantagens & Desvantagens (Selvageria)',
+    subtitle: 'Bônus e Penalidades por Estágio',
+    description:
+      '25% Adaptada (+2 INS, Rastreio +5 / -2 PRE) · 50% Bárbara (+2 VIG, +2 FOR / -2 INT) · 75% Feral (+5 Luta/Furtiv./Atlet., Visão na Penumbra / -5 Prim.Soc./Coz./Lid., -10 Armas de Fogo) · 90% Bestial (+4 DES/INS, +10 Vontade vs medo / INT e PRE a 0) · 100% Rainha dos Chifres (4 Poderes e 3 Maldições).',
+    attributes: 'Rainha 100%: Ritual +15, Comissária da Morte (+10 aliados), Sentença de Sangue, Banquete',
+    passive: 'Consulte o card ativo diretamente na ficha conforme a % editada pelo Mestre.',
+    weakness: 'Rainha 100%: Voz do Abismo, Dependência de Sacrifício (-10 PV máx/dia após 3 dias) e Incapacidade Técnica.',
+    imageUrl: '/assets/aistudio/12_20261225_232715_0009_6c40bffb.png',
+    galleryImages: ['/assets/aistudio/12_20261225_232715_0009_6c40bffb.png'],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 40,
+  },
+  {
+    id: 'yj_mech_esperanca',
+    kind: 'mechanic',
+    name: 'Perdendo a Esperança',
+    subtitle: 'A Entidade: a Floresta (+5% a +30%)',
+    description:
+      'Ações aumentam Selvageria: +5% carne crua 1ª vez · +10% 3 noites no escuro / dormir no frio / matar alfa corpo a corpo / agredir aliado / continuar canibalismo · +15% beber sangue / abandonar ferido / 1º ritual coletivo · +20% auto-sacrifício/marcar pele · +25% 1º canibalismo / queimar objeto sentimental · +30% sacrificar animal grande / abater aliado marcado / canibalismo por poder.',
+    attributes: 'Atalhos +5% a +30% disponíveis na ficha para o Mestre',
+    passive: 'A floresta oferece bônus de Selvageria para justificar a violência pela sobrevivência.',
+    weakness: 'Cobra memórias de casa, empatia e faz o resgate parecer uma ameaça.',
+    imageUrl: '/assets/aistudio/14_20261225_232715_0011_9c7285ac.png',
+    galleryImages: ['/assets/aistudio/14_20261225_232715_0011_9c7285ac.png'],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 50,
+  },
+  {
+    id: 'yj_mech_raizes',
+    kind: 'mechanic',
+    name: 'Raízes do Mal (A Ordem da Floresta)',
+    subtitle: 'Hierarquia Absoluta do Bando',
+    description:
+      'Hierarquia editável pelo Mestre: Rainha dos Chifres (O Ápice — 100% de Selvageria, árbitro final da vida, morte e banquete) · Líder do Bando (sobreviver a uma caçada de cartas, comanda a caça) · A Profetiza (Nível de ritual, interpreta visões) · As Sobreviventes (O Alicerce, força de trabalho ou sacrifício).',
+    attributes: '4 Cargos: Rainha dos Chifres · Líder do Bando · Profetiza · Sobrevivente',
+    passive: 'O cargo de cada jogadora aparece na ficha e nos cards do Lobby.',
+    weakness: 'No sistema das raízes, quem não sobe pode virar o próximo sacrifício.',
+    imageUrl: '/assets/aistudio/10_20261225_232715_0007_01ac0e44.png',
+    galleryImages: [
+      '/assets/aistudio/10_20261225_232715_0007_01ac0e44.png',
+      '/assets/aistudio/9_20261225_232715_0006_1e9eb61c.png',
+    ],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 60,
+  },
+  {
+    id: 'yj_mech_ritual_cacada',
+    kind: 'mechanic',
+    name: 'A Caçada (O Ritual das Cartas)',
+    subtitle: 'Contagem · Farejo · O Veredito',
+    description:
+      'Quando falta comida, tiram cartas em círculo (quem pega a Rainha é a presa). Estágio 1 Contagem: perseguidoras rolam 3d20+INS+Rastreio (meta 45); presa rola 1d100+Furtiv.+Atlet. (80+ escolhe 1 benefício). Estágio 2 Farejo: perseguidoras 3d20+INS+Rastreio vs vítima 3d20+INS+Furtividade. Estágio 3 O Veredito: duelo 1d100.',
+    attributes: 'Estágio 3 (1d100 vs 1d100): Presa vence -> escapa e vira Líder | Caçador vence -> captura',
+    passive: 'Vítima 80+ no Estágio 1 escolhe: distrair perseguidor, +10 no Estágio 3 ou pedra pontuda.',
+    weakness: 'Se o caçador vencer o veredito, não há mais rolagens e o grupo decide o destino da presa.',
+    imageUrl: '/assets/aistudio/13_20261225_232715_0010_df94fcf6.png',
+    galleryImages: ['/assets/aistudio/13_20261225_232715_0010_df94fcf6.png'],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 70,
   },
 
   // Traumas (catálogo para atribuição exclusiva do Mestre — máximo 1 por jogador)

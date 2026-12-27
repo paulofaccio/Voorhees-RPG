@@ -36,6 +36,7 @@ import {
 import {
   YELLOWJACKETS_CRAFT_FILTERS,
   YELLOWJACKETS_CRAFT_TAB_META,
+  YELLOWJACKETS_STARTER_CATALOG,
   YELLOWJACKETS_TAB_META,
   YJ_BASE_ATTRIBUTES,
   YJ_BASE_SKILLS,
@@ -73,7 +74,9 @@ import {
   safeHomeBgImageUrl,
   seedYellowjacketsStarterCatalog,
   sewYjClothing,
+  syncAllOfficialYellowjackets,
   syncOfficialYellowjacketsClassesAndHive,
+  syncOfficialYellowjacketsMechanics,
   unequipYjClothingSlot,
   upsertYellowjacketsCatalogEntry,
   upsertYjBackpackItem,
@@ -530,6 +533,8 @@ export function YellowjacketsCatalogPanel({
   });
   const [hiveViewCharId, setHiveViewCharId] = useState<string>('');
   const [syncingOfficialHive, setSyncingOfficialHive] = useState(false);
+  const [syncingOfficialMechs, setSyncingOfficialMechs] = useState(false);
+  const [syncingAllOfficial, setSyncingAllOfficial] = useState(false);
 
   // Quick add custom Perícia (catalog kind='skill')
   const [newSkillName, setNewSkillName] = useState('');
@@ -626,6 +631,8 @@ export function YellowjacketsCatalogPanel({
     }
   }, [isGlobalAdmin, allCharacters, resolvedAssigned, hiveViewCharId]);
 
+  const persistedIds = useMemo(() => new Set(entries.map((e) => e.id)), [entries]);
+
   const entriesByKind = useMemo(() => {
     const map: Record<YellowjacketsCatalogKind, YellowjacketsCatalogEntry[]> = {
       class: [],
@@ -645,8 +652,50 @@ export function YellowjacketsCatalogPanel({
         map[entry.kind].push(entry);
       }
     }
+    const officialMechTemplates = YELLOWJACKETS_STARTER_CATALOG.filter(
+      (item) => item.kind === 'mechanic',
+    );
+    const hasAllPersistedMechs = officialMechTemplates.every((tpl) =>
+      persistedIds.has(tpl.id),
+    );
+    if (!hasAllPersistedMechs) {
+      for (const tpl of officialMechTemplates) {
+        if (!persistedIds.has(tpl.id)) {
+          map.mechanic.push({
+            id: tpl.id,
+            kind: 'mechanic',
+            name: tpl.name,
+            subtitle: tpl.subtitle,
+            description: tpl.description,
+            attributes: tpl.attributes,
+            passive: tpl.passive,
+            weakness: tpl.weakness,
+            imageUrl: tpl.imageUrl,
+            galleryImages: tpl.galleryImages,
+            requirements: [],
+            outputQty: 1,
+            sortOrder: tpl.sortOrder,
+          });
+        }
+      }
+      map.mechanic.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    }
     return map;
-  }, [entries]);
+  }, [entries, persistedIds]);
+
+  const missingOfficialCount = useMemo(() => {
+    let missing = 0;
+    for (const cls of YJ_CLASSES) {
+      if (!persistedIds.has(cls.catalogId)) missing += 1;
+    }
+    for (const sk of YJ_HIVE_SKILLS) {
+      if (!persistedIds.has(sk.id)) missing += 1;
+    }
+    for (const tpl of YELLOWJACKETS_STARTER_CATALOG) {
+      if (tpl.kind === 'mechanic' && !persistedIds.has(tpl.id)) missing += 1;
+    }
+    return missing;
+  }, [persistedIds]);
 
   const traumaCatalog = entriesByKind.trauma;
 
@@ -745,6 +794,44 @@ export function YellowjacketsCatalogPanel({
       });
     } finally {
       setSyncingOfficialHive(false);
+    }
+  };
+
+  const handleSyncOfficialMechanics = async () => {
+    if (!isGlobalAdmin || syncingOfficialMechs) return;
+    setSyncingOfficialMechs(true);
+    try {
+      const count = await syncOfficialYellowjacketsMechanics();
+      setFeedback({
+        type: 'ok',
+        text: `Mecânicas oficiais sincronizadas (${count} guia(s) com pôster atualizado).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Erro ao sincronizar mecânicas oficiais.',
+      });
+    } finally {
+      setSyncingOfficialMechs(false);
+    }
+  };
+
+  const handleSyncAllOfficial = async () => {
+    if (!isGlobalAdmin || syncingAllOfficial) return;
+    setSyncingAllOfficial(true);
+    try {
+      const { classesAndHiveWrites, mechanicsWrites } = await syncAllOfficialYellowjackets();
+      setFeedback({
+        type: 'ok',
+        text: `Sincronização concluída: Classes/Colmeia (${classesAndHiveWrites}) e Mecânicas/Pôsteres (${mechanicsWrites}) atualizados no banco.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Erro ao sincronizar conteúdo oficial.',
+      });
+    } finally {
+      setSyncingAllOfficial(false);
     }
   };
 
@@ -1215,6 +1302,29 @@ export function YellowjacketsCatalogPanel({
               </button>
             </>
           )}
+
+          {isGlobalAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleSyncAllOfficial()}
+              disabled={syncingAllOfficial}
+              className={`touch-btn ml-auto inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border px-2.5 py-2 text-xs font-bold transition whitespace-nowrap shrink-0 ${
+                missingOfficialCount > 0
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                  : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+              }`}
+              title="Sincroniza Classes, Colmeia e Mecânicas Oficiais com pôsteres no banco ao vivo"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {syncingAllOfficial
+                  ? 'Sincronizando...'
+                  : missingOfficialCount > 0
+                    ? `Sincronizar Oficial (${missingOfficialCount})`
+                    : 'Sincronizar Tudo'}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1264,6 +1374,22 @@ export function YellowjacketsCatalogPanel({
                 {syncingOfficialHive
                   ? 'Sincronizando...'
                   : 'Sincronizar Classes & Colmeia'}
+              </span>
+            </button>
+          )}
+
+          {isGlobalAdmin && activeTab === 'mechanic' && (
+            <button
+              type="button"
+              onClick={() => void handleSyncOfficialMechanics()}
+              disabled={syncingOfficialMechs}
+              className="touch-btn inline-flex items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-emerald-400/45 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {syncingOfficialMechs
+                  ? 'Sincronizando...'
+                  : 'Sincronizar Mecânicas Oficiais'}
               </span>
             </button>
           )}
@@ -2993,6 +3119,11 @@ export function YellowjacketsCatalogPanel({
                             </h3>
                             {isGlobalAdmin && (
                               <div className="flex items-center gap-1 shrink-0">
+                                {!persistedIds.has(entry.id) && (
+                                  <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                    Oficial
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setEditingDraft(entryToDraft(entry))}
@@ -3001,15 +3132,17 @@ export function YellowjacketsCatalogPanel({
                                 >
                                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteEntry(entry)}
-                                  disabled={busyKey === `del:${entry.id}`}
-                                  aria-label={`Excluir ${entry.name}`}
-                                  className="flex h-7 w-7 items-center justify-center rounded border border-rose-400/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                                {persistedIds.has(entry.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteEntry(entry)}
+                                    disabled={busyKey === `del:${entry.id}`}
+                                    aria-label={`Excluir ${entry.name}`}
+                                    className="flex h-7 w-7 items-center justify-center rounded border border-rose-400/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>

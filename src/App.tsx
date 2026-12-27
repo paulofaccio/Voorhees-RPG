@@ -50,6 +50,7 @@ import {
   THEME_PRESETS,
   ThemeId,
   YjClassId,
+  YjHierarchyRole,
   calculateTotalWeight,
   clamp,
   clampWeight,
@@ -58,8 +59,10 @@ import {
   getContrastColor,
   hexToRgba,
   loadCharacterState,
+  sanitizeSavagery,
   sanitizeSkills,
   sanitizeYjClassId,
+  sanitizeYjHierarchyRole,
   sanitizeYjSkillPicks,
   saveCharacterState,
 } from './types/character';
@@ -209,6 +212,7 @@ import {
   updateLobbyAmbient,
   updateLobbyCharacterEconomy,
   updateLobbyCharacterGang,
+  updateLobbyCharacterSavagery,
   updateLobbyMusic,
   updateLobbyScreenEffect,
   updateSkillCheckSettings,
@@ -464,6 +468,8 @@ function loadInitialRoster(universe: RpgUniverse = 'escola'): LobbyRosterEntry[]
                     : rawSkills,
                 yjClassId: sanitizeYjClassId(e.character?.yjClassId),
                 yjSkillPicks: sanitizeYjSkillPicks(e.character?.yjSkillPicks),
+                savagery: sanitizeSavagery(e.character?.savagery),
+                yjHierarchyRole: sanitizeYjHierarchyRole(e.character?.yjHierarchyRole),
               },
               assignedPlayerId:
                 typeof e.assignedPlayerId === 'string' ? e.assignedPlayerId : '',
@@ -498,6 +504,8 @@ function loadInitialRoster(universe: RpgUniverse = 'escola'): LobbyRosterEntry[]
             skills: createYellowjacketsBaseSkills(),
             yjClassId: '' as const,
             yjSkillPicks: [],
+            savagery: 0,
+            yjHierarchyRole: 'sobrevivente' as const,
           }
         : loadCharacterState();
   return [
@@ -2745,6 +2753,8 @@ export default function App() {
         assignedPlayerName: entry.assignedPlayerName ?? '',
         attributes: entry.character.attributes ?? [],
         skills: entry.character.skills ?? [],
+        savagery: sanitizeSavagery(entry.character.savagery),
+        yjHierarchyRole: sanitizeYjHierarchyRole(entry.character.yjHierarchyRole),
         lastEventKind: entry.lastEventKind ?? '',
         lastEventDelta: entry.lastEventDelta ?? 0,
         lastEventSeq: entry.lastEventSeq ?? 0,
@@ -3702,6 +3712,8 @@ export default function App() {
           skills: entry.character.skills ?? [],
           yjClassId: sanitizeYjClassId(entry.character.yjClassId),
           yjSkillPicks: sanitizeYjSkillPicks(entry.character.yjSkillPicks),
+          savagery: sanitizeSavagery(entry.character.savagery),
+          yjHierarchyRole: sanitizeYjHierarchyRole(entry.character.yjHierarchyRole),
           lastEventKind: entry.lastEventKind,
           lastEventDelta: entry.lastEventDelta,
           lastEventSeq: entry.lastEventSeq,
@@ -4240,6 +4252,43 @@ export default function App() {
         err instanceof Error && err.message
           ? err.message
           : 'Não foi possível atribuir a classe.',
+      );
+    }
+  };
+
+  const handleUpdateCharacterYjSavagery = async (
+    charId: string,
+    nextSavagery: number,
+    nextRole?: YjHierarchyRole | '',
+  ) => {
+    const safeSavagery = sanitizeSavagery(nextSavagery);
+    const safeRole = nextRole !== undefined ? sanitizeYjHierarchyRole(nextRole) : undefined;
+    setRoster((prev) =>
+      prev.map((entry) =>
+        entry.id === charId
+          ? {
+              ...entry,
+              character: {
+                ...entry.character,
+                savagery: safeSavagery,
+                ...(safeRole !== undefined ? { yjHierarchyRole: safeRole } : {}),
+              },
+            }
+          : entry,
+      ),
+    );
+    const targetPartyId =
+      confirmedOwnedPartyId ||
+      activePartyId ||
+      (isGlobalAdmin && publishedUniversePartyId ? publishedUniversePartyId : null);
+    if (!targetPartyId) return;
+    try {
+      await updateLobbyCharacterSavagery(targetPartyId, charId, safeSavagery, safeRole);
+    } catch (err) {
+      showToast(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível atualizar a Selvageria.',
       );
     }
   };
@@ -4923,6 +4972,8 @@ export default function App() {
             : [],
         yjClassId: '',
         yjSkillPicks: [],
+        savagery: 0,
+        yjHierarchyRole: activeUniverse === 'yellowjackets' ? 'sobrevivente' : '',
         spells: [],
         notes: '',
       },
@@ -5442,6 +5493,20 @@ export default function App() {
     }));
   };
 
+  const handleChangeSavagery = (nextSavagery: number) => {
+    setCharacter((prev) => ({
+      ...prev,
+      savagery: sanitizeSavagery(nextSavagery),
+    }));
+  };
+
+  const handleChangeYjHierarchyRole = (nextRole: YjHierarchyRole) => {
+    setCharacter((prev) => ({
+      ...prev,
+      yjHierarchyRole: sanitizeYjHierarchyRole(nextRole),
+    }));
+  };
+
   const handleToggleStat = (key: keyof EnabledStats) => {
     setCharacter((prev) => ({
       ...prev,
@@ -5929,6 +5994,8 @@ export default function App() {
         skills: liveInspectedChar.skills ?? [],
         yjClassId: sanitizeYjClassId(liveInspectedChar.yjClassId),
         yjSkillPicks: sanitizeYjSkillPicks(liveInspectedChar.yjSkillPicks),
+        savagery: sanitizeSavagery(liveInspectedChar.savagery),
+        yjHierarchyRole: sanitizeYjHierarchyRole(liveInspectedChar.yjHierarchyRole),
         avatar: {
           visualType: liveInspectedChar.avatarType,
           icon: liveInspectedChar.avatarIcon,
@@ -5948,6 +6015,7 @@ export default function App() {
             character={inspectedState}
             partyName={watchedParty.partyName}
             ownerName={watchedParty.ownerName}
+            universe={resolveSafeUniverse(watchedParty.universe)}
             isLive
             viewerJoined={viewerJoined}
             isGlobalAdmin={isGlobalAdmin}
@@ -6762,6 +6830,9 @@ export default function App() {
           onAssignCharacterYjClass={
             isGlobalAdmin ? handleAssignLobbyCharacterYjClass : undefined
           }
+          onUpdateCharacterYjSavagery={
+            isGlobalAdmin ? handleUpdateCharacterYjSavagery : undefined
+          }
           onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
           onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
           onExit={exitReadOnlyMode}
@@ -6985,6 +7056,12 @@ export default function App() {
         yjSkillPicks: sanitizeYjSkillPicks(
           remoteMatch?.yjSkillPicks ?? entry.character.yjSkillPicks,
         ),
+        savagery: sanitizeSavagery(
+          entry.character.savagery ?? remoteMatch?.savagery,
+        ),
+        yjHierarchyRole: sanitizeYjHierarchyRole(
+          entry.character.yjHierarchyRole ?? remoteMatch?.yjHierarchyRole,
+        ),
         lastEventKind: entry.lastEventKind,
         lastEventDelta: entry.lastEventDelta,
         lastEventSeq: entry.lastEventSeq,
@@ -7131,6 +7208,9 @@ export default function App() {
           onAssignCharacterYjClass={
             isGlobalAdmin ? handleAssignLobbyCharacterYjClass : undefined
           }
+          onUpdateCharacterYjSavagery={
+            isGlobalAdmin ? handleUpdateCharacterYjSavagery : undefined
+          }
           onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
           onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
           onExit={() => {
@@ -7271,6 +7351,7 @@ export default function App() {
           character={character}
           partyName={groupName.trim() || getDefaultUniversePartyName(activeUniverse, 'Grupo de RPG')}
           ownerName={resolvedDisplayName || 'Você'}
+          universe={activeUniverse}
           isLive={Boolean(user && activePartyId)}
           isPreview
           isGlobalAdmin={isGlobalAdmin}
@@ -8484,11 +8565,16 @@ export default function App() {
             possessionLevel={activePossession}
             money={activeCharacter.money ?? 0}
             fame={activeCharacter.fame ?? 0}
+            universe={activeUniverse}
+            savagery={sanitizeSavagery(activeCharacter.savagery)}
+            yjHierarchyRole={sanitizeYjHierarchyRole(activeCharacter.yjHierarchyRole)}
             canEditEconomy={isGlobalAdmin && !isReadOnly}
             readOnly={isReadOnly}
             onChangeCondition={handleChangeCondition}
             onChangePossessionLevel={handleChangePossessionLevel}
             onChangeEconomy={handleChangeActiveEconomy}
+            onChangeSavagery={handleChangeSavagery}
+            onChangeYjHierarchyRole={handleChangeYjHierarchyRole}
           />
 
           {/* Editable Attributes & Skills Panel */}

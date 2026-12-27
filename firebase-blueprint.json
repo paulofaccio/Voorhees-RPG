@@ -536,6 +536,16 @@
           "type": "array",
           "description": "Up to 5 Yellowjackets Hive skill choices (one per level 1..5: { level, side, skillId, skillName })."
         },
+        "savagery": {
+          "type": "integer",
+          "description": "Yellowjackets Savagery meter percentage (0..100), editable by the GM."
+        },
+        "yjHierarchyRole": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": ["", "sobrevivente", "profetiza", "lider", "rainha"],
+          "description": "Yellowjackets Raízes do Mal hierarchy role assigned by the GM."
+        },
         "lastEventKind": {
           "type": "string",
           "enum": ["", "damage", "heal", "shield", "levelup"]

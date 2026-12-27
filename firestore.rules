@@ -407,7 +407,7 @@ service cloud.firestore {
           'avatarType', 'avatarIcon', 'avatarPhotoUrl',
           'assignedPlayerId', 'assignedPlayerName',
           'money', 'fame', 'gangId',
-          'attributes', 'skills', 'yjClassId', 'yjSkillPicks',
+          'attributes', 'skills', 'yjClassId', 'yjSkillPicks', 'savagery', 'yjHierarchyRole',
           'lastEventKind', 'lastEventDelta', 'lastEventSeq', 'lastTxId', 'sortOrder', 'updatedAt'
         ])
         && data.id is string && data.id == charId && isValidId(data.id)
@@ -444,6 +444,8 @@ service cloud.firestore {
         && (!('skills' in data) || isValidCharSkillsList(data.skills))
         && (!('yjClassId' in data) || (data.yjClassId is string && data.yjClassId.size() <= 32 && data.yjClassId in ['', 'capita', 'atacante', 'zagueira', 'goleira', 'reserva']))
         && (!('yjSkillPicks' in data) || isValidYjSkillPicksList(data.yjSkillPicks))
+        && (!('savagery' in data) || (data.savagery is int && data.savagery >= 0 && data.savagery <= 100))
+        && (!('yjHierarchyRole' in data) || (data.yjHierarchyRole is string && data.yjHierarchyRole.size() <= 32 && data.yjHierarchyRole in ['', 'sobrevivente', 'profetiza', 'lider', 'rainha']))
         && data.lastEventKind is string && data.lastEventKind in ['', 'damage', 'heal', 'shield', 'levelup']
         && data.lastEventDelta is int && data.lastEventDelta >= -9999 && data.lastEventDelta <= 9999
         && data.lastEventSeq is int && data.lastEventSeq >= 0 && data.lastEventSeq <= 1000000
@@ -689,6 +691,7 @@ service cloud.firestore {
       return url is string && (
         url.size() == 0
         || (url.size() <= 200 && url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
+        || (url.size() <= 200 && url.matches('^/assets/aistudio/[a-zA-Z0-9_\\-\\.]+$'))
         || (url.size() <= 1000 && url.matches('^https://[^\\s]+$'))
         || (url.size() >= 26 && url.size() <= 380000 && (
           url[0:23] == 'data:image/jpeg;base64,'
@@ -1796,6 +1799,8 @@ service cloud.firestore {
               && (!('skills' in incoming()) || isValidCharSkillsList(incoming().skills))
               && (!('yjClassId' in incoming()) || (incoming().yjClassId is string && incoming().yjClassId.size() <= 32 && incoming().yjClassId in ['', 'capita', 'atacante', 'zagueira', 'goleira', 'reserva']))
               && (!('yjSkillPicks' in incoming()) || isValidYjSkillPicksList(incoming().yjSkillPicks))
+              && (!('savagery' in incoming()) || (incoming().savagery is int && incoming().savagery >= 0 && incoming().savagery <= 100))
+              && (!('yjHierarchyRole' in incoming()) || (incoming().yjHierarchyRole is string && incoming().yjHierarchyRole.size() <= 32 && incoming().yjHierarchyRole in ['', 'sobrevivente', 'profetiza', 'lider', 'rainha']))
               && (!('updatedAt' in incoming()) || incoming().updatedAt is timestamp))
             || (
               isValidPartyCharacter(incoming(), charId)

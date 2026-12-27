@@ -36,13 +36,16 @@ import {
   ThemeId,
   VALID_ICON_IDS,
   YjClassId,
+  YjHierarchyRole,
   YjSkillPick,
   clamp,
   clampWeight,
   isValidHexColor,
   sanitizeAttributes,
+  sanitizeSavagery,
   sanitizeSkills,
   sanitizeYjClassId,
+  sanitizeYjHierarchyRole,
   sanitizeYjSkillPicks,
 } from '../types/character';
 import {
@@ -424,6 +427,8 @@ export interface LiveLobbyCharacter {
   skills?: CharacterSkill[];
   yjClassId?: YjClassId | '';
   yjSkillPicks?: YjSkillPick[];
+  savagery?: number;
+  yjHierarchyRole?: YjHierarchyRole | '';
   money?: number;
   fame?: number;
   lastEventKind: LobbyEventKind;
@@ -679,6 +684,8 @@ function buildRemoteLobbyCharacterFields(
     skillId: sanitizeRemoteId(p.skillId).slice(0, 80),
     skillName: p.skillName.slice(0, 80),
   }));
+  const safeSavagery = sanitizeSavagery(c.savagery);
+  const safeYjHierarchyRole = sanitizeYjHierarchyRole(c.yjHierarchyRole);
 
   return {
     id: sanitizeRemoteId(entry.id),
@@ -711,6 +718,8 @@ function buildRemoteLobbyCharacterFields(
     skills: safeSkills,
     yjClassId: safeYjClassId,
     yjSkillPicks: safeYjSkillPicks,
+    savagery: safeSavagery,
+    yjHierarchyRole: safeYjHierarchyRole,
     money: clamp(c.money ?? 0, -999999, 999999),
     fame: clamp(c.fame ?? 0, -999999, 999999),
     lastEventKind: validEvents.includes(entry.lastEventKind)
@@ -2650,9 +2659,12 @@ export function safeHomeBgImageUrl(url?: string | null): string {
   if (!url) return '';
   const trimmed = url.trim();
   if (
-    trimmed.startsWith('/src/assets/images/') &&
-    trimmed.length <= 200 &&
-    /^\/src\/assets\/images\/[a-zA-Z0-9_\-.]+$/.test(trimmed)
+    (trimmed.startsWith('/src/assets/images/') &&
+      trimmed.length <= 200 &&
+      /^\/src\/assets\/images\/[a-zA-Z0-9_\-.]+$/.test(trimmed)) ||
+    (trimmed.startsWith('/assets/aistudio/') &&
+      trimmed.length <= 200 &&
+      /^\/assets\/aistudio\/[a-zA-Z0-9_\-.]+$/.test(trimmed))
   ) {
     return trimmed;
   }
@@ -7356,6 +7368,13 @@ function sanitizeYjImageUrl(raw: string | undefined): string {
   const val = (raw || '').trim();
   if (!val) return '';
   if (val.startsWith('/src/assets/images/') && val.length <= 200) return val;
+  if (
+    val.startsWith('/assets/aistudio/') &&
+    val.length <= 200 &&
+    /^\/assets\/aistudio\/[a-zA-Z0-9_\-.]+$/.test(val)
+  ) {
+    return val;
+  }
   if (/^https:\/\/[^\s]+$/.test(val) && val.length <= 1000) return val;
   if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(val) && val.length <= 380000) {
     return val;
@@ -7746,6 +7765,93 @@ export async function assignLobbyCharacterYjClass(
       throw toReadableServiceError(wrapped, 'Não foi possível atribuir a classe.');
     }
   }
+}
+
+export async function updateLobbyCharacterSavagery(
+  partyId: string,
+  charId: string,
+  savagery: number,
+  yjHierarchyRole?: YjHierarchyRole | '',
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user) || !isValidPartyCode(partyId)) {
+    throw new Error('Apenas o Mestre pode editar a Selvageria em Yellowjackets.');
+  }
+  const safeCharId = sanitizeRemoteId(charId);
+  const safeSavagery = sanitizeSavagery(savagery);
+  const path = `parties/${partyId}/characters/${safeCharId}`;
+  const patch: Record<string, unknown> = {
+    savagery: safeSavagery,
+    updatedAt: serverTimestamp(),
+  };
+  if (yjHierarchyRole !== undefined) {
+    patch.yjHierarchyRole = sanitizeYjHierarchyRole(yjHierarchyRole);
+  }
+  try {
+    await updateDoc(doc(db, 'parties', partyId, 'characters', safeCharId), patch);
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível atualizar a Selvageria.');
+    }
+  }
+}
+
+export async function syncOfficialYellowjacketsMechanics(): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode sincronizar as mecânicas oficiais.');
+  }
+  const existingSnap = await getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(300)));
+  const existingById = new Map(
+    existingSnap.docs.map((d) => [d.id, d.data() as YellowjacketsCatalogEntry]),
+  );
+  const officialMechs = YELLOWJACKETS_STARTER_CATALOG.filter((item) => item.kind === 'mechanic');
+  const batch = writeBatch(db);
+  let writes = 0;
+
+  for (const item of officialMechs) {
+    const prev = existingById.get(item.id);
+    const safeId = sanitizeRemoteId(item.id).slice(0, 80);
+    batch.set(doc(db, 'yellowjacketsCatalog', safeId), {
+      id: safeId,
+      kind: 'mechanic',
+      name: item.name.trim().slice(0, 80),
+      subtitle: item.subtitle.trim().slice(0, 80),
+      description: item.description.trim().slice(0, 1200),
+      attributes: item.attributes.trim().slice(0, 240),
+      passive: item.passive.trim().slice(0, 360),
+      weakness: item.weakness.trim().slice(0, 360),
+      imageUrl: sanitizeYjImageUrl(prev?.imageUrl || item.imageUrl),
+      galleryImages: sanitizeYjGallery(
+        prev?.galleryImages && prev.galleryImages.length > 0
+          ? prev.galleryImages
+          : item.galleryImages,
+      ),
+      requirements: [],
+      outputQty: 1,
+      clothingSlot: '',
+      warmthBonus: 0,
+      sortOrder: clamp(Math.round(item.sortOrder || 0), 0, 10000),
+      createdAt: prev?.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    writes += 1;
+  }
+  if (writes > 0) {
+    await batch.commit();
+  }
+  return writes;
+}
+
+export async function syncAllOfficialYellowjackets(): Promise<{
+  classesAndHiveWrites: number;
+  mechanicsWrites: number;
+}> {
+  const classesAndHiveWrites = await syncOfficialYellowjacketsClassesAndHive(false);
+  const mechanicsWrites = await syncOfficialYellowjacketsMechanics();
+  return { classesAndHiveWrites, mechanicsWrites };
 }
 
 export async function purchaseYjHiveSkill(
