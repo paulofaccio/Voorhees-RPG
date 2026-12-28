@@ -691,9 +691,8 @@ service cloud.firestore {
 
     function isValidHomeBgUrl(url) {
       return url is string && (
-        url.size() == 0
-        || (url.size() <= 200 && url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$'))
-        || (url.size() <= 200 && url.matches('^/assets/aistudio/[a-zA-Z0-9_\\-\\.]+$'))
+        url == ''
+        || (url.size() <= 200 && url.matches('^/(src/assets/images|assets/aistudio)/[a-zA-Z0-9_\\-\\.]+$'))
         || (url.size() <= 1000 && url.matches('^https://[^\\s]+$'))
         || (url.size() >= 26 && url.size() <= 380000 && (
           url[0:23] == 'data:image/jpeg;base64,'
@@ -715,16 +714,20 @@ service cloud.firestore {
     }
 
     function isValidVoorheesSocialList(list) {
-      return list is list
-        && list.size() <= 8
-        && (list.size() <= 0 || isValidVoorheesSocial(list[0]))
-        && (list.size() <= 1 || isValidVoorheesSocial(list[1]))
-        && (list.size() <= 2 || isValidVoorheesSocial(list[2]))
-        && (list.size() <= 3 || isValidVoorheesSocial(list[3]))
-        && (list.size() <= 4 || isValidVoorheesSocial(list[4]))
-        && (list.size() <= 5 || isValidVoorheesSocial(list[5]))
-        && (list.size() <= 6 || isValidVoorheesSocial(list[6]))
-        && (list.size() <= 7 || isValidVoorheesSocial(list[7]));
+      return list is list && (
+        list.size() == 0
+        || (
+          list.size() <= 8
+          && (list.size() < 1 || isValidVoorheesSocial(list[0]))
+          && (list.size() < 2 || isValidVoorheesSocial(list[1]))
+          && (list.size() < 3 || isValidVoorheesSocial(list[2]))
+          && (list.size() < 4 || isValidVoorheesSocial(list[3]))
+          && (list.size() < 5 || isValidVoorheesSocial(list[4]))
+          && (list.size() < 6 || isValidVoorheesSocial(list[5]))
+          && (list.size() < 7 || isValidVoorheesSocial(list[6]))
+          && (list.size() < 8 || isValidVoorheesSocial(list[7]))
+        )
+      );
     }
 
     function isValidHomeScreamFields(data) {

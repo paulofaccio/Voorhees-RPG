@@ -3200,24 +3200,24 @@ export async function updateHomeConfig(payload: {
         : existingVoorheesSocials;
     const nextWorldEscolaCoverImage =
       payload.worldEscolaCoverImage !== undefined
-        ? safeNotificationImageUrl(payload.worldEscolaCoverImage)
-        : safeNotificationImageUrl(prev?.worldEscolaCoverImage);
+        ? safeHomeBgImageUrl(payload.worldEscolaCoverImage)
+        : safeHomeBgImageUrl(prev?.worldEscolaCoverImage);
     const nextWorldScreamCoverImage =
       payload.worldScreamCoverImage !== undefined
-        ? safeNotificationImageUrl(payload.worldScreamCoverImage)
-        : safeNotificationImageUrl(prev?.worldScreamCoverImage);
+        ? safeHomeBgImageUrl(payload.worldScreamCoverImage)
+        : safeHomeBgImageUrl(prev?.worldScreamCoverImage);
     const nextWorldWitchCoverImage =
       payload.worldWitchCoverImage !== undefined
-        ? safeNotificationImageUrl(payload.worldWitchCoverImage)
-        : safeNotificationImageUrl(prev?.worldWitchCoverImage);
+        ? safeHomeBgImageUrl(payload.worldWitchCoverImage)
+        : safeHomeBgImageUrl(prev?.worldWitchCoverImage);
     const nextWorldCidadeCoverImage =
       payload.worldCidadeCoverImage !== undefined
-        ? safeNotificationImageUrl(payload.worldCidadeCoverImage)
-        : safeNotificationImageUrl(prev?.worldCidadeCoverImage);
+        ? safeHomeBgImageUrl(payload.worldCidadeCoverImage)
+        : safeHomeBgImageUrl(prev?.worldCidadeCoverImage);
     const nextWorldYellowjacketsCoverImage =
       payload.worldYellowjacketsCoverImage !== undefined
-        ? safeNotificationImageUrl(payload.worldYellowjacketsCoverImage)
-        : safeNotificationImageUrl(prev?.worldYellowjacketsCoverImage);
+        ? safeHomeBgImageUrl(payload.worldYellowjacketsCoverImage)
+        : safeHomeBgImageUrl(prev?.worldYellowjacketsCoverImage);
 
     const nextYjUnlocked =
       payload.yellowjacketsUnlocked !== undefined
@@ -3278,23 +3278,50 @@ export async function updateHomeConfig(payload: {
     // so appConfig/home stays lightweight (< 10 KB) and never exceeds Firestore's 1 MiB doc limit.
     // Untouched slots (explicitValue === undefined) are left untouched in Firestore.
     const isPermissionError = (err: unknown): boolean => {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '').toLowerCase()
+          : '';
       const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase();
-      return msg.includes('permission-denied') || msg.includes('insufficient permissions');
+      return (
+        code.includes('permission-denied') ||
+        msg.includes('permission-denied') ||
+        msg.includes('insufficient permissions')
+      );
     };
 
     const runWithAdminTokenRetry = async <T,>(
       targetPath: string,
       fn: () => Promise<T>,
     ): Promise<T> => {
-      lastFailedPath = targetPath;
       try {
         return await fn();
       } catch (err) {
+        lastFailedPath = targetPath;
         if (!isPermissionError(err)) {
           throw err;
         }
         await user.getIdToken(true).catch(() => {});
-        return await fn();
+        try {
+          return await fn();
+        } catch (retryErr) {
+          lastFailedPath = targetPath;
+          const tokenRes = await user.getIdTokenResult(false).catch(() => null);
+          const rawCode =
+            retryErr && typeof retryErr === 'object' && 'code' in retryErr
+              ? String((retryErr as { code?: unknown }).code ?? '')
+              : '';
+          console.error('[updateHomeConfig] write failed', {
+            targetPath,
+            code: rawCode,
+            message: retryErr instanceof Error ? retryErr.message : String(retryErr),
+            email: user.email,
+            emailVerified: user.emailVerified,
+            tokenEmail: tokenRes?.claims?.email,
+            tokenEmailVerified: tokenRes?.claims?.email_verified,
+          });
+          throw retryErr;
+        }
       }
     };
 
@@ -3323,6 +3350,7 @@ export async function updateHomeConfig(payload: {
             }),
           );
         } catch (wpErr) {
+          lastFailedPath = wallpaperPath;
           handleFirestoreError(wpErr, OperationType.WRITE, wallpaperPath);
         }
         return '';
@@ -3357,58 +3385,65 @@ export async function updateHomeConfig(payload: {
       resolveAndPersistSlot('cover_yellowjackets', payload.worldYellowjacketsCoverImage, nextWorldYellowjacketsCoverImage),
     ]);
 
+    const nextHomePayload = {
+      bgMode: nextBgMode,
+      presetId: nextPresetId,
+      bgImage: persistedBgImage,
+      bgOverlay: nextBgOverlay,
+      preLobbyBgMode: nextPreLobbyBgMode,
+      preLobbyPresetId: nextPreLobbyPresetId,
+      preLobbyBgImage: persistedPreLobbyBgImage,
+      preLobbyBgOverlay: nextPreLobbyBgOverlay,
+      preLobbyEffect: nextPreLobbyEffect,
+      preLobbySlideDurationSec: nextPreLobbySlideDurationSec,
+      preLobbySlideCount: nextPreLobbySlideCount,
+      activePartyId: nextPartyId,
+      activePartyName: nextPartyName,
+      activeLobbyOpen: nextLobbyOpen,
+      screamBgMode: nextScreamBgMode,
+      screamPresetId: nextScreamPresetId,
+      screamBgImage: persistedScreamBgImage,
+      screamBgOverlay: nextScreamBgOverlay,
+      screamActivePartyId: nextScreamPartyId,
+      screamActivePartyName: nextScreamPartyName,
+      screamActiveLobbyOpen: nextScreamLobbyOpen,
+      activeCidadeRoomId: nextCidadeRoomId,
+      activeCidadeOpen: nextCidadeOpen,
+      voorheesBio: nextVoorheesBio,
+      voorheesSocials: nextVoorheesSocials,
+      worldEscolaCoverImage: persistedCoverEscola,
+      worldScreamCoverImage: persistedCoverScream,
+      worldWitchCoverImage: persistedCoverWitch,
+      worldCidadeCoverImage: persistedCoverCidade,
+      worldYellowjacketsCoverImage: persistedCoverYj,
+      yellowjacketsUnlocked: nextYjUnlocked,
+      yellowjacketsBgMode: nextYjBgMode,
+      yellowjacketsPresetId: nextYjPresetId,
+      yellowjacketsBgImage: persistedYjBgImage,
+      yellowjacketsBgOverlay: nextYjBgOverlay,
+      yellowjacketsActivePartyId: nextYjPartyId,
+      yellowjacketsActivePartyName: nextYjPartyName,
+      yellowjacketsActiveLobbyOpen: nextYjLobbyOpen,
+      updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
+      updatedAt: serverTimestamp(),
+    };
+
     await runWithAdminTokenRetry(path, () =>
-      setDoc(doc(db, 'appConfig', 'home'), {
-        bgMode: nextBgMode,
-        presetId: nextPresetId,
-        bgImage: persistedBgImage,
-        bgOverlay: nextBgOverlay,
-        preLobbyBgMode: nextPreLobbyBgMode,
-        preLobbyPresetId: nextPreLobbyPresetId,
-        preLobbyBgImage: persistedPreLobbyBgImage,
-        preLobbyBgOverlay: nextPreLobbyBgOverlay,
-        preLobbyEffect: nextPreLobbyEffect,
-        preLobbySlideDurationSec: nextPreLobbySlideDurationSec,
-        preLobbySlideCount: nextPreLobbySlideCount,
-        activePartyId: nextPartyId,
-        activePartyName: nextPartyName,
-        activeLobbyOpen: nextLobbyOpen,
-        screamBgMode: nextScreamBgMode,
-        screamPresetId: nextScreamPresetId,
-        screamBgImage: persistedScreamBgImage,
-        screamBgOverlay: nextScreamBgOverlay,
-        screamActivePartyId: nextScreamPartyId,
-        screamActivePartyName: nextScreamPartyName,
-        screamActiveLobbyOpen: nextScreamLobbyOpen,
-        activeCidadeRoomId: nextCidadeRoomId,
-        activeCidadeOpen: nextCidadeOpen,
-        voorheesBio: nextVoorheesBio,
-        voorheesSocials: nextVoorheesSocials,
-        worldEscolaCoverImage: persistedCoverEscola,
-        worldScreamCoverImage: persistedCoverScream,
-        worldWitchCoverImage: persistedCoverWitch,
-        worldCidadeCoverImage: persistedCoverCidade,
-        worldYellowjacketsCoverImage: persistedCoverYj,
-        yellowjacketsUnlocked: nextYjUnlocked,
-        yellowjacketsBgMode: nextYjBgMode,
-        yellowjacketsPresetId: nextYjPresetId,
-        yellowjacketsBgImage: persistedYjBgImage,
-        yellowjacketsBgOverlay: nextYjBgOverlay,
-        yellowjacketsActivePartyId: nextYjPartyId,
-        yellowjacketsActivePartyName: nextYjPartyName,
-        yellowjacketsActiveLobbyOpen: nextYjLobbyOpen,
-        updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
-        updatedAt: serverTimestamp(),
-      }),
+      setDoc(doc(db, 'appConfig', 'home'), nextHomePayload),
     );
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message.toLowerCase() : '';
+    const errCode =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
     if (
+      errCode.toLowerCase().includes('permission-denied') ||
       rawMsg.includes('permission-denied') ||
       rawMsg.includes('insufficient permissions')
     ) {
       throw new Error(
-        `Permissão negada no servidor (${lastFailedPath}) para ${user.email ?? 'sua conta'}. Tente sair e entrar novamente pelo Google.`,
+        `Permissão negada no servidor (${lastFailedPath}${errCode ? ` · ${errCode}` : ''}) para ${user.email ?? 'sua conta'}. Tente sair e entrar novamente pelo Google.`,
       );
     }
     if (error instanceof Error && error.message.startsWith('{"error":')) {
