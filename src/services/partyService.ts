@@ -68,6 +68,8 @@ import {
   YellowjacketsCatalogKind,
   YellowjacketsRequirement,
   YjClothingSlot,
+  convertYjFoodTextToPositive,
+  isOfficialYellowjacketsEntryId,
   matchesIngredientName,
 } from '../data/yellowjacketsDefaults';
 
@@ -7335,6 +7337,7 @@ export interface YellowjacketsCatalogEntry {
   skillCost?: number;
   skillCurrency?: 'money' | 'fame';
   maxPlayers?: number;
+  deleted?: boolean;
   sortOrder: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -7645,16 +7648,76 @@ export async function upsertYellowjacketsCatalogEntry(
   }
 }
 
-export async function deleteYellowjacketsCatalogEntry(entryId: string): Promise<void> {
+export async function deleteYellowjacketsCatalogEntry(
+  entryOrId: string | YellowjacketsCatalogEntry,
+): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Apenas o Mestre pode excluir registros de Yellowjackets.');
   }
-  const safeId = sanitizeRemoteId(entryId).slice(0, 80);
+  const rawId = typeof entryOrId === 'string' ? entryOrId : entryOrId.id;
+  const safeId = sanitizeRemoteId(rawId).slice(0, 80);
   if (!safeId) return;
   const path = `yellowjacketsCatalog/${safeId}`;
+  const ref = doc(db, 'yellowjacketsCatalog', safeId);
+
   try {
-    await runWithAdminTokenRetry(path, () => deleteDoc(doc(db, 'yellowjacketsCatalog', safeId)));
+    if (isOfficialYellowjacketsEntryId(safeId)) {
+      const fallbackTpl = YELLOWJACKETS_STARTER_CATALOG.find((item) => item.id === safeId);
+      const source = typeof entryOrId === 'object' ? entryOrId : fallbackTpl;
+      let existingCreatedAt: Timestamp | ReturnType<typeof serverTimestamp> = serverTimestamp();
+      let existingData: Partial<YellowjacketsCatalogEntry> | null = null;
+      try {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          existingData = snap.data() as Partial<YellowjacketsCatalogEntry>;
+          if (existingData.createdAt) {
+            existingCreatedAt = existingData.createdAt;
+          }
+        }
+      } catch {
+        // fallback to serverTimestamp
+      }
+
+      const validKind: YellowjacketsCatalogKind =
+        source && VALID_YJ_KINDS.includes(source.kind)
+          ? source.kind
+          : existingData?.kind && VALID_YJ_KINDS.includes(existingData.kind)
+            ? existingData.kind
+            : 'item';
+
+      await runWithAdminTokenRetry(path, () =>
+        setDoc(ref, {
+          id: safeId,
+          kind: validKind,
+          name: ((existingData?.name || source?.name || safeId) as string).trim().slice(0, 80) || safeId,
+          subtitle: ((existingData?.subtitle ?? source?.subtitle) || '').trim().slice(0, 80),
+          description: ((existingData?.description ?? source?.description) || '').trim().slice(0, 1200),
+          attributes: ((existingData?.attributes ?? source?.attributes) || '').trim().slice(0, 240),
+          passive: ((existingData?.passive ?? source?.passive) || '').trim().slice(0, 360),
+          weakness: ((existingData?.weakness ?? source?.weakness) || '').trim().slice(0, 360),
+          imageUrl: '',
+          galleryImages: [],
+          requirements: sanitizeYjRequirements(existingData?.requirements ?? source?.requirements),
+          outputQty: clamp(Math.round(Number(existingData?.outputQty ?? source?.outputQty ?? 1)), 1, 99),
+          clothingSlot:
+            validKind === 'sewing'
+              ? sanitizeYjClothingSlot(existingData?.clothingSlot ?? source?.clothingSlot)
+              : '',
+          warmthBonus:
+            validKind === 'sewing'
+              ? clamp(Math.round(Number(existingData?.warmthBonus ?? source?.warmthBonus ?? 0)), 0, 100)
+              : 0,
+          deleted: true,
+          sortOrder: clamp(Math.round(Number(existingData?.sortOrder ?? source?.sortOrder ?? 0)), 0, 10000),
+          createdAt: existingCreatedAt,
+          updatedAt: serverTimestamp(),
+        }),
+      );
+      return;
+    }
+
+    await runWithAdminTokenRetry(path, () => deleteDoc(ref));
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.DELETE, path);
@@ -7780,6 +7843,7 @@ export async function syncOfficialYellowjacketsClassesAndHive(
   for (let i = 0; i < YJ_CLASSES.length; i += 1) {
     const cls = YJ_CLASSES[i];
     const prev = existingById.get(cls.catalogId);
+    if (prev?.deleted) continue;
     if (!prev || resetClassCards || !prev.yjClassId) {
       batch.set(doc(db, 'yellowjacketsCatalog', cls.catalogId), {
         id: cls.catalogId,
@@ -7808,7 +7872,8 @@ export async function syncOfficialYellowjacketsClassesAndHive(
 
   for (let i = 0; i < YJ_HIVE_SKILLS.length; i += 1) {
     const sk = YJ_HIVE_SKILLS[i];
-    if (!existingById.has(sk.id)) {
+    const prevSk = existingById.get(sk.id);
+    if (!prevSk) {
       batch.set(doc(db, 'yellowjacketsCatalog', sk.id), {
         id: sk.id,
         kind: 'hive_skill',
@@ -7935,6 +8000,7 @@ export async function syncOfficialYellowjacketsMechanics(): Promise<number> {
 
   for (const item of officialMechs) {
     const prev = existingById.get(item.id);
+    if (prev?.deleted) continue;
     const { safeId, data } = buildYjStarterPayload(item, prev);
     batch.set(doc(db, 'yellowjacketsCatalog', safeId), data);
     writes += 1;
@@ -7943,6 +8009,52 @@ export async function syncOfficialYellowjacketsMechanics(): Promise<number> {
     await runWithAdminTokenRetry('yellowjacketsCatalog/commitMech', () => batch.commit());
   }
   return writes;
+}
+
+export async function migrateYellowjacketsFoodSignsInFirestore(): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) return 0;
+  const existingSnap = await runWithAdminTokenRetry('yellowjacketsCatalog/migrateFoods', () =>
+    getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(500))),
+  );
+  const updates: { id: string; patch: Record<string, unknown> }[] = [];
+  for (const snapDoc of existingSnap.docs) {
+    const data = snapDoc.data() as YellowjacketsCatalogEntry;
+    if (data.deleted || data.kind !== 'recipe') continue;
+    const nextSubtitle = convertYjFoodTextToPositive(data.subtitle || '').slice(0, 80);
+    const nextAttributes = convertYjFoodTextToPositive(data.attributes || '').slice(0, 240);
+    const nextDescription = convertYjFoodTextToPositive(data.description || '').slice(0, 1200);
+    const nextPassive = convertYjFoodTextToPositive(data.passive || '').slice(0, 360);
+    if (
+      nextSubtitle !== (data.subtitle || '') ||
+      nextAttributes !== (data.attributes || '') ||
+      nextDescription !== (data.description || '') ||
+      nextPassive !== (data.passive || '')
+    ) {
+      updates.push({
+        id: snapDoc.id,
+        patch: {
+          subtitle: nextSubtitle,
+          attributes: nextAttributes,
+          description: nextDescription,
+          passive: nextPassive,
+          updatedAt: serverTimestamp(),
+        },
+      });
+    }
+  }
+  if (updates.length === 0) return 0;
+  for (let i = 0; i < updates.length; i += 400) {
+    const chunk = updates.slice(i, i + 400);
+    await runWithAdminTokenRetry('yellowjacketsCatalog/commitFoodSigns', async () => {
+      const batch = writeBatch(db);
+      for (const u of chunk) {
+        batch.update(doc(db, 'yellowjacketsCatalog', u.id), u.patch);
+      }
+      await batch.commit();
+    });
+  }
+  return updates.length;
 }
 
 export async function syncOfficialYellowjacketsSurvivalCatalog(): Promise<number> {
@@ -7965,8 +8077,8 @@ export async function syncOfficialYellowjacketsSurvivalCatalog(): Promise<number
   const toCreate = YELLOWJACKETS_STARTER_CATALOG.filter(
     (item) => survivalKinds.has(item.kind) && !existingIds.has(item.id),
   );
-  if (toCreate.length === 0) return 0;
 
+  let totalWrites = 0;
   for (let i = 0; i < toCreate.length; i += 400) {
     const chunk = toCreate.slice(i, i + 400);
     await runWithAdminTokenRetry('yellowjacketsCatalog/commitSurvival', async () => {
@@ -7977,8 +8089,11 @@ export async function syncOfficialYellowjacketsSurvivalCatalog(): Promise<number
       }
       await batch.commit();
     });
+    totalWrites += chunk.length;
   }
-  return toCreate.length;
+
+  const migratedFoods = await migrateYellowjacketsFoodSignsInFirestore();
+  return totalWrites + migratedFoods;
 }
 
 export async function syncAllOfficialYellowjackets(): Promise<{

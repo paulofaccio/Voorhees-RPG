@@ -277,7 +277,10 @@ export function AttributesPanel({
       YJ_BASE_ATTRIBUTES.some(
         (b) =>
           !attributes.some(
-            (a) => a.id === b.id || a.name.toLowerCase() === b.name.toLowerCase(),
+            (a) =>
+              a.id === b.id ||
+              a.name.toLowerCase() === b.name.toLowerCase() ||
+              a.name.toLowerCase().includes(`(${b.code.toLowerCase()})`),
           ),
       ) ||
       skills.length === 0);

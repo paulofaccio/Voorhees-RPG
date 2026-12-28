@@ -2158,6 +2158,7 @@
         "skillCost": { "type": "integer", "description": "Editable purchase cost for Hive skills (0..999)." },
         "skillCurrency": { "type": "string", "enum": ["money", "fame"], "description": "Currency used when purchasing Hive skills." },
         "maxPlayers": { "type": "integer", "description": "Optional player limit per class (0..12)." },
+        "deleted": { "type": "boolean", "description": "Optional tombstone flag to permanently hide deleted official catalog items." },
         "sortOrder": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

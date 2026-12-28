@@ -307,6 +307,7 @@ import {
   createYellowjacketsBaseSkills,
   getYjClassMeta,
   getYjSavageryStage,
+  normalizeYellowjacketsAttributes,
 } from './data/yellowjacketsDefaults';
 import { NpcCharactersModal } from './components/NpcCharactersModal';
 import { CampaignCluesModal } from './components/CampaignCluesModal';
@@ -461,8 +462,11 @@ function loadInitialRoster(universe: RpgUniverse = 'escola'): LobbyRosterEntry[]
                 money: clamp(e.character?.money ?? 0, -999999, 999999),
                 fame: clamp(e.character?.fame ?? 0, -999999, 999999),
                 attributes:
-                  universe === 'yellowjackets' && rawAttrs.length === 0
-                    ? createYellowjacketsBaseAttributes()
+                  universe === 'yellowjackets'
+                    ? normalizeYellowjacketsAttributes(
+                        rawAttrs,
+                        sanitizeYjClassId(e.character?.yjClassId),
+                      ).attributes
                     : rawAttrs,
                 skills:
                   universe === 'yellowjackets' && rawSkills.length === 0
@@ -2695,6 +2699,30 @@ export default function App() {
       return changed ? next : prev;
     });
   }, [confirmedOwnedPartyId, ownerRemoteChars]);
+
+  // Auto-migrate existing Yellowjackets roster sheets with legacy 4 attributes to the 6 base attributes
+  useEffect(() => {
+    if (activeUniverse !== 'yellowjackets') return;
+    setRoster((prev) => {
+      let anyChanged = false;
+      const next = prev.map((entry) => {
+        const res = normalizeYellowjacketsAttributes(
+          entry.character.attributes,
+          sanitizeYjClassId(entry.character.yjClassId),
+        );
+        if (!res.changed) return entry;
+        anyChanged = true;
+        return {
+          ...entry,
+          character: {
+            ...entry.character,
+            attributes: res.attributes,
+          },
+        };
+      });
+      return anyChanged ? next : prev;
+    });
+  }, [activeUniverse, roster]);
 
   useEffect(() => {
     if (
@@ -5663,17 +5691,10 @@ export default function App() {
       .map((e) => ({ name: e.name, attributeCode: e.attributeCode }));
     setCharacter((prev) => {
       const curAttrs = prev.attributes ?? [];
-      const attrNames = new Set(curAttrs.map((a) => a.name.trim().toLowerCase()));
-      const mergedAttrs = [...curAttrs];
-      for (const base of YJ_BASE_ATTRIBUTES) {
-        const fullName = `${base.name} (${base.code})`;
-        if (
-          !attrNames.has(fullName.toLowerCase()) &&
-          !attrNames.has(base.name.toLowerCase())
-        ) {
-          mergedAttrs.push({ id: base.id, name: fullName, value: 0 });
-        }
-      }
+      const { attributes: mergedAttrs } = normalizeYellowjacketsAttributes(
+        curAttrs,
+        sanitizeYjClassId(prev.yjClassId),
+      );
 
       const curSkills = prev.skills ?? [];
       const skillNames = new Set(curSkills.map((s) => s.name.trim().toLowerCase()));
@@ -6013,7 +6034,13 @@ export default function App() {
           hunger: liveInspectedChar.showHunger,
           thirst: liveInspectedChar.showThirst,
         },
-        attributes: liveInspectedChar.attributes ?? [],
+        attributes:
+          resolveSafeUniverse(watchedParty.universe) === 'yellowjackets'
+            ? normalizeYellowjacketsAttributes(
+                liveInspectedChar.attributes,
+                sanitizeYjClassId(liveInspectedChar.yjClassId),
+              ).attributes
+            : (liveInspectedChar.attributes ?? []),
         skills: liveInspectedChar.skills ?? [],
         yjClassId: sanitizeYjClassId(liveInspectedChar.yjClassId),
         yjSkillPicks: sanitizeYjSkillPicks(liveInspectedChar.yjSkillPicks),

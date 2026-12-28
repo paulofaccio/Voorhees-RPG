@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -56,6 +56,7 @@ import {
   YellowjacketsGeneralTabId,
   YellowjacketsRequirement,
   YjClothingSlot,
+  convertYjFoodTextToPositive,
   getYjClassMeta,
   getYjSavageryStage,
   isFoundOnlyYjWeapon,
@@ -81,6 +82,7 @@ import {
   deleteYjBuilding,
   donateYjBackpackItem,
   equipYjClothingItem,
+  migrateYellowjacketsFoodSignsInFirestore,
   removeYjBackpackItem,
   safeHomeBgImageUrl,
   seedYellowjacketsStarterCatalog,
@@ -596,6 +598,25 @@ export function YellowjacketsCatalogPanel({
     }
   }, [initialCraftFilter, scope, craftSyncKey]);
 
+  const didMigrateFoodSignsRef = useRef(false);
+
+  useEffect(() => {
+    if (!isGlobalAdmin || entries.length === 0 || didMigrateFoodSignsRef.current) return;
+    const needsFoodMigration = entries.some(
+      (e) =>
+        !e.deleted &&
+        e.kind === 'recipe' &&
+        (convertYjFoodTextToPositive(e.subtitle || '') !== (e.subtitle || '') ||
+          convertYjFoodTextToPositive(e.attributes || '') !== (e.attributes || '') ||
+          convertYjFoodTextToPositive(e.description || '') !== (e.description || '') ||
+          convertYjFoodTextToPositive(e.passive || '') !== (e.passive || '')),
+    );
+    didMigrateFoodSignsRef.current = true;
+    if (needsFoodMigration) {
+      void migrateYellowjacketsFoodSignsInFirestore().catch(() => {});
+    }
+  }, [isGlobalAdmin, entries]);
+
   useEffect(() => {
     if (!feedback) return;
     const t = window.setTimeout(() => setFeedback(null), 4200);
@@ -657,6 +678,7 @@ export function YellowjacketsCatalogPanel({
   const suggestedItemNames = useMemo(() => {
     const set = new Set<string>(YJ_SUGGESTED_BACKPACK_ITEMS);
     for (const e of entries) {
+      if (e.deleted) continue;
       if (
         e.kind === 'material' ||
         e.kind === 'item' ||
@@ -710,8 +732,19 @@ export function YellowjacketsCatalogPanel({
       hive_skill: [],
     };
     for (const entry of entries) {
+      if (entry.deleted) continue;
       if (map[entry.kind]) {
-        map[entry.kind].push(entry);
+        if (entry.kind === 'recipe') {
+          map[entry.kind].push({
+            ...entry,
+            subtitle: convertYjFoodTextToPositive(entry.subtitle || ''),
+            attributes: convertYjFoodTextToPositive(entry.attributes || ''),
+            description: convertYjFoodTextToPositive(entry.description || ''),
+            passive: convertYjFoodTextToPositive(entry.passive || ''),
+          });
+        } else {
+          map[entry.kind].push(entry);
+        }
       }
     }
     const autoMergeKinds = new Set<YellowjacketsCatalogKind>([
@@ -995,8 +1028,8 @@ export function YellowjacketsCatalogPanel({
     if (!isGlobalAdmin) return;
     setBusyKey(`del:${entry.id}`);
     try {
-      await deleteYellowjacketsCatalogEntry(entry.id);
-      setFeedback({ type: 'ok', text: `"${entry.name}" removido do catálogo.` });
+      await deleteYellowjacketsCatalogEntry(entry);
+      setFeedback({ type: 'ok', text: `"${entry.name}" removido em definitivo do catálogo.` });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -3349,17 +3382,16 @@ export function YellowjacketsCatalogPanel({
                                 >
                                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
-                                {persistedIds.has(entry.id) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteEntry(entry)}
-                                    disabled={busyKey === `del:${entry.id}`}
-                                    aria-label={`Excluir ${entry.name}`}
-                                    className="flex h-7 w-7 items-center justify-center rounded border border-rose-400/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteEntry(entry)}
+                                  disabled={busyKey === `del:${entry.id}`}
+                                  title={`Excluir ${entry.name}`}
+                                  aria-label={`Excluir ${entry.name}`}
+                                  className="flex h-7 w-7 items-center justify-center rounded border border-rose-400/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
                               </div>
                             )}
                           </div>

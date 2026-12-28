@@ -888,6 +888,91 @@ export function applyYjClassBonusDelta(
   };
 }
 
+/**
+ * Ensures any Yellowjackets character sheet has all 6 base attributes
+ * (VIG, FOR, DES, INS, INT, PRE) and migrates legacy 4-attribute sheets
+ * (Força, Agilidade, Intelecto, Vigor).
+ */
+export function normalizeYellowjacketsAttributes(
+  currentAttributes: CharacterAttribute[] | undefined | null,
+  yjClassId?: YjClassId | '' | undefined,
+): { attributes: CharacterAttribute[]; changed: boolean } {
+  const input = Array.isArray(currentAttributes) ? currentAttributes : [];
+  if (input.length === 0) {
+    return { attributes: createYellowjacketsBaseAttributes(), changed: true };
+  }
+
+  const LEGACY_GENERIC_IDS = new Set([
+    'attr-forca',
+    'attr-agilidade',
+    'attr-intelecto',
+    'attr-vigor',
+  ]);
+  const isUntouchedLegacyDefault4 =
+    input.length === 4 &&
+    input.every((a) => LEGACY_GENERIC_IDS.has(a.id) && a.value === 10);
+
+  const findBaseTargetId = (attr: CharacterAttribute): string | null => {
+    const cleanId = (attr.id || '').trim().toLowerCase();
+    const cleanName = (attr.name || '').trim().toLowerCase();
+    for (const b of YJ_BASE_ATTRIBUTES) {
+      if (cleanId === b.id) return b.id;
+      if (cleanName === b.name.toLowerCase()) return b.id;
+      if (cleanName.includes(`(${b.code.toLowerCase()})`)) return b.id;
+    }
+    if (cleanId === 'attr-vigor' || cleanName === 'vigor') return 'yj-attr-vig';
+    if (cleanId === 'attr-forca' || cleanName === 'força' || cleanName === 'forca') {
+      return 'yj-attr-for';
+    }
+    if (cleanId === 'attr-agilidade' || cleanName === 'agilidade' || cleanName === 'destreza') {
+      return 'yj-attr-des';
+    }
+    if (cleanName === 'instinto') return 'yj-attr-ins';
+    if (cleanId === 'attr-intelecto' || cleanName === 'intelecto') return 'yj-attr-int';
+    if (cleanName === 'presença' || cleanName === 'presenca') return 'yj-attr-pre';
+    return null;
+  };
+
+  const baseMap = new Map<string, CharacterAttribute>();
+  for (const b of YJ_BASE_ATTRIBUTES) {
+    baseMap.set(b.id, { id: b.id, name: b.name, value: 0 });
+  }
+  const customExtras: CharacterAttribute[] = [];
+  const classMeta = getYjClassMeta(yjClassId);
+
+  if (isUntouchedLegacyDefault4) {
+    if (classMeta) {
+      for (const [attrId, bonus] of Object.entries(classMeta.attrBonuses)) {
+        const target = baseMap.get(attrId);
+        if (target) target.value += bonus;
+      }
+    }
+    return { attributes: Array.from(baseMap.values()), changed: true };
+  }
+
+  for (const existing of input) {
+    const mappedId = findBaseTargetId(existing);
+    if (mappedId && baseMap.has(mappedId)) {
+      const target = baseMap.get(mappedId)!;
+      target.value = existing.value;
+    } else if (existing.name?.trim()) {
+      customExtras.push(existing);
+    }
+  }
+
+  const next = [...Array.from(baseMap.values()), ...customExtras];
+  const changed =
+    next.length !== input.length ||
+    next.some(
+      (a, idx) =>
+        a.id !== input[idx]?.id ||
+        a.name !== input[idx]?.name ||
+        a.value !== input[idx]?.value,
+    );
+
+  return { attributes: next, changed };
+}
+
 export interface YjSavageryStage {
   minPercent: number;
   maxPercent: number;
@@ -2194,9 +2279,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_maionese',
     kind: 'recipe',
     name: 'Maionese',
-    subtitle: 'Comida · -1 de fome por unidade',
+    subtitle: 'Comida · +1 de fome por unidade',
     description: 'Molho cremoso batido no acampamento com ovos, gordura e vegetais frescos.',
-    attributes: 'Efeito: -1 de fome por unidade',
+    attributes: 'Efeito: +1 de fome por unidade',
     passive: 'Acompanhamento energético fácil de porcionar.',
     weakness: 'Estraga rápido se ficar fora da dispensa.',
     imageUrl: '',
@@ -2213,9 +2298,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_peixe_molho',
     kind: 'recipe',
     name: 'Peixe ao Molho',
-    subtitle: 'Comida Coletiva · -1 de fome (até 3 pessoas)',
+    subtitle: 'Comida Coletiva · +1 de fome (até 3 pessoas)',
     description: 'Panelada de peixes cozidos lentamente em água com ervas e legumes da mata.',
-    attributes: 'Efeito: -1 de fome (até 3 pessoas)',
+    attributes: 'Efeito: +1 de fome (até 3 pessoas)',
     passive: 'Ótimo prato para alimentar um grupo pequeno.',
     weakness: '',
     imageUrl: '',
@@ -2232,9 +2317,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_geleia_frutas',
     kind: 'recipe',
     name: 'Geleia de Frutas',
-    subtitle: 'Comida · -1 de fome por unidade',
+    subtitle: 'Comida · +1 de fome por unidade',
     description: 'Doce concentrado feito ao apurar frutas silvestres com mel sobre fogo baixo.',
-    attributes: 'Efeito: -1 de fome por unidade',
+    attributes: 'Efeito: +1 de fome por unidade',
     passive: 'Conserva por vários dias sem estragar facilmente.',
     weakness: '',
     imageUrl: '',
@@ -2250,9 +2335,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_pure_batata',
     kind: 'recipe',
     name: 'Purê de Batata',
-    subtitle: 'Comida · -1 de fome por unidade',
+    subtitle: 'Comida · +1 de fome por unidade',
     description: 'Tubérculos e vegetais amassados com leite e gordura quente para aquecer o estômago.',
-    attributes: 'Efeito: -1 de fome por unidade',
+    attributes: 'Efeito: +1 de fome por unidade',
     passive: 'Refeição reconfortante em noites frias.',
     weakness: '',
     imageUrl: '',
@@ -2269,9 +2354,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_torta_frango',
     kind: 'recipe',
     name: 'Torta de Frango',
-    subtitle: 'Comida Coletiva · -2 de fome (até 4 pessoas)',
+    subtitle: 'Comida Coletiva · +2 de fome (até 4 pessoas)',
     description: 'Torta rústica assada na grelha com carne de pássaros, leite, ovos e legumes.',
-    attributes: 'Efeito: -2 de fome (até 4 pessoas)',
+    attributes: 'Efeito: +2 de fome (até 4 pessoas)',
     passive: 'Refeição farta ideal para dividir após uma boa caçada.',
     weakness: '',
     imageUrl: '',
@@ -2289,9 +2374,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_moqueca_peixe',
     kind: 'recipe',
     name: 'Moqueca de Peixe',
-    subtitle: 'Comida · -2 de fome por unidade',
+    subtitle: 'Comida · +2 de fome por unidade',
     description: 'Ensopado aromático de peixes frescos cozidos com vegetais, leite e caldo quente.',
-    attributes: 'Efeito: -2 de fome por unidade',
+    attributes: 'Efeito: +2 de fome por unidade',
     passive: 'Aquece bem o corpo e repõe energia vital.',
     weakness: '',
     imageUrl: '',
@@ -2309,9 +2394,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_salada',
     kind: 'recipe',
     name: 'Salada',
-    subtitle: 'Comida Leve · -1 de fome por unidade',
+    subtitle: 'Comida Leve · +1 de fome por unidade',
     description: 'Combinação fresca de vegetais e ervas lavadas para manter a equipe nutrida sem acender fogo.',
-    attributes: 'Efeito: -1 de fome por unidade',
+    attributes: 'Efeito: +1 de fome por unidade',
     passive: 'Não exige fogo para preparar.',
     weakness: '',
     imageUrl: '',
@@ -2345,9 +2430,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_carne_assada',
     kind: 'recipe',
     name: 'Carne Assada',
-    subtitle: 'Comida · -1 de fome a cada 2 unidades',
+    subtitle: 'Comida · +1 de fome a cada 2 unidades',
     description: 'Cortes de carne crua curados no sal e assados na brasa viva.',
-    attributes: 'Efeito: -1 de fome a cada 2 unidades',
+    attributes: 'Efeito: +1 de fome a cada 2 unidades',
     passive: 'Prática e durável para expedições.',
     weakness: '',
     imageUrl: '',
@@ -2363,9 +2448,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_sopa_legumes',
     kind: 'recipe',
     name: 'Sopa de Legumes',
-    subtitle: 'Comida · -1 de fome a cada 2 unidades',
+    subtitle: 'Comida · +1 de fome a cada 2 unidades',
     description: 'Duas porções de vegetais cozidas em água fervida na fogueira.',
-    attributes: 'Efeito: -1 de fome a cada 2 unidades',
+    attributes: 'Efeito: +1 de fome a cada 2 unidades',
     passive: 'Hidrata levemente enquanto combate a fome.',
     weakness: '',
     imageUrl: '',
@@ -2381,9 +2466,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_sopa_ossos',
     kind: 'recipe',
     name: 'Sopa de Ossos',
-    subtitle: 'Comida · -1 de fome a cada 2 unidades',
+    subtitle: 'Comida · +1 de fome a cada 2 unidades',
     description: 'Caldo nutritivo extraído de ossos fervidos com ervas aromáticas em água quente.',
-    attributes: 'Efeito: -1 de fome a cada 2 unidades',
+    attributes: 'Efeito: +1 de fome a cada 2 unidades',
     passive: 'Aproveita restos de caça em dias escassos.',
     weakness: '',
     imageUrl: '',
@@ -2400,9 +2485,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_cha_ervas',
     kind: 'recipe',
     name: 'Chá de Ervas',
-    subtitle: 'Infusão · -1 de sede / Usado para cura',
+    subtitle: 'Infusão · +1 de sede / Usado para cura',
     description: 'Ervas fervidas em água limpa (com açúcar opcional). Acalma dores e auxilia na recuperação.',
-    attributes: 'Efeito: -1 de sede / Usado para cura',
+    attributes: 'Efeito: +1 de sede / Usado para cura',
     passive: 'Ajuda na cura de ferimentos e febre leve.',
     weakness: '',
     imageUrl: '',
@@ -2418,9 +2503,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_ensopado_texugo',
     kind: 'recipe',
     name: 'Ensopado de Texugo',
-    subtitle: 'Comida · -2 de fome por unidade',
+    subtitle: 'Comida · +2 de fome por unidade',
     description: 'Carne forte de texugo cozida lentamente com gordura e água para amaciar.',
-    attributes: 'Efeito: -2 de fome por unidade',
+    attributes: 'Efeito: +2 de fome por unidade',
     passive: 'Alta densidade calórica contra o inverno.',
     weakness: '',
     imageUrl: '',
@@ -2437,9 +2522,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_vinho_frutas',
     kind: 'recipe',
     name: 'Vinho de Frutas',
-    subtitle: 'Bebida · -1 de sede / Embriagado (-5 DES)',
+    subtitle: 'Bebida · +1 de sede / Embriagado (-5 DES)',
     description: 'Três porções de frutas fermentadas com mel. Sacia a sede, mas entorpece os reflexos.',
-    attributes: 'Efeito: -1 de sede · Embriagado (-5 DES)',
+    attributes: 'Efeito: +1 de sede · Embriagado (-5 DES)',
     passive: 'Eleva temporariamente o ânimo do grupo.',
     weakness: 'Causa penalidade de -5 em Destreza após beber.',
     imageUrl: '',
@@ -2455,9 +2540,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_bolo_frutas',
     kind: 'recipe',
     name: 'Bolo de Frutas',
-    subtitle: 'Comida · -1 fome (2 uni) / -2 fome (inteiro: 5)',
+    subtitle: 'Comida · +1 fome (2 uni) / +2 fome (inteiro: 5)',
     description: 'Assado doce com frutas, ovos, leite e mel. Rende fatias para dividir no bando.',
-    attributes: 'Efeito: -1 de fome 2 unidades / -2 de fome (inteiro: 5)',
+    attributes: 'Efeito: +1 de fome 2 unidades / +2 de fome (inteiro: 5)',
     passive: 'Melhora a moral da equipe.',
     weakness: '',
     imageUrl: '',
@@ -2475,10 +2560,10 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_torta_nozes',
     kind: 'recipe',
     name: 'Torta de Nozes',
-    subtitle: 'Comida · -3 de fome a cada 2 unidades (uni: 5)',
+    subtitle: 'Comida · +3 de fome a cada 2 unidades (uni: 5)',
     description: 'Torta densa preparada com nozes colhidas, ovos, leite e açúcar.',
-    attributes: 'Efeito: -3 de fome a cada 2 unidades (uni: 5)',
-    passive: 'Uma das comidas que mais reduzem fome na cabana.',
+    attributes: 'Efeito: +3 de fome a cada 2 unidades (uni: 5)',
+    passive: 'Uma das comidas que mais recuperam fome na cabana.',
     weakness: '',
     imageUrl: '',
     galleryImages: [],
@@ -2495,9 +2580,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_omelete',
     kind: 'recipe',
     name: 'Omelete',
-    subtitle: 'Comida · -1 fome 2 uni · +10 Estamina',
+    subtitle: 'Comida · +1 fome 2 uni · +10 Estamina',
     description: 'Ovos batidos na grelha temperados com Sal Negro para repor fôlego rapidamente.',
-    attributes: 'Efeito: -1 de fome a cada 2 uni · Recupera +10 Estamina',
+    attributes: 'Efeito: +1 de fome a cada 2 uni · Recupera +10 Estamina',
     passive: 'Excelente antes de sair para caçar ou explorar.',
     weakness: '',
     imageUrl: '',
@@ -2513,9 +2598,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_guisado_cogumelos',
     kind: 'recipe',
     name: 'Guisado de Cogumelos',
-    subtitle: 'Comida · -2 de fome a cada 2 unidades',
+    subtitle: 'Comida · +2 de fome a cada 2 unidades',
     description: 'Cogumelos comestíveis cozidos com vegetais e pitada de Sal Negro.',
-    attributes: 'Efeito: -2 de fome a cada 2 unidades',
+    attributes: 'Efeito: +2 de fome a cada 2 unidades',
     passive: 'Rende 2 porções substanciais sem precisar de carne.',
     weakness: '',
     imageUrl: '',
@@ -2551,9 +2636,9 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     id: 'yj_recipe_guisado_insetos',
     kind: 'recipe',
     name: 'Guisado de Insetos',
-    subtitle: 'Comida · -1 fome 2 uni · +5 Estamina/Vida',
+    subtitle: 'Comida · +1 fome 2 uni · +5 Estamina/Vida',
     description: 'Cozido rústico de insetos temperado com sal e plantas locais para emergências extremas.',
-    attributes: 'Efeito: -1 de fome a cada 2 uni · Recupera +5 Estamina/Vida',
+    attributes: 'Efeito: +1 de fome a cada 2 uni · Recupera +5 Estamina/Vida',
     passive: 'Recupera Estamina e Vida mesmo quando falta caça.',
     weakness: 'Pode incomodar sobreviventes menos adaptadas.',
     imageUrl: '',
@@ -3747,3 +3832,22 @@ export function isFoundOnlyYjWeapon(entry: {
     sub.includes('nao criavel')
   );
 }
+
+export const YELLOWJACKETS_STARTER_IDS: Set<string> = new Set([
+  ...YELLOWJACKETS_STARTER_CATALOG.map((item) => item.id),
+  ...YJ_CLASSES.map((cls) => cls.catalogId),
+  ...YJ_HIVE_SKILLS.map((sk) => sk.id),
+]);
+
+export function isOfficialYellowjacketsEntryId(entryId: string): boolean {
+  return YELLOWJACKETS_STARTER_IDS.has(entryId);
+}
+
+export function convertYjFoodTextToPositive(raw: string): string {
+  if (!raw) return raw;
+  return raw.replace(
+    /-\s*([1-9]\d*)(?=\s+(?:de\s+)?(?:fome|sede)\b)/gi,
+    '+$1',
+  );
+}
+

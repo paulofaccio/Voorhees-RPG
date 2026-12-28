@@ -982,7 +982,7 @@ service cloud.firestore {
           'id', 'kind', 'name', 'subtitle', 'description', 'attributes', 'passive', 'weakness',
           'imageUrl', 'galleryImages', 'requirements', 'outputQty', 'clothingSlot', 'warmthBonus',
           'yjClassId', 'attributeCode', 'hiveLevel', 'hiveSide', 'skillCost', 'skillCurrency', 'maxPlayers',
-          'sortOrder', 'createdAt', 'updatedAt'
+          'deleted', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
         && data.kind is string && data.kind in ['class', 'animal', 'material', 'weapon', 'item', 'recipe', 'building', 'sewing', 'mechanic', 'trauma', 'skill', 'hive_skill']
@@ -1005,6 +1005,7 @@ service cloud.firestore {
         && (!('skillCost' in data) || (data.skillCost is int && data.skillCost >= 0 && data.skillCost <= 999))
         && (!('skillCurrency' in data) || (data.skillCurrency is string && data.skillCurrency in ['money', 'fame']))
         && (!('maxPlayers' in data) || (data.maxPlayers is int && data.maxPlayers >= 0 && data.maxPlayers <= 12))
+        && (!('deleted' in data) || data.deleted is bool)
         && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
