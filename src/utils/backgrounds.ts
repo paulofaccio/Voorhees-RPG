@@ -1238,9 +1238,9 @@ export function applyPersonalVisuals(
   } else {
     root.removeAttribute('data-has-bg');
   }
-  root.style.setProperty('--panel-opacity', `${settings.panelOpacity}%`);
-  root.style.setProperty('--panel-inset-opacity', `${Math.max(18, settings.panelOpacity - 12)}%`);
-  root.style.setProperty('--panel-blur', `${hasActiveBg ? Math.max(4, Math.min(16, Math.round(settings.bgBlur + 6))) : 0}px`);
+  root.style.setProperty('--panel-opacity', '66%');
+  root.style.setProperty('--panel-inset-opacity', '54%');
+  root.style.setProperty('--panel-blur', hasActiveBg ? '8px' : '0px');
 
   const scaleMeta =
     FONT_SCALE_OPTIONS.find((s) => s.id === settings.fontScale) ?? FONT_SCALE_OPTIONS[1];
@@ -1267,45 +1267,11 @@ export interface EffectiveBackground {
 }
 
 export function resolveEffectiveBackground(
-  personal: PersonalBackgroundSettings,
+  _personal: PersonalBackgroundSettings,
   tableBgImage: string | null,
   tableBgOverlay: number,
   defaultPresetId?: string,
 ): EffectiveBackground {
-  if (personal.mode === 'none') {
-    return {
-      imageUrl: null,
-      sceneBackdrop: null,
-      overlay: personal.overlay,
-      effect: personal.effect,
-      label: personal.effect === 'none' ? 'Sem fundo' : 'Efeito animado',
-    };
-  }
-
-  if (personal.mode === 'preset') {
-    const preset = getBackgroundPresetById(personal.presetId);
-    if (preset) {
-      return {
-        imageUrl: preset.imageUrl,
-        imageFilter: preset.imageFilter,
-        sceneBackdrop: preset.sceneBackdrop ?? null,
-        overlay: personal.overlay,
-        effect: personal.effect,
-        label: preset.title,
-      };
-    }
-  }
-
-  if (personal.mode === 'upload' && personal.customImageUrl) {
-    return {
-      imageUrl: personal.customImageUrl,
-      sceneBackdrop: null,
-      overlay: personal.overlay,
-      effect: personal.effect,
-      label: 'Foto pessoal',
-    };
-  }
-
   if (tableBgImage) {
     const matched = getBackgroundPresetByUrl(tableBgImage);
     return {
@@ -1313,8 +1279,8 @@ export function resolveEffectiveBackground(
       imageFilter: matched?.imageFilter,
       sceneBackdrop: matched?.sceneBackdrop ?? null,
       overlay: clampInt(tableBgOverlay, 48, 10, 88),
-      effect: matched ? matched.defaultEffect : personal.effect,
-      label: matched ? matched.title : 'Fundo da mesa',
+      effect: matched ? matched.defaultEffect : 'none',
+      label: matched ? matched.title : 'Fundo global',
     };
   }
 
@@ -1336,7 +1302,7 @@ export function resolveEffectiveBackground(
     imageUrl: null,
     sceneBackdrop: null,
     overlay: clampInt(tableBgOverlay, 48, 10, 88),
-    effect: personal.effect,
+    effect: 'none',
     label: 'Padrão do tema',
   };
 }
@@ -1364,7 +1330,7 @@ export function resolveEffectiveBackgroundWithGlobal(
         imageFilter: preset.imageFilter,
         sceneBackdrop: preset.sceneBackdrop ?? null,
         overlay: clampInt(globalOverride.overlay ?? preset.defaultOverlay, 50, 20, 90),
-        effect: personal.effect !== 'none' ? personal.effect : preset.defaultEffect,
+        effect: preset.defaultEffect,
         label: preset.title,
       };
     }
@@ -1378,7 +1344,7 @@ export function resolveEffectiveBackgroundWithGlobal(
       imageUrl: globalOverride.imageUrl,
       sceneBackdrop: null,
       overlay: clampInt(globalOverride.overlay ?? 50, 50, 20, 90),
-      effect: personal.effect,
+      effect: 'none',
       label: globalOverride.customLabel || 'Fundo global',
     };
   }

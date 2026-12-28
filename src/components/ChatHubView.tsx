@@ -59,7 +59,7 @@ interface ChatHubViewProps {
   onMarkThreadRead?: (scope: 'direct' | 'party', chatId: string, lastAtMs?: number) => void;
   onOpenFriends?: () => void;
   onNotify: (msg: string) => void;
-  onOpenBackground?: () => void;
+  onOpenSoundFonts?: () => void;
   onBack: () => void;
 }
 
@@ -86,7 +86,7 @@ export function ChatHubView({
   onMarkThreadRead,
   onOpenFriends,
   onNotify,
-  onOpenBackground,
+  onOpenSoundFonts,
   onBack,
 }: ChatHubViewProps) {
   const [selectedRef, setSelectedRef] = useState<SelectedThreadRef | null>(null);
@@ -593,14 +593,14 @@ export function ChatHubView({
                 Amigos ({friends.length})
               </button>
             )}
-            {onOpenBackground && (
+            {onOpenSoundFonts && (
               <button
                 type="button"
-                onClick={onOpenBackground}
+                onClick={onOpenSoundFonts}
                 className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                Visual
+                Som &amp; Fontes
               </button>
             )}
             <button

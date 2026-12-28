@@ -15,7 +15,6 @@ import {
   Ghost,
   Heart,
   HeartPulse,
-  Image as ImageIcon,
   Lock,
   LogIn,
   LogOut,
@@ -28,11 +27,12 @@ import {
   Store,
   Table2,
   Trash2,
+  Type,
   Utensils,
   Wand2,
   Zap,
 } from 'lucide-react';
-import { PartyPurchasedSkillDoc, RpgUniverse } from '../services/partyService';
+import { HomeConfigDoc, PartyPurchasedSkillDoc, RpgUniverse } from '../services/partyService';
 import {
   RPG_GANGS_BY_ID,
   RpgGangId,
@@ -63,7 +63,7 @@ import { DiceRollResult } from '../utils/dice';
 import {
   DEFAULT_PERSONAL_BG,
   PersonalBackgroundSettings,
-  resolveEffectiveBackground,
+  resolveEffectiveBackgroundWithGlobal,
 } from '../utils/backgrounds';
 
 interface ViewerCardProps {
@@ -71,6 +71,7 @@ interface ViewerCardProps {
   partyName: string;
   ownerName?: string;
   universe?: RpgUniverse;
+  homeConfig?: HomeConfigDoc;
   isLive: boolean;
   isPreview?: boolean;
   viewerJoined?: boolean;
@@ -87,7 +88,7 @@ interface ViewerCardProps {
   audioMuted?: boolean;
   audioTrackLabel?: string;
   onEnableAudio?: () => void;
-  onOpenBackground?: () => void;
+  onOpenFonts?: () => void;
   onConfirmPresence?: () => void;
   onAdjustEconomy?: (nextMoney: number, nextFame: number) => Promise<void> | void;
   gangId?: RpgGangId | '';
@@ -178,6 +179,7 @@ export function ViewerCard({
   partyName,
   ownerName,
   universe = 'escola',
+  homeConfig,
   isLive,
   isPreview = false,
   viewerJoined = false,
@@ -194,7 +196,7 @@ export function ViewerCard({
   audioMuted = false,
   audioTrackLabel,
   onEnableAudio,
-  onOpenBackground,
+  onOpenFonts,
   onConfirmPresence,
   onAdjustEconomy,
   gangId = '',
@@ -283,11 +285,37 @@ export function ViewerCard({
   const yjRoleMeta = getYjHierarchyRoleMeta(sanitizeYjHierarchyRole(character.yjHierarchyRole));
   const tableBgImage = character.theme?.backgroundImage ?? null;
   const tableBgOverlay = character.theme?.backgroundOverlay ?? 68;
-  const effectiveBg = resolveEffectiveBackground(
+  const universeGlobalOverride = homeConfig
+    ? universe === 'yellowjackets'
+      ? {
+          mode: homeConfig.yellowjacketsBgMode,
+          presetId: homeConfig.yellowjacketsPresetId,
+          imageUrl: homeConfig.yellowjacketsBgImage,
+          overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
+          customLabel: 'Fundo global de Yellowjackets',
+        }
+      : universe === 'scream'
+        ? {
+            mode: homeConfig.screamBgMode,
+            presetId: homeConfig.screamPresetId,
+            imageUrl: homeConfig.screamBgImage,
+            overlay: homeConfig.screamBgOverlay ?? 50,
+            customLabel: 'Fundo global de Scream',
+          }
+        : {
+            mode: homeConfig.bgMode,
+            presetId: homeConfig.presetId,
+            imageUrl: homeConfig.bgImage,
+            overlay: homeConfig.bgOverlay ?? 50,
+            customLabel: 'Fundo global de Escola Bíblica',
+          }
+    : null;
+  const effectiveBg = resolveEffectiveBackgroundWithGlobal(
     personalBg,
     tableBgImage,
     tableBgOverlay,
-    isLive ? 'cozy-campfire' : undefined,
+    isLive ? (universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire') : undefined,
+    universeGlobalOverride,
   );
   const shield = Math.max(0, character.shield ?? 0);
   const avatar = character.avatar ?? {
@@ -361,9 +389,9 @@ export function ViewerCard({
         sceneBackdrop={effectiveBg.sceneBackdrop}
         overlay={effectiveBg.overlay}
         effect={effectiveBg.effect}
-        bgBlur={personalBg.bgBlur}
-        bgBrightness={personalBg.bgBrightness}
-        intensity={personalBg.animationIntensity}
+        bgBlur={0}
+        bgBrightness={100}
+        intensity="vivid"
       />
       <div className="relative z-10 w-full max-w-xl space-y-3">
         {showAudioBanner && onEnableAudio && (
@@ -399,14 +427,14 @@ export function ViewerCard({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {onOpenBackground && (
+            {onOpenFonts && (
               <button
                 type="button"
-                onClick={onOpenBackground}
+                onClick={onOpenFonts}
                 className="touch-btn theme-btn-ghost flex h-9 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
               >
-                <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                Fundo
+                <Type className="h-3.5 w-3.5" aria-hidden="true" />
+                Som &amp; Fontes
               </button>
             )}
             {!isPreview && isLive && !viewerJoined && onConfirmPresence && (

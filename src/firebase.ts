@@ -50,7 +50,9 @@ export function nicknameToInternalEmail(nickname: string): string {
 }
 
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  const cred = await signInWithPopup(auth, googleProvider);
+  await cred.user.getIdToken(true).catch(() => {});
+  return cred;
 }
 
 export async function signUpWithNickname(nickname: string, password: string) {

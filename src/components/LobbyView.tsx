@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Award,
+  Backpack,
   Bell,
   BookOpen,
   CheckCircle2,
@@ -20,14 +21,15 @@ import {
   Heart,
   HeartPulse,
   Home,
-  Image as ImageIcon,
   ImagePlus,
+  Leaf,
   ListOrdered,
   Lock,
   LogIn,
   Map as MapIcon,
   MessageCircle,
   Minus,
+  PawPrint,
   Play,
   Plus,
   Radio,
@@ -43,6 +45,7 @@ import {
   Swords,
   Thermometer,
   Trash2,
+  Type,
   Users,
   Utensils,
   Vault,
@@ -96,7 +99,7 @@ import {
 } from '../services/partyService';
 import { EscolaBiblicaCatalogPanel } from './EscolaBiblicaCatalog';
 import { ScreamCatalogPanel } from './ScreamCatalog';
-import { YellowjacketsCatalogPanel, YjClimateBar } from './YellowjacketsCatalog';
+import { YellowjacketsCatalogPanel, YellowjacketsTab, YjClimateBar } from './YellowjacketsCatalog';
 import { GmLobbyStickyBar, GmLobbySectionKey } from './GmLobbyStickyBar';
 import {
   RPG_GANGS,
@@ -147,7 +150,7 @@ interface LobbyViewProps {
   onStopTimer?: () => void | Promise<void>;
   onLeaveClosedRoom?: () => void;
   onToggleSound: () => void;
-  onOpenBackground: () => void;
+  onOpenFonts?: () => void;
   onOpenEditHomeBackground?: () => void;
   onOpenHome: () => void;
   onOpenChats: () => void;
@@ -1262,7 +1265,7 @@ export function LobbyView({
   onStopTimer,
   onLeaveClosedRoom,
   onToggleSound,
-  onOpenBackground,
+  onOpenFonts,
   onOpenEditHomeBackground,
   onOpenHome,
   onOpenChats,
@@ -1349,6 +1352,10 @@ export function LobbyView({
   const [levelUpError, setLevelUpError] = useState<string | null>(null);
   const [syncingYjHeader, setSyncingYjHeader] = useState(false);
   const [yjHeaderSyncMsg, setYjHeaderSyncMsg] = useState<string | null>(null);
+  const [yjLobbyGeneralTab, setYjLobbyGeneralTab] = useState<YellowjacketsTab>('class');
+  const [yjLobbyGeneralSyncKey, setYjLobbyGeneralSyncKey] = useState(0);
+  const [yjLobbyCraftScope, setYjLobbyCraftScope] = useState<'criar' | 'cook'>('criar');
+  const [yjLobbyCraftSyncKey, setYjLobbyCraftSyncKey] = useState(0);
 
   const toggleGmSection = (key: GmLobbySectionKey) => {
     setGmSectionsOpen((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1358,6 +1365,30 @@ export function LobbyView({
     setGmSectionsOpen((prev) => ({ ...prev, [key]: true }));
     window.setTimeout(() => {
       document.getElementById(`gm-section-${key}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 40);
+  };
+
+  const jumpToYjGeneralTab = (tab: YellowjacketsTab) => {
+    setYjLobbyGeneralTab(tab);
+    setYjLobbyGeneralSyncKey((k) => k + 1);
+    setGmSectionsOpen((prev) => ({ ...prev, universe: true }));
+    window.setTimeout(() => {
+      document.getElementById('gm-section-universe')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 40);
+  };
+
+  const jumpToYjCraftScope = (targetScope: 'criar' | 'cook') => {
+    setYjLobbyCraftScope(targetScope);
+    setYjLobbyCraftSyncKey((k) => k + 1);
+    setYjCraftSectionOpen(true);
+    window.setTimeout(() => {
+      document.getElementById('gm-section-yj-craft')?.scrollIntoView({
         behavior: 'smooth',
         block: 'start',
       });
@@ -1498,8 +1529,8 @@ export function LobbyView({
     (Boolean(homeConfig?.yellowjacketsActivePartyId) &&
       party.partyId === homeConfig?.yellowjacketsActivePartyId);
 
-  const yjGlobalBgOverride =
-    isYellowjacketsParty && homeConfig
+  const universeGlobalOverride = homeConfig
+    ? isYellowjacketsParty
       ? {
           mode: homeConfig.yellowjacketsBgMode,
           presetId: homeConfig.yellowjacketsPresetId,
@@ -1507,14 +1538,29 @@ export function LobbyView({
           overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
           customLabel: 'Fundo global de Yellowjackets',
         }
-      : null;
+      : party.universe === 'scream'
+        ? {
+            mode: homeConfig.screamBgMode,
+            presetId: homeConfig.screamPresetId,
+            imageUrl: homeConfig.screamBgImage,
+            overlay: homeConfig.screamBgOverlay ?? 50,
+            customLabel: 'Fundo global de Scream',
+          }
+        : {
+            mode: homeConfig.bgMode,
+            presetId: homeConfig.presetId,
+            imageUrl: homeConfig.bgImage,
+            overlay: homeConfig.bgOverlay ?? 50,
+            customLabel: 'Fundo global de Escola Bíblica',
+          }
+    : null;
 
   const effectiveBg = resolveEffectiveBackgroundWithGlobal(
     personalBg,
     party.bgImage || null,
     party.bgOverlay ?? 58,
     party.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
-    yjGlobalBgOverride,
+    universeGlobalOverride,
   );
 
   const universeLabel =
@@ -1643,12 +1689,80 @@ export function LobbyView({
         sceneBackdrop={effectiveBg.sceneBackdrop}
         overlay={effectiveBg.overlay}
         effect={effectiveBg.effect}
-        bgBlur={personalBg.bgBlur}
-        bgBrightness={personalBg.bgBrightness}
-        intensity={personalBg.animationIntensity}
+        bgBlur={0}
+        bgBrightness={100}
+        intensity="vivid"
       />
 
-      <div className="relative z-10 mx-auto w-full max-w-5xl space-y-5">
+      {/* Floating Top-Right Dock in Yellowjackets Lobby (Criar -> Cozinhar -> Mochila -> Mecânicas) */}
+      {isYellowjacketsParty && (
+        <aside
+          aria-label="Atalhos de criação e mochila de Yellowjackets no Lobby"
+          className="fixed right-2.5 top-3 sm:right-5 sm:top-4 z-20 flex flex-col items-end gap-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              jumpToYjCraftScope('criar');
+            }}
+            aria-label="Abrir Criar (Costurar, Itens, Armas e Construções)"
+            className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/75 px-3.5 text-xs font-extrabold tracking-wide text-amber-100 shadow-2xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+            style={{
+              background:
+                'linear-gradient(135deg, rgba(245, 158, 11, 0.42) 0%, rgba(18, 22, 32, 0.94) 75%)',
+            }}
+          >
+            <span aria-hidden="true" className="text-sm leading-none">🛠️</span>
+            <span>Criar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              jumpToYjCraftScope('cook');
+            }}
+            aria-label="Abrir Cozinhar"
+            className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/50 bg-zinc-950/90 px-3.5 text-xs font-bold text-amber-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+          >
+            <Utensils className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+            <span>Cozinhar</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              jumpToYjGeneralTab('backpack');
+            }}
+            aria-label="Abrir Mochila e Vestuário"
+            className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/45 bg-zinc-950/90 px-3.5 text-xs font-bold text-amber-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+          >
+            <Backpack className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+            <span>Mochila</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              jumpToYjGeneralTab('mechanic');
+            }}
+            aria-label="Abrir Mecânicas"
+            className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-white/25 bg-zinc-950/90 px-3.5 text-xs font-bold text-zinc-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+            <span>Mecânicas</span>
+          </button>
+        </aside>
+      )}
+
+      <div
+        className={`relative z-10 mx-auto w-full max-w-5xl space-y-5 ${
+          isYellowjacketsParty ? 'pt-[192px] sm:pt-0 xl:pr-0 sm:pr-32' : ''
+        }`}
+      >
         {onEnableAudio && (
           <AudioUnlockBanner
             visible={showAudioBanner}
@@ -1685,14 +1799,9 @@ export function LobbyView({
             <p className="text-xs mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5" style={{ color: 'var(--theme-text-muted)' }}>
               <span>Mestre: {party.ownerName}</span>
               <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={onOpenBackground}
-                className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
-                style={{ color: 'var(--theme-accent-text)' }}
-              >
+              <span className="font-medium" style={{ color: 'var(--theme-accent-text)' }}>
                 Cenário: {effectiveBg.label}
-              </button>
+              </span>
             </p>
           </div>
 
@@ -1768,7 +1877,7 @@ export function LobbyView({
                 </span>
               )}
             </button>
-            {isGlobalAdmin && onOpenEditHomeBackground && party.universe === 'yellowjackets' && (
+            {isGlobalAdmin && onOpenEditHomeBackground && (
               <button
                 type="button"
                 onClick={onOpenEditHomeBackground}
@@ -1778,14 +1887,16 @@ export function LobbyView({
                 Fundo Global
               </button>
             )}
-            <button
-              type="button"
-              onClick={onOpenBackground}
-              className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
-            >
-              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              Fundo
-            </button>
+            {onOpenFonts && (
+              <button
+                type="button"
+                onClick={onOpenFonts}
+                className="touch-btn theme-btn-ghost flex h-10 items-center gap-1.5 px-3 text-xs font-semibold whitespace-nowrap"
+              >
+                <Type className="h-3.5 w-3.5" aria-hidden="true" />
+                Som &amp; Fontes
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenHome}
@@ -1995,6 +2106,37 @@ export function LobbyView({
             </div>
           )}
         </section>
+
+        {/* Centered Yellowjackets Horizontal Bar below Lobby Session */}
+        {isYellowjacketsParty && (
+          <nav
+            aria-label="Guias centrais de Yellowjackets no Lobby"
+            className="flex flex-wrap items-center justify-center gap-2 py-0.5"
+          >
+            {[
+              { id: 'mechanic' as YellowjacketsTab, label: 'Mecânicas', icon: BookOpen },
+              { id: 'animal' as YellowjacketsTab, label: 'Animais', icon: PawPrint },
+              { id: 'material' as YellowjacketsTab, label: 'Materiais', icon: Leaf },
+              { id: 'trauma' as YellowjacketsTab, label: 'Traumas', icon: AlertTriangle },
+            ].map((btn) => {
+              const Icon = btn.icon;
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    jumpToYjGeneralTab(btn.id);
+                  }}
+                  className="touch-btn theme-btn-ghost inline-flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                >
+                  <Icon className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>{btn.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         {/* Sticky Fixed GM Action Bar */}
         {isGlobalAdmin && (
@@ -3552,6 +3694,8 @@ export function LobbyView({
                     <YellowjacketsCatalogPanel
                       mode="lobby"
                       scope="general"
+                      initialTab={yjLobbyGeneralTab}
+                      tabSyncKey={yjLobbyGeneralSyncKey}
                       partyId={party.partyId}
                       partyName={party.partyName}
                       lobbyOpen={lobbyOpen}
@@ -3569,14 +3713,8 @@ export function LobbyView({
                       onAssignCharacterYjClass={onAssignCharacterYjClass}
                       onPurchaseYjHiveSkill={onPurchaseYjHiveSkill}
                       onResetYjHivePick={onResetYjHivePick}
-                      onOpenCraftArea={() => {
-                        setYjCraftSectionOpen(true);
-                        window.setTimeout(() => {
-                          document.getElementById('gm-section-yj-craft')?.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'start',
-                          });
-                        }, 40);
+                      onOpenCraftArea={(filter) => {
+                        jumpToYjCraftScope(filter === 'recipe' ? 'cook' : 'criar');
                       }}
                     />
                   ) : isScreamParty ? (
@@ -3624,14 +3762,22 @@ export function LobbyView({
                       className="flex w-full items-center justify-between gap-2 text-left"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                        {yjLobbyCraftScope === 'cook' ? (
+                          <Utensils className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                        )}
                         <div className="min-w-0">
                           <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
-                            Área de Craft &amp; Costura · Yellowjackets
+                            {yjLobbyCraftScope === 'cook'
+                              ? 'Cozinhar · Receitas de Yellowjackets'
+                              : 'Criar · Costurar, Itens, Armas & Construções'}
                           </h2>
                           {!showYjCraftContent && (
                             <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
-                              Costurar Roupas, Cozinhar, Construções, Armas e Itens (separado das outras abas)
+                              {yjLobbyCraftScope === 'cook'
+                                ? 'Receitas e preparo de alimentos usando itens da mochila'
+                                : 'Costurar Roupas, Itens, Armas e Construções (separado de Cozinhar)'}
                             </p>
                           )}
                         </div>
@@ -3652,9 +3798,15 @@ export function LobbyView({
                     </button>
                   ) : (
                     <div className="flex items-center gap-2">
-                      <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      {yjLobbyCraftScope === 'cook' ? (
+                        <Utensils className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Wrench className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                      )}
                       <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
-                        Área de Craft &amp; Costura
+                        {yjLobbyCraftScope === 'cook'
+                          ? 'Cozinhar · Receitas'
+                          : 'Criar · Costurar, Itens, Armas & Construções'}
                       </h2>
                     </div>
                   )}
@@ -3662,8 +3814,10 @@ export function LobbyView({
                   {showYjCraftContent && (
                     <YellowjacketsCatalogPanel
                       mode="lobby"
-                      scope="craft"
+                      scope={yjLobbyCraftScope}
                       initialTab="craft"
+                      initialCraftFilter={yjLobbyCraftScope === 'cook' ? 'recipe' : 'all'}
+                      craftSyncKey={yjLobbyCraftSyncKey}
                       partyId={party.partyId}
                       partyName={party.partyName}
                       lobbyOpen={lobbyOpen}

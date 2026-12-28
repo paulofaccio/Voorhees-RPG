@@ -11,7 +11,6 @@ import {
   Check,
   Dices,
   Home,
-  Image as ImageIcon,
   MessageCircle,
   Minus,
   Moon,
@@ -22,6 +21,7 @@ import {
   Share2,
   SlidersHorizontal,
   Star,
+  Type,
   UserPlus,
   Users,
   Volume2,
@@ -266,7 +266,7 @@ import {
   AmbientRainOverlay,
   ScreenVisualEffectId,
 } from './components/AmbientRainOverlay';
-import { PersonalBackgroundModal } from './components/PersonalBackgroundModal';
+import { PersonalBackgroundModal, PersonalPrefsTab } from './components/PersonalBackgroundModal';
 import { SoundboardModal, AmbientFieldKey } from './components/SoundboardModal';
 import { HomeHubView } from './components/HomeHubView';
 import {
@@ -298,6 +298,7 @@ import {
   YellowjacketsTab,
 } from './components/YellowjacketsCatalog';
 import {
+  YELLOWJACKETS_STARTER_CATALOG,
   YJ_BASE_ATTRIBUTES,
   YJ_BASE_SKILLS,
   YellowjacketsCraftKind,
@@ -559,10 +560,7 @@ function resolveHomeHubBackground(
         imageFilter: preset.imageFilter,
         sceneBackdrop: preset.sceneBackdrop ?? null,
         overlay: homeConfig.bgOverlay,
-        effect:
-          personalBg.effect !== 'none'
-            ? personalBg.effect
-            : preset.defaultEffect,
+        effect: preset.defaultEffect,
         label: preset.title,
       };
     }
@@ -575,7 +573,7 @@ function resolveHomeHubBackground(
       imageUrl: homeConfig.bgImage,
       sceneBackdrop: null,
       overlay: homeConfig.bgOverlay,
-      effect: personalBg.effect,
+      effect: 'none',
       label: 'Fundo global do Início',
     };
   }
@@ -594,7 +592,7 @@ interface ResolvedPreLobbyBackground extends EffectiveBackground {
 
 function resolvePreLobbyBackground(
   homeConfig: HomeConfigDoc,
-  personalBg: PersonalBackgroundSettings,
+  _personalBg: PersonalBackgroundSettings,
   homeConfigLoaded: boolean,
   preLobbySlides: PreLobbySlideDoc[],
 ): ResolvedPreLobbyBackground {
@@ -613,7 +611,6 @@ function resolvePreLobbyBackground(
     presetDefault?: AmbientEffectId,
   ): AmbientEffectId => {
     if (globalEffect !== 'none') return globalEffect;
-    if (personalBg.effect !== 'none') return personalBg.effect;
     return presetDefault ?? 'none';
   };
 
@@ -687,10 +684,7 @@ function resolveScreamHubBackground(
         imageFilter: preset.imageFilter,
         sceneBackdrop: preset.sceneBackdrop ?? null,
         overlay: homeConfig.screamBgOverlay ?? 50,
-        effect:
-          personalBg.effect !== 'none'
-            ? personalBg.effect
-            : preset.defaultEffect,
+        effect: preset.defaultEffect,
         label: preset.title,
       };
     }
@@ -703,7 +697,7 @@ function resolveScreamHubBackground(
       imageUrl: homeConfig.screamBgImage,
       sceneBackdrop: null,
       overlay: homeConfig.screamBgOverlay ?? 50,
-      effect: personalBg.effect,
+      effect: 'none',
       label: 'Fundo global do RPG de Scream',
     };
   }
@@ -732,10 +726,7 @@ function resolveYellowjacketsHubBackground(
         imageFilter: preset.imageFilter,
         sceneBackdrop: preset.sceneBackdrop ?? null,
         overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
-        effect:
-          personalBg.effect !== 'none'
-            ? personalBg.effect
-            : preset.defaultEffect,
+        effect: preset.defaultEffect,
         label: preset.title,
       };
     }
@@ -749,7 +740,7 @@ function resolveYellowjacketsHubBackground(
       imageUrl: homeConfig.yellowjacketsBgImage,
       sceneBackdrop: null,
       overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
-      effect: personalBg.effect,
+      effect: 'none',
       label: 'Fundo global do RPG Yellowjackets',
     };
   }
@@ -906,7 +897,7 @@ export default function App() {
   const [partyModalOpen, setPartyModalOpen] = useState(false);
   const [diceModalOpen, setDiceModalOpen] = useState(false);
   const [bgModalOpen, setBgModalOpen] = useState(false);
-  const [bgModalTab, setBgModalTab] = useState<'bg' | 'style' | 'font' | 'sound'>('bg');
+  const [bgModalTab, setBgModalTab] = useState<PersonalPrefsTab>('font');
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [cidadeRoomId, setCidadeRoomId] = useState<string | null>(() =>
     parseCidadeRoomIdFromHash(),
@@ -1003,6 +994,7 @@ export default function App() {
   const [yjHomeModalOpen, setYjHomeModalOpen] = useState(false);
   const [yjHomeInitialTab, setYjHomeInitialTab] = useState<YellowjacketsTab>('class');
   const [yjCraftModalOpen, setYjCraftModalOpen] = useState(false);
+  const [yjCraftScope, setYjCraftScope] = useState<'craft' | 'criar' | 'cook'>('criar');
   const [yjCraftInitialFilter, setYjCraftInitialFilter] = useState<'all' | YellowjacketsCraftKind>('all');
   const [assignedPlayerProfiles, setAssignedPlayerProfiles] = useState<
     Record<string, UserPresenceProfile>
@@ -1167,6 +1159,9 @@ export default function App() {
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
+      if (isGlobalAdminUser(currentUser)) {
+        void currentUser?.getIdToken(true).catch(() => {});
+      }
     });
     return () => {
       unsubAudio();
@@ -2933,22 +2928,36 @@ export default function App() {
       metaTheme.setAttribute('content', preset.metaThemeColor);
     }
 
+    const effectiveGlassUniverse = watchedParty?.universe
+      ? resolveSafeUniverse(watchedParty.universe)
+      : activeUniverse;
     const isYjParty =
-      activeUniverse === 'yellowjackets' ||
-      watchedParty?.universe === 'yellowjackets' ||
+      effectiveGlassUniverse === 'yellowjackets' ||
       (Boolean(homeConfig.yellowjacketsActivePartyId) &&
         effectiveWatchPartyId === homeConfig.yellowjacketsActivePartyId);
-    const yjGlobalGlassOverride =
-      isYjParty &&
-      (onYjHub || previewLobby || (isLiveViewerMode && viewerScreen === 'lobby'))
+    const universeGlobalGlassOverride = isYjParty
+      ? {
+          mode: homeConfig.yellowjacketsBgMode,
+          presetId: homeConfig.yellowjacketsPresetId,
+          imageUrl: homeConfig.yellowjacketsBgImage,
+          overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
+          customLabel: 'Fundo global de Yellowjackets',
+        }
+      : effectiveGlassUniverse === 'scream'
         ? {
-            mode: homeConfig.yellowjacketsBgMode,
-            presetId: homeConfig.yellowjacketsPresetId,
-            imageUrl: homeConfig.yellowjacketsBgImage,
-            overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
-            customLabel: 'Fundo global de Yellowjackets',
+            mode: homeConfig.screamBgMode,
+            presetId: homeConfig.screamPresetId,
+            imageUrl: homeConfig.screamBgImage,
+            overlay: homeConfig.screamBgOverlay ?? 50,
+            customLabel: 'Fundo global de Scream',
           }
-        : null;
+        : {
+            mode: homeConfig.bgMode,
+            presetId: homeConfig.presetId,
+            imageUrl: homeConfig.bgImage,
+            overlay: homeConfig.bgOverlay ?? 50,
+            customLabel: 'Fundo global do Início',
+          };
 
     const resolvedForGlass = resolveEffectiveBackgroundWithGlobal(
       personalBg,
@@ -2958,8 +2967,8 @@ export default function App() {
       isLiveViewerMode
         ? watchedParty?.bgOverlay ?? 58
         : activeCharacter.theme?.backgroundOverlay ?? 58,
-      'cozy-campfire',
-      yjGlobalGlassOverride,
+      effectiveGlassUniverse === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
+      universeGlobalGlassOverride,
     );
     applyPersonalVisuals(
       personalBg,
@@ -2975,16 +2984,27 @@ export default function App() {
     isLiveViewerMode,
     watchedParty?.bgImage,
     watchedParty?.bgOverlay,
+    watchedParty?.universe,
+    effectiveWatchPartyId,
     activeUniverse,
     appScreen,
     viewerScreen,
     previewLobby,
     previewViewer,
     viewerInspectChar,
+    homeConfig.bgMode,
+    homeConfig.presetId,
+    homeConfig.bgImage,
+    homeConfig.bgOverlay,
+    homeConfig.screamBgMode,
+    homeConfig.screamPresetId,
+    homeConfig.screamBgImage,
+    homeConfig.screamBgOverlay,
     homeConfig.yellowjacketsBgMode,
     homeConfig.yellowjacketsPresetId,
     homeConfig.yellowjacketsBgImage,
     homeConfig.yellowjacketsBgOverlay,
+    homeConfig.yellowjacketsActivePartyId,
   ]);
 
   // Auto-save locally and flush pending cloud syncs when leaving/closing/hiding the app
@@ -3097,7 +3117,7 @@ export default function App() {
     vignetteTimer.current = window.setTimeout(() => setHpVignette(null), 640);
   };
 
-  const openPersonalModal = (tab: 'bg' | 'style' | 'font' | 'sound') => {
+  const openPersonalModal = (tab: PersonalPrefsTab) => {
     setBgModalTab(tab);
     setBgModalOpen(true);
   };
@@ -5461,22 +5481,6 @@ export default function App() {
     }));
   };
 
-  const handleChangeBackground = (backgroundImage: string | null) => {
-    setCharacter((prev) => ({
-      ...prev,
-      theme: { ...prev.theme, backgroundImage },
-    }));
-  };
-
-  const handleChangeBackgroundOverlay = (backgroundOverlay: number) => {
-    setCharacter((prev) => ({
-      ...prev,
-      theme: {
-        ...prev.theme,
-        backgroundOverlay: clamp(backgroundOverlay, 30, 95),
-      },
-    }));
-  };
 
   const handleChangeAvatar = (avatar: CharacterAvatar) => {
     setCharacter((prev) => ({ ...prev, avatar }));
@@ -5752,9 +5756,9 @@ export default function App() {
           sceneBackdrop={cidadeBg.sceneBackdrop}
           overlay={cidadeBg.overlay}
           effect={cidadeBg.effect}
-          bgBlur={personalBg.bgBlur}
-          bgBrightness={personalBg.bgBrightness}
-          intensity={personalBg.animationIntensity}
+          bgBlur={0}
+          bgBrightness={100}
+          intensity="vivid"
         />
         <Suspense
           fallback={
@@ -5841,9 +5845,9 @@ export default function App() {
           sceneBackdrop={preLobbyBg.sceneBackdrop}
           overlay={preLobbyBg.overlay}
           effect={preLobbyBg.effect}
-          bgBlur={personalBg.bgBlur}
-          bgBrightness={personalBg.bgBrightness}
-          intensity={personalBg.animationIntensity}
+          bgBlur={0}
+          bgBrightness={100}
+          intensity="vivid"
         />
         <AmbientRainOverlay
           rainActive={effectiveRain}
@@ -6016,6 +6020,7 @@ export default function App() {
             partyName={watchedParty.partyName}
             ownerName={watchedParty.ownerName}
             universe={resolveSafeUniverse(watchedParty.universe)}
+            homeConfig={homeConfig}
             isLive
             viewerJoined={viewerJoined}
             isGlobalAdmin={isGlobalAdmin}
@@ -6037,7 +6042,7 @@ export default function App() {
             audioMuted={audioMuted}
             audioTrackLabel={activeTrackLabel}
             onEnableAudio={handleEnableTableAudio}
-            onOpenBackground={() => openPersonalModal('bg')}
+            onOpenFonts={() => openPersonalModal('font')}
             onConfirmPresence={() => void handleViewerConfirmPresence()}
             onAdjustEconomy={(nextMoney, nextFame) =>
               handleAdjustLobbyCharacterEconomy(
@@ -6113,8 +6118,8 @@ export default function App() {
       personalBg,
       watchedParty.bgImage || null,
       watchedParty.bgOverlay ?? 58,
-      watchedParty.universe === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
-      isWatchedYjParty
+      effectiveViewerUniverse === 'scream' ? 'hcozy-neon-motel' : 'cozy-campfire',
+      effectiveViewerUniverse === 'yellowjackets'
         ? {
             mode: homeConfig.yellowjacketsBgMode,
             presetId: homeConfig.yellowjacketsPresetId,
@@ -6122,7 +6127,21 @@ export default function App() {
             overlay: homeConfig.yellowjacketsBgOverlay ?? 50,
             customLabel: 'Fundo global de Yellowjackets',
           }
-        : null,
+        : effectiveViewerUniverse === 'scream'
+          ? {
+              mode: homeConfig.screamBgMode,
+              presetId: homeConfig.screamPresetId,
+              imageUrl: homeConfig.screamBgImage,
+              overlay: homeConfig.screamBgOverlay ?? 50,
+              customLabel: 'Fundo global de Scream',
+            }
+          : {
+              mode: homeConfig.bgMode,
+              presetId: homeConfig.presetId,
+              imageUrl: homeConfig.bgImage,
+              overlay: homeConfig.bgOverlay ?? 50,
+              customLabel: 'Fundo global do Início',
+            },
     );
     const viewerHomeBg =
       effectiveViewerUniverse === 'scream'
@@ -6153,6 +6172,9 @@ export default function App() {
     const viewerYjCounts = {
       classes: yjCatalogEntries.filter((e) => e.kind === 'class').length,
       animals: yjCatalogEntries.filter((e) => e.kind === 'animal').length,
+      materials:
+        yjCatalogEntries.filter((e) => e.kind === 'material').length ||
+        YELLOWJACKETS_STARTER_CATALOG.filter((e) => e.kind === 'material').length,
       mechanics: yjCatalogEntries.filter((e) => e.kind === 'mechanic').length,
       traumas: Object.values(yjTraumasByChar).filter((t) => Boolean(t?.title)).length,
       sewing: yjCatalogEntries.filter((e) => e.kind === 'sewing').length,
@@ -6175,9 +6197,9 @@ export default function App() {
             sceneBackdrop={viewerHomeBg.sceneBackdrop}
             overlay={viewerHomeBg.overlay}
             effect={viewerHomeBg.effect}
-            bgBlur={personalBg.bgBlur}
-            bgBrightness={personalBg.bgBrightness}
-            intensity={personalBg.animationIntensity}
+            bgBlur={0}
+            bgBrightness={100}
+            intensity="vivid"
           />
           <AmbientRainOverlay
             rainActive={effectiveRain}
@@ -6216,7 +6238,6 @@ export default function App() {
             voorheesSocialLabels={(homeConfig.voorheesSocials ?? []).map((s) => s.label)}
             onToggleSound={handleToggleSound}
             onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
-            onOpenBackground={() => openPersonalModal('bg')}
             onOpenEditHomeBackground={
               isGlobalAdmin
                 ? () => {
@@ -6281,8 +6302,14 @@ export default function App() {
               setYjHomeInitialTab(tab === 'craft' ? 'class' : tab ?? 'class');
               setYjHomeModalOpen(true);
             }}
-            onOpenYellowjacketsCraft={(filter) => {
-              setYjCraftInitialFilter(filter ?? 'all');
+            onOpenYellowjacketsCraft={(target) => {
+              if (target === 'cook' || target === 'recipe') {
+                setYjCraftScope('cook');
+                setYjCraftInitialFilter('recipe');
+              } else {
+                setYjCraftScope('criar');
+                setYjCraftInitialFilter(target === 'criar' || !target ? 'all' : target);
+              }
               setYjCraftModalOpen(true);
             }}
             onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
@@ -6328,13 +6355,20 @@ export default function App() {
                 onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
                 onOpenCraftArea={(filter) => {
                   setYjHomeModalOpen(false);
-                  setYjCraftInitialFilter(filter ?? 'all');
+                  if (filter === 'recipe') {
+                    setYjCraftScope('cook');
+                    setYjCraftInitialFilter('recipe');
+                  } else {
+                    setYjCraftScope('criar');
+                    setYjCraftInitialFilter(filter ?? 'all');
+                  }
                   setYjCraftModalOpen(true);
                 }}
                 onClose={() => setYjHomeModalOpen(false)}
               />
               <YellowjacketsCraftModal
                 open={yjCraftModalOpen}
+                scope={yjCraftScope}
                 initialFilter={yjCraftInitialFilter}
                 partyId={effectiveWatchPartyId || homeConfig.yellowjacketsActivePartyId || null}
                 partyName={watchedParty.partyName}
@@ -6546,9 +6580,9 @@ export default function App() {
             sceneBackdrop={viewerEffectiveBg.sceneBackdrop}
             overlay={viewerEffectiveBg.overlay}
             effect={viewerEffectiveBg.effect}
-            bgBlur={personalBg.bgBlur}
-            bgBrightness={personalBg.bgBrightness}
-            intensity={personalBg.animationIntensity}
+            bgBlur={0}
+            bgBrightness={100}
+            intensity="vivid"
           />
           <AmbientRainOverlay
             rainActive={effectiveRain}
@@ -6576,7 +6610,7 @@ export default function App() {
               onMarkThreadRead={markChatThreadRead}
               onOpenFriends={() => setFriendsModalOpen(true)}
               onNotify={showToast}
-              onOpenBackground={() => openPersonalModal('bg')}
+              onOpenSoundFonts={() => openPersonalModal('font')}
               onBack={() => setViewerScreen('home')}
             />
           ) : (
@@ -6734,7 +6768,7 @@ export default function App() {
           onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
           onLeaveClosedRoom={handleViewerLeaveClosedRoom}
           onToggleSound={handleToggleSound}
-          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenFonts={() => openPersonalModal('font')}
           onOpenEditHomeBackground={
             isGlobalAdmin
               ? () => {
@@ -6959,7 +6993,7 @@ export default function App() {
           partyName={sharedSnapshot.partyName}
           isLive={false}
           personalBg={personalBg}
-          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenFonts={() => openPersonalModal('font')}
           onExit={exitReadOnlyMode}
         />
         <PersonalBackgroundModal
@@ -7102,7 +7136,7 @@ export default function App() {
           onStartTimer={isGlobalAdmin ? handleStartTimer : undefined}
           onStopTimer={isGlobalAdmin ? handleStopTimer : undefined}
           onToggleSound={handleToggleSound}
-          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenFonts={() => openPersonalModal('font')}
           onOpenEditHomeBackground={
             isGlobalAdmin
               ? () => {
@@ -7352,6 +7386,7 @@ export default function App() {
           partyName={groupName.trim() || getDefaultUniversePartyName(activeUniverse, 'Grupo de RPG')}
           ownerName={resolvedDisplayName || 'Você'}
           universe={activeUniverse}
+          homeConfig={homeConfig}
           isLive={Boolean(user && activePartyId)}
           isPreview
           isGlobalAdmin={isGlobalAdmin}
@@ -7359,7 +7394,7 @@ export default function App() {
             activeUniverse === 'scream' || activeUniverse === 'yellowjackets'
           }
           personalBg={personalBg}
-          onOpenBackground={() => openPersonalModal('bg')}
+          onOpenFonts={() => openPersonalModal('font')}
           onAdjustEconomy={
             isGlobalAdmin ? handleChangeActiveEconomy : undefined
           }
@@ -7399,12 +7434,27 @@ export default function App() {
   }
 
   if (appScreen === 'chats') {
-    const ownerChatBg = resolveEffectiveBackground(
-      personalBg,
-      activeCharacter.theme?.backgroundImage ?? null,
-      activeCharacter.theme?.backgroundOverlay ?? 58,
-      'cozy-campfire',
-    );
+    const ownerChatBg =
+      activeUniverse === 'scream'
+        ? resolveScreamHubBackground(
+            homeConfig,
+            personalBg,
+            activeCharacter.theme?.backgroundImage ?? null,
+            activeCharacter.theme?.backgroundOverlay ?? 58,
+          )
+        : activeUniverse === 'yellowjackets'
+          ? resolveYellowjacketsHubBackground(
+              homeConfig,
+              personalBg,
+              activeCharacter.theme?.backgroundImage ?? null,
+              activeCharacter.theme?.backgroundOverlay ?? 58,
+            )
+          : resolveHomeHubBackground(
+              homeConfig,
+              personalBg,
+              activeCharacter.theme?.backgroundImage ?? null,
+              activeCharacter.theme?.backgroundOverlay ?? 58,
+            );
     return (
       <div className={`relative min-h-dvh px-4 py-5 sm:px-6 sm:py-8 ${screenShaking ? 'animate-screen-shake' : ''}`}>
         <AnimatedBackground
@@ -7413,9 +7463,9 @@ export default function App() {
           sceneBackdrop={ownerChatBg.sceneBackdrop}
           overlay={ownerChatBg.overlay}
           effect={ownerChatBg.effect}
-          bgBlur={personalBg.bgBlur}
-          bgBrightness={personalBg.bgBrightness}
-          intensity={personalBg.animationIntensity}
+          bgBlur={0}
+          bgBrightness={100}
+          intensity="vivid"
         />
         <AmbientRainOverlay
           rainActive={effectiveRain}
@@ -7443,7 +7493,7 @@ export default function App() {
             onMarkThreadRead={markChatThreadRead}
             onOpenFriends={() => setFriendsModalOpen(true)}
             onNotify={showToast}
-            onOpenBackground={() => openPersonalModal('bg')}
+            onOpenSoundFonts={() => openPersonalModal('font')}
             onBack={() => setAppScreen('home')}
           />
         ) : (
@@ -7594,6 +7644,9 @@ export default function App() {
     const ownerYjCounts = {
       classes: yjCatalogEntries.filter((e) => e.kind === 'class').length,
       animals: yjCatalogEntries.filter((e) => e.kind === 'animal').length,
+      materials:
+        yjCatalogEntries.filter((e) => e.kind === 'material').length ||
+        YELLOWJACKETS_STARTER_CATALOG.filter((e) => e.kind === 'material').length,
       mechanics: yjCatalogEntries.filter((e) => e.kind === 'mechanic').length,
       traumas: Object.values(yjTraumasByChar).filter((t) => Boolean(t?.title)).length,
       sewing: yjCatalogEntries.filter((e) => e.kind === 'sewing').length,
@@ -7615,9 +7668,9 @@ export default function App() {
           sceneBackdrop={ownerHubBg.sceneBackdrop}
           overlay={ownerHubBg.overlay}
           effect={ownerHubBg.effect}
-          bgBlur={personalBg.bgBlur}
-          bgBrightness={personalBg.bgBrightness}
-          intensity={personalBg.animationIntensity}
+          bgBlur={0}
+          bgBrightness={100}
+          intensity="vivid"
         />
         <AmbientRainOverlay
           rainActive={effectiveRain}
@@ -7657,7 +7710,6 @@ export default function App() {
           voorheesSocialLabels={(homeConfig.voorheesSocials ?? []).map((s) => s.label)}
           onToggleSound={handleToggleSound}
           onChangeVolume={(volume) => setSoundPrefs((prev) => ({ ...prev, volume }))}
-          onOpenBackground={() => openPersonalModal('bg')}
           onOpenEditHomeBackground={
             isGlobalAdmin
               ? () => {
@@ -7741,8 +7793,14 @@ export default function App() {
             setYjHomeInitialTab(tab === 'craft' ? 'class' : tab ?? 'class');
             setYjHomeModalOpen(true);
           }}
-          onOpenYellowjacketsCraft={(filter) => {
-            setYjCraftInitialFilter(filter ?? 'all');
+          onOpenYellowjacketsCraft={(target) => {
+            if (target === 'cook' || target === 'recipe') {
+              setYjCraftScope('cook');
+              setYjCraftInitialFilter('recipe');
+            } else {
+              setYjCraftScope('criar');
+              setYjCraftInitialFilter(target === 'criar' || !target ? 'all' : target);
+            }
             setYjCraftModalOpen(true);
           }}
           onSaveYjClimate={isGlobalAdmin ? handleSaveYjClimate : undefined}
@@ -7805,13 +7863,20 @@ export default function App() {
               onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
               onOpenCraftArea={(filter) => {
                 setYjHomeModalOpen(false);
-                setYjCraftInitialFilter(filter ?? 'all');
+                if (filter === 'recipe') {
+                  setYjCraftScope('cook');
+                  setYjCraftInitialFilter('recipe');
+                } else {
+                  setYjCraftScope('criar');
+                  setYjCraftInitialFilter(filter ?? 'all');
+                }
                 setYjCraftModalOpen(true);
               }}
               onClose={() => setYjHomeModalOpen(false)}
             />
             <YellowjacketsCraftModal
               open={yjCraftModalOpen}
+              scope={yjCraftScope}
               initialFilter={yjCraftInitialFilter}
               partyId={
                 isGlobalAdmin
@@ -8023,11 +8088,27 @@ export default function App() {
     );
   }
 
-  const effectiveBg = resolveEffectiveBackground(
-    personalBg,
-    activeCharacter.theme?.backgroundImage ?? null,
-    activeCharacter.theme?.backgroundOverlay ?? 68,
-  );
+  const effectiveBg =
+    activeUniverse === 'scream'
+      ? resolveScreamHubBackground(
+          homeConfig,
+          personalBg,
+          activeCharacter.theme?.backgroundImage ?? null,
+          activeCharacter.theme?.backgroundOverlay ?? 68,
+        )
+      : activeUniverse === 'yellowjackets'
+        ? resolveYellowjacketsHubBackground(
+            homeConfig,
+            personalBg,
+            activeCharacter.theme?.backgroundImage ?? null,
+            activeCharacter.theme?.backgroundOverlay ?? 68,
+          )
+        : resolveHomeHubBackground(
+            homeConfig,
+            personalBg,
+            activeCharacter.theme?.backgroundImage ?? null,
+            activeCharacter.theme?.backgroundOverlay ?? 68,
+          );
   const activeAvatar = activeCharacter.avatar ?? {
     visualType: 'icon' as const,
     icon: 'crown' as const,
@@ -8055,9 +8136,9 @@ export default function App() {
         sceneBackdrop={effectiveBg.sceneBackdrop}
         overlay={effectiveBg.overlay}
         effect={effectiveBg.effect}
-        bgBlur={personalBg.bgBlur}
-        bgBrightness={personalBg.bgBrightness}
-        intensity={personalBg.animationIntensity}
+        bgBlur={0}
+        bgBrightness={100}
+        intensity="vivid"
       />
       <div className="relative z-10 mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
         {activePreset.id === 'slasher' && (
@@ -8335,11 +8416,11 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => openPersonalModal('bg')}
+                  onClick={() => openPersonalModal('font')}
                   className="touch-btn theme-btn-ghost flex h-11 items-center gap-2 px-3.5 text-sm font-semibold whitespace-nowrap transition-transform active:scale-[0.97]"
                 >
-                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                  <span>Visual</span>
+                  <Type className="h-4 w-4" aria-hidden="true" />
+                  <span>Som &amp; Fontes</span>
                 </button>
 
                 <button
@@ -8736,8 +8817,6 @@ export default function App() {
             avatar={activeAvatar}
             onSelectTheme={handleSelectTheme}
             onChangeAccent={handleChangeAccent}
-            onChangeBackground={handleChangeBackground}
-            onChangeBackgroundOverlay={handleChangeBackgroundOverlay}
             onChangeAvatar={handleChangeAvatar}
             onClose={() => setThemeModalOpen(false)}
           />

@@ -2,7 +2,6 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Axe,
   Backpack,
   Bell,
   BookOpen,
@@ -10,18 +9,15 @@ import {
   Clock,
   Compass,
   Flame,
-  Hammer,
-  Image as ImageIcon,
   ImagePlus,
+  Leaf,
   ListOrdered,
   LogIn,
   Map as MapIcon,
   MessageCircle,
-  Package,
   PawPrint,
   Pencil,
   Radio,
-  Scissors,
   ScrollText,
   Search,
   Settings,
@@ -33,6 +29,7 @@ import {
   StopCircle,
   Store,
   Swords,
+  Table2,
   Type,
   User as UserIcon,
   Users,
@@ -40,7 +37,6 @@ import {
   Vault,
   Volume2,
   VolumeX,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -75,7 +71,6 @@ interface HomeHubViewProps {
   voorheesSocialLabels?: string[];
   onToggleSound: () => void;
   onChangeVolume: (volume: number) => void;
-  onOpenBackground: () => void;
   onOpenEditHomeBackground?: () => void;
   onOpenFonts: () => void;
   onOpenNotifications: () => void;
@@ -121,11 +116,12 @@ interface HomeHubViewProps {
     items: number;
   };
   onOpenYellowjacketsHub?: (initialTab?: YellowjacketsTab) => void;
-  onOpenYellowjacketsCraft?: (filter?: 'all' | YellowjacketsCraftKind) => void;
+  onOpenYellowjacketsCraft?: (target?: 'criar' | 'cook' | 'all' | YellowjacketsCraftKind) => void;
   onSaveYjClimate?: (seasonName: string, requiredTemperature: number) => Promise<void>;
   yellowjacketsCounts?: {
     classes: number;
     animals: number;
+    materials?: number;
     mechanics: number;
     traumas: number;
     sewing?: number;
@@ -152,7 +148,6 @@ export function HomeHubView({
   voorheesSocialLabels = [],
   onToggleSound,
   onChangeVolume,
-  onOpenBackground,
   onOpenEditHomeBackground,
   onOpenFonts,
   onOpenNotifications,
@@ -364,7 +359,7 @@ export function HomeHubView({
                   setPersonalizeOpen((prev) => !prev);
                 }}
                 aria-expanded={personalizeOpen}
-                aria-label="Abrir opções de personalizar som, fundo e fontes"
+                aria-label="Abrir opções de personalizar som e fontes"
                 className="touch-btn flex min-h-[44px] flex-col items-center justify-center rounded-[var(--theme-radius-sm)] border px-2.5 py-1 text-[10px] font-bold tracking-tight transition-colors"
                 style={
                   personalizeOpen
@@ -387,7 +382,7 @@ export function HomeHubView({
               {personalizeOpen && (
                 <div
                   role="dialog"
-                  aria-label="Personalize som, fundo e fontes"
+                  aria-label="Personalize som e fontes"
                   className="animate-fade-in absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-[var(--theme-radius)] border p-4 space-y-3.5 shadow-2xl"
                   style={{
                     backgroundColor: 'var(--theme-surface-elevated)',
@@ -471,31 +466,18 @@ export function HomeHubView({
                     />
                   </div>
 
-                  {/* Personal Background & Fonts */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPersonalizeOpen(false);
-                        onOpenBackground();
-                      }}
-                      className="touch-btn theme-btn-ghost flex h-11 items-center justify-center gap-1.5 px-3 text-xs font-semibold"
-                    >
-                      <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      Fundo
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPersonalizeOpen(false);
-                        onOpenFonts();
-                      }}
-                      className="touch-btn theme-btn-ghost flex h-11 items-center justify-center gap-1.5 px-3 text-xs font-semibold"
-                    >
-                      <Type className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      Fontes
-                    </button>
-                  </div>
+                  {/* Personal Fonts Only (Global background managed exclusively by GM) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPersonalizeOpen(false);
+                      onOpenFonts();
+                    }}
+                    className="touch-btn theme-btn-ghost flex h-11 w-full items-center justify-center gap-2 px-3 text-xs font-semibold"
+                  >
+                    <Type className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    Fontes e tamanho
+                  </button>
                 </div>
               )}
             </div>
@@ -531,15 +513,89 @@ export function HomeHubView({
         </button>
       )}
 
+      {/* Floating Top-Right Dock (Yellowjackets: Criar -> Cozinhar -> Mochila -> Mecânicas) */}
+      {isYellowjackets && (onOpenYellowjacketsCraft || onOpenYellowjacketsHub) && (
+        <aside
+          aria-label="Atalhos de criação e mochila de Yellowjackets"
+          className="fixed right-2.5 top-[68px] sm:right-5 z-20 flex flex-col items-end gap-1.5"
+        >
+          {onOpenYellowjacketsCraft && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onOpenYellowjacketsCraft('criar');
+              }}
+              aria-label="Abrir Criar (Costurar, Itens, Armas e Construções)"
+              className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/75 px-3.5 text-xs font-extrabold tracking-wide text-amber-100 shadow-2xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+              style={{
+                background:
+                  'linear-gradient(135deg, rgba(245, 158, 11, 0.42) 0%, rgba(18, 22, 32, 0.94) 75%)',
+              }}
+            >
+              <span aria-hidden="true" className="text-sm leading-none">🛠️</span>
+              <span>Criar</span>
+            </button>
+          )}
+
+          {onOpenYellowjacketsCraft && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onOpenYellowjacketsCraft('cook');
+              }}
+              aria-label="Abrir Cozinhar"
+              className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/50 bg-zinc-950/90 px-3.5 text-xs font-bold text-amber-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+            >
+              <Utensils className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>Cozinhar</span>
+            </button>
+          )}
+
+          {onOpenYellowjacketsHub && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onOpenYellowjacketsHub('backpack');
+              }}
+              aria-label="Abrir Mochila e Vestuário"
+              className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-amber-400/45 bg-zinc-950/90 px-3.5 text-xs font-bold text-amber-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+            >
+              <Backpack className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>Mochila</span>
+            </button>
+          )}
+
+          {onOpenYellowjacketsHub && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onOpenYellowjacketsHub('mechanic');
+              }}
+              aria-label="Abrir Mecânicas de Yellowjackets"
+              className="touch-btn flex min-h-[44px] items-center gap-2 rounded-full border border-white/25 bg-zinc-950/90 px-3.5 text-xs font-bold text-zinc-100 shadow-xl backdrop-blur-md transition-all hover:scale-105 hover:border-amber-300 active:scale-[0.98] whitespace-nowrap"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>Mecânicas</span>
+            </button>
+          )}
+        </aside>
+      )}
+
       {/* Main Content Stack */}
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8">
         <div className="space-y-5">
           {/* Hero Title */}
           <header
             className={
-              !isScream && !isYellowjackets && onOpenCharacters
-                ? 'pt-12 sm:pt-4 pb-1 text-center space-y-1'
-                : 'pt-2 pb-1 text-center space-y-1'
+              isYellowjackets
+                ? 'pt-[196px] sm:pt-4 sm:pr-32 md:pr-36 lg:pr-0 pb-1 text-center space-y-1'
+                : !isScream && !isYellowjackets && onOpenCharacters
+                  ? 'pt-12 sm:pt-4 pb-1 text-center space-y-1'
+                  : 'pt-2 pb-1 text-center space-y-1'
             }
           >
             {isYellowjackets ? (
@@ -871,6 +927,53 @@ export function HomeHubView({
             )}
           </section>
 
+          {/* Centered Yellowjackets Horizontal Navigation Bar below Session */}
+          {isYellowjackets && onOpenYellowjacketsHub && (
+            <nav
+              aria-label="Guias centrais de Yellowjackets"
+              className="flex flex-wrap items-center justify-center gap-2 py-0.5"
+            >
+              {[
+                {
+                  id: 'mechanic' as YellowjacketsTab,
+                  label: `Mecânicas (${yellowjacketsCounts?.mechanics ?? 0})`,
+                  icon: BookOpen,
+                },
+                {
+                  id: 'animal' as YellowjacketsTab,
+                  label: `Animais (${yellowjacketsCounts?.animals ?? 0})`,
+                  icon: PawPrint,
+                },
+                {
+                  id: 'material' as YellowjacketsTab,
+                  label: `Materiais (${yellowjacketsCounts?.materials ?? 0})`,
+                  icon: Leaf,
+                },
+                {
+                  id: 'trauma' as YellowjacketsTab,
+                  label: `Traumas (${yellowjacketsCounts?.traumas ?? 0})`,
+                  icon: AlertTriangle,
+                },
+              ].map((btn) => {
+                const Icon = btn.icon;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.unlock();
+                      onOpenYellowjacketsHub(btn.id);
+                    }}
+                    className="touch-btn theme-btn-ghost inline-flex min-h-[44px] items-center justify-center gap-2 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                  >
+                    <Icon className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                    <span>{btn.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
           {/* 2.2 No Episódio Anterior (Recap) */}
           {onOpenRecap && (
             isGlobalAdmin ||
@@ -1100,10 +1203,10 @@ export function HomeHubView({
             </section>
           )}
 
-          {/* 2.4 Yellowjackets 5 General Tabs (Separated from Craft) */}
+          {/* 2.4 Yellowjackets Classes & Atributos (Preserved in place with Climate) */}
           {isYellowjackets && onOpenYellowjacketsHub && (
             <section
-              aria-label="Abas de Yellowjackets no Início"
+              aria-label="Classes e Atributos de Yellowjackets"
               className="theme-card p-5 space-y-3.5"
               style={{ borderColor: 'rgba(245, 158, 11, 0.45)' }}
             >
@@ -1113,12 +1216,12 @@ export function HomeHubView({
                 </span>
                 <div className="min-w-0 flex-1">
                   <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
-                    YELLOWJACKETS — SOBREVIVÊNCIA &amp; VESTUÁRIO
+                    YELLOWJACKETS — CLASSES &amp; ATRIBUTOS
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
                     {isGlobalAdmin
-                      ? 'Gerencie classes, mochila e vestuário térmico, animais, mecânicas e traumas dos sobreviventes.'
-                      : 'Consulte classes, equipe roupas nos slots fixos da mochila, veja animais, mecânicas e traumas.'}
+                      ? 'Gerencie classes da Colmeia, atributos, perícias base e clima atual dos sobreviventes.'
+                      : 'Consulte classes, habilidades da Colmeia, atributos e perícias da campanha.'}
                   </p>
                 </div>
               </div>
@@ -1131,98 +1234,29 @@ export function HomeHubView({
                 compact
               />
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {[
-                  { id: 'class' as YellowjacketsTab, label: `Classes (${yellowjacketsCounts?.classes ?? 0})`, icon: Users, primary: true },
-                  { id: 'backpack' as YellowjacketsTab, label: 'Mochila & Vestuário', icon: Backpack, primary: false },
-                  { id: 'animal' as YellowjacketsTab, label: `Animais (${yellowjacketsCounts?.animals ?? 0})`, icon: PawPrint, primary: false },
-                  { id: 'mechanic' as YellowjacketsTab, label: `Mecânicas (${yellowjacketsCounts?.mechanics ?? 0})`, icon: BookOpen, primary: false },
-                  { id: 'trauma' as YellowjacketsTab, label: `Traumas (${yellowjacketsCounts?.traumas ?? 0})`, icon: AlertTriangle, primary: false },
-                ].map((btn) => {
-                  const Icon = btn.icon;
-                  return (
-                    <button
-                      key={btn.id}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.unlock();
-                        onOpenYellowjacketsHub(btn.id);
-                      }}
-                      className={`touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs font-bold ${
-                        btn.primary ? 'theme-btn-primary' : 'theme-btn-ghost'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{btn.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* 2.4B Yellowjackets Separated Craft & Sewing Block */}
-          {isYellowjackets && (onOpenYellowjacketsCraft || onOpenYellowjacketsHub) && (
-            <section
-              aria-label="Área separada de Craft e Costura de Yellowjackets"
-              className="theme-card p-5 space-y-3.5"
-              style={{ borderColor: 'rgba(245, 158, 11, 0.55)' }}
-            >
-              <div className="flex items-start justify-between gap-3 min-w-0">
-                <div className="flex items-start gap-3.5 min-w-0">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/55 bg-amber-500/20 text-amber-200">
-                    <Wrench className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <h2 className="theme-heading text-base sm:text-lg font-extrabold tracking-wide leading-snug">
-                      ÁREA DE CRAFT &amp; COSTURA
-                    </h2>
-                    <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--theme-text-muted)' }}>
-                      Estação separada para costurar roupas térmicas, cozinhar receitas, erguer construções e criar armas ou itens.
-                    </p>
-                  </div>
-                </div>
-                <span className="font-mono text-xs font-extrabold text-amber-200 tabular-nums shrink-0">
-                  {yellowjacketsCounts?.craft ?? 0} receitas
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {[
-                  {
-                    filter: 'sewing' as const,
-                    label: `Costurar (${yellowjacketsCounts?.sewing ?? 0})`,
-                    icon: Scissors,
-                    primary: true,
-                  },
-                  { filter: 'recipe' as const, label: 'Cozinhar', icon: Utensils, primary: false },
-                  { filter: 'building' as const, label: 'Construções', icon: Hammer, primary: false },
-                  { filter: 'weapon' as const, label: 'Armas', icon: Axe, primary: false },
-                  { filter: 'item' as const, label: 'Itens', icon: Package, primary: false },
-                  { filter: 'all' as const, label: 'Abrir Tudo', icon: Wrench, primary: false },
-                ].map((station) => {
-                  const Icon = station.icon;
-                  return (
-                    <button
-                      key={station.filter}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.unlock();
-                        if (onOpenYellowjacketsCraft) {
-                          onOpenYellowjacketsCraft(station.filter);
-                        } else if (onOpenYellowjacketsHub) {
-                          onOpenYellowjacketsHub('craft');
-                        }
-                      }}
-                      className={`touch-btn flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs font-bold ${
-                        station.primary ? 'theme-btn-primary' : 'theme-btn-ghost'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{station.label}</span>
-                    </button>
-                  );
-                })}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenYellowjacketsHub('class');
+                  }}
+                  className="touch-btn theme-btn-primary flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs font-bold whitespace-nowrap"
+                >
+                  <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Classes &amp; Colmeia ({yellowjacketsCounts?.classes ?? 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.unlock();
+                    onOpenYellowjacketsHub('attributes');
+                  }}
+                  className="touch-btn theme-btn-ghost flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 text-xs font-bold whitespace-nowrap"
+                >
+                  <Table2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Atributos &amp; Perícias</span>
+                </button>
               </div>
             </section>
           )}

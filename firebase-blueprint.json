@@ -2134,11 +2134,11 @@
     },
     "YellowjacketsCatalogEntry": {
       "title": "YellowjacketsCatalogEntry",
-      "description": "GM-managed catalog card for Yellowjackets (classes, animals, weapons, items, recipes, buildings, sewing clothes, mechanics, traumas).",
+      "description": "GM-managed catalog card for Yellowjackets (classes, animals, materials, weapons, items, recipes, buildings, sewing clothes, mechanics, traumas).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["class", "animal", "weapon", "item", "recipe", "building", "sewing", "mechanic", "trauma", "skill", "hive_skill"] },
+        "kind": { "type": "string", "enum": ["class", "animal", "material", "weapon", "item", "recipe", "building", "sewing", "mechanic", "trauma", "skill", "hive_skill"] },
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "subtitle": { "type": "string", "maxLength": 80 },
         "description": { "type": "string", "maxLength": 1200 },

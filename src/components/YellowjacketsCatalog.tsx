@@ -34,8 +34,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  YELLOWJACKETS_COOK_TAB_META,
   YELLOWJACKETS_CRAFT_FILTERS,
   YELLOWJACKETS_CRAFT_TAB_META,
+  YELLOWJACKETS_CRIAR_FILTERS,
+  YELLOWJACKETS_CRIAR_TAB_META,
   YELLOWJACKETS_STARTER_CATALOG,
   YELLOWJACKETS_TAB_META,
   YJ_BASE_ATTRIBUTES,
@@ -84,7 +87,7 @@ import {
 import { compressImageFile } from './IconLibrary';
 
 export type YellowjacketsTab = YellowjacketsGeneralTabId | 'craft';
-export type YellowjacketsPanelScope = 'all' | 'general' | 'craft';
+export type YellowjacketsPanelScope = 'all' | 'general' | 'craft' | 'criar' | 'cook';
 
 function isCraftKind(kind: YellowjacketsCatalogKind): kind is YellowjacketsCraftKind {
   return (
@@ -123,6 +126,8 @@ interface YellowjacketsCatalogPanelProps {
   scope?: YellowjacketsPanelScope;
   initialTab?: YellowjacketsTab;
   initialCraftFilter?: 'all' | YellowjacketsCraftKind;
+  tabSyncKey?: number;
+  craftSyncKey?: number;
   partyId?: string | null;
   partyName?: string;
   lobbyOpen?: boolean;
@@ -277,6 +282,8 @@ function tabIcon(tab: YellowjacketsTab | YellowjacketsCatalogKind) {
       return Hammer;
     case 'animal':
       return PawPrint;
+    case 'material':
+      return Leaf;
     case 'weapon':
       return Axe;
     case 'item':
@@ -464,6 +471,8 @@ export function YellowjacketsCatalogPanel({
   scope = 'all',
   initialTab = 'class',
   initialCraftFilter = 'all',
+  tabSyncKey = 0,
+  craftSyncKey = 0,
   partyId = null,
   partyName = '',
   lobbyOpen = true,
@@ -483,15 +492,21 @@ export function YellowjacketsCatalogPanel({
   onPurchaseYjHiveSkill,
   onResetYjHivePick,
 }: YellowjacketsCatalogPanelProps) {
-  const normalizedInitialTab: YellowjacketsTab =
-    scope === 'craft'
-      ? 'craft'
-      : scope === 'general' && initialTab === 'craft'
-        ? 'class'
-        : initialTab;
+  const isCraftOnlyScope = scope === 'craft' || scope === 'criar' || scope === 'cook';
+  const normalizedInitialTab: YellowjacketsTab = isCraftOnlyScope
+    ? 'craft'
+    : scope === 'general' && initialTab === 'craft'
+      ? 'class'
+      : initialTab;
 
   const [activeTab, setActiveTab] = useState<YellowjacketsTab>(normalizedInitialTab);
-  const [craftFilter, setCraftFilter] = useState<'all' | YellowjacketsCraftKind>(initialCraftFilter);
+  const [craftFilter, setCraftFilter] = useState<'all' | YellowjacketsCraftKind>(() =>
+    scope === 'cook'
+      ? 'recipe'
+      : scope === 'criar' && initialCraftFilter === 'recipe'
+        ? 'all'
+        : initialCraftFilter,
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
@@ -543,18 +558,24 @@ export function YellowjacketsCatalogPanel({
   const [savingNewSkill, setSavingNewSkill] = useState(false);
 
   useEffect(() => {
-    if (scope === 'craft') {
+    if (scope === 'craft' || scope === 'criar' || scope === 'cook') {
       setActiveTab('craft');
     } else if (scope === 'general') {
       setActiveTab(initialTab === 'craft' ? 'class' : initialTab);
     } else {
       setActiveTab(initialTab);
     }
-  }, [initialTab, scope]);
+  }, [initialTab, scope, tabSyncKey]);
 
   useEffect(() => {
-    setCraftFilter(initialCraftFilter);
-  }, [initialCraftFilter]);
+    if (scope === 'cook') {
+      setCraftFilter('recipe');
+    } else if (scope === 'criar') {
+      setCraftFilter(initialCraftFilter === 'recipe' ? 'all' : initialCraftFilter);
+    } else {
+      setCraftFilter(initialCraftFilter);
+    }
+  }, [initialCraftFilter, scope, craftSyncKey]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -637,6 +658,7 @@ export function YellowjacketsCatalogPanel({
     const map: Record<YellowjacketsCatalogKind, YellowjacketsCatalogEntry[]> = {
       class: [],
       animal: [],
+      material: [],
       weapon: [],
       item: [],
       recipe: [],
@@ -651,6 +673,29 @@ export function YellowjacketsCatalogPanel({
       if (map[entry.kind]) {
         map[entry.kind].push(entry);
       }
+    }
+    if (map.material.length === 0) {
+      const starterMaterials = YELLOWJACKETS_STARTER_CATALOG.filter(
+        (item) => item.kind === 'material',
+      );
+      for (const tpl of starterMaterials) {
+        map.material.push({
+          id: tpl.id,
+          kind: 'material',
+          name: tpl.name,
+          subtitle: tpl.subtitle,
+          description: tpl.description,
+          attributes: tpl.attributes,
+          passive: tpl.passive,
+          weakness: tpl.weakness,
+          imageUrl: tpl.imageUrl,
+          galleryImages: tpl.galleryImages,
+          requirements: [],
+          outputQty: 1,
+          sortOrder: tpl.sortOrder,
+        });
+      }
+      map.material.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
     }
     const officialMechTemplates = YELLOWJACKETS_STARTER_CATALOG.filter(
       (item) => item.kind === 'mechanic',
@@ -699,16 +744,26 @@ export function YellowjacketsCatalogPanel({
 
   const traumaCatalog = entriesByKind.trauma;
 
-  const craftEntries = useMemo(
-    () => [
+  const craftEntries = useMemo(() => {
+    if (scope === 'cook') {
+      return [...entriesByKind.recipe];
+    }
+    if (scope === 'criar') {
+      return [
+        ...entriesByKind.sewing,
+        ...entriesByKind.item,
+        ...entriesByKind.weapon,
+        ...entriesByKind.building,
+      ];
+    }
+    return [
       ...entriesByKind.sewing,
       ...entriesByKind.recipe,
       ...entriesByKind.building,
       ...entriesByKind.weapon,
       ...entriesByKind.item,
-    ],
-    [entriesByKind],
-  );
+    ];
+  }, [entriesByKind, scope]);
 
   const visibleCatalogEntries = useMemo(() => {
     if (activeTab === 'backpack' || activeTab === 'attributes' || activeTab === 'class') return [];
@@ -716,7 +771,9 @@ export function YellowjacketsCatalogPanel({
       activeTab === 'craft'
         ? craftFilter === 'all'
           ? craftEntries
-          : entriesByKind[craftFilter] || []
+          : scope === 'criar' && craftFilter === 'recipe'
+            ? craftEntries
+            : entriesByKind[craftFilter] || []
         : entriesByKind[activeTab] || [];
     const q = searchTerm.trim().toLowerCase();
     if (!q) return list;
@@ -727,7 +784,7 @@ export function YellowjacketsCatalogPanel({
         e.description.toLowerCase().includes(q) ||
         e.passive.toLowerCase().includes(q),
     );
-  }, [activeTab, craftFilter, craftEntries, entriesByKind, searchTerm]);
+  }, [activeTab, craftFilter, craftEntries, entriesByKind, searchTerm, scope]);
 
   const visibleBackpackItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -741,9 +798,13 @@ export function YellowjacketsCatalogPanel({
   }, [activeBackpackItems, searchTerm]);
 
   const activeTabMeta = useMemo(() => {
-    if (activeTab === 'craft') return YELLOWJACKETS_CRAFT_TAB_META;
+    if (activeTab === 'craft') {
+      if (scope === 'criar') return YELLOWJACKETS_CRIAR_TAB_META;
+      if (scope === 'cook') return YELLOWJACKETS_COOK_TAB_META;
+      return YELLOWJACKETS_CRAFT_TAB_META;
+    }
     return YELLOWJACKETS_TAB_META.find((t) => t.id === activeTab) || YELLOWJACKETS_TAB_META[0];
-  }, [activeTab]);
+  }, [activeTab, scope]);
 
   const builtByCatalogId = useMemo(() => {
     const map: Record<string, YjBuildingDoc> = {};
@@ -1014,7 +1075,11 @@ export function YellowjacketsCatalogPanel({
     setBusyKey(`send:${entry.id}`);
     try {
       const category: YjBackpackCategory =
-        entry.kind === 'weapon' ? 'weapon' : entry.subtitle.toLowerCase().includes('coleta') ? 'resource' : 'item';
+        entry.kind === 'weapon'
+          ? 'weapon'
+          : entry.kind === 'material' || entry.subtitle.toLowerCase().includes('coleta')
+            ? 'resource'
+            : 'item';
       await upsertYjBackpackItem(partyId, activeSurvivor.id, {
         name: entry.name,
         quantity: 1,
@@ -1226,12 +1291,13 @@ export function YellowjacketsCatalogPanel({
     setNewReqQty(1);
   };
 
-  const showSurvivorSelector = activeTab === 'backpack' || activeTab === 'craft';
+  const showSurvivorSelector =
+    activeTab === 'backpack' || activeTab === 'craft' || activeTab === 'material';
 
   return (
     <div className="space-y-4">
-      {/* Separated Tab Bar: only show general tabs when scope !== 'craft', only show craft toggle when scope === 'all' */}
-      {scope !== 'craft' && (
+      {/* Separated Tab Bar: only show general tabs when !isCraftOnlyScope, only show craft toggle when scope === 'all' */}
+      {!isCraftOnlyScope && (
         <div className="flex flex-wrap items-center gap-1.5">
           {YELLOWJACKETS_TAB_META.map((tab) => {
             const Icon = tabIcon(tab.id);
@@ -1405,9 +1471,13 @@ export function YellowjacketsCatalogPanel({
                     onClick={() =>
                       handleSeedTab(
                         activeTab === 'craft'
-                          ? craftFilter === 'all'
-                            ? ['sewing', 'recipe', 'building', 'weapon', 'item']
-                            : [craftFilter]
+                          ? scope === 'cook'
+                            ? ['recipe']
+                            : craftFilter === 'all' || (scope === 'criar' && craftFilter === 'recipe')
+                              ? scope === 'criar'
+                                ? ['sewing', 'item', 'weapon', 'building']
+                                : ['sewing', 'recipe', 'building', 'weapon', 'item']
+                              : [craftFilter]
                           : [activeTab],
                       )
                     }
@@ -1423,9 +1493,11 @@ export function YellowjacketsCatalogPanel({
                   onClick={() => {
                     const defaultKind: YellowjacketsCatalogKind =
                       activeTab === 'craft'
-                        ? craftFilter === 'all'
-                          ? 'sewing'
-                          : craftFilter
+                        ? scope === 'cook'
+                          ? 'recipe'
+                          : craftFilter === 'all' || (scope === 'criar' && craftFilter === 'recipe')
+                            ? 'sewing'
+                            : craftFilter
                         : activeTab;
                     setEditingDraft(
                       emptyDraft(defaultKind, (entriesByKind[defaultKind]?.length || 0) * 10 + 10),
@@ -1441,14 +1513,14 @@ export function YellowjacketsCatalogPanel({
         </div>
       </div>
 
-      {/* Craft Quick Filters (Todos, Costurar, Cozinhar, Construções, Armas, Itens) */}
-      {activeTab === 'craft' && (
+      {/* Craft Quick Filters (Criar shows Costurar/Itens/Armas/Construções; Cozinhar stays single-focus) */}
+      {activeTab === 'craft' && scope !== 'cook' && (
         <div
           role="group"
-          aria-label="Filtros rápidos de Craft"
+          aria-label="Filtros rápidos de criação"
           className="flex flex-wrap items-center gap-1.5 rounded-[var(--theme-radius-sm)] border border-amber-400/20 bg-black/25 p-2"
         >
-          {YELLOWJACKETS_CRAFT_FILTERS.map((flt) => {
+          {(scope === 'criar' ? YELLOWJACKETS_CRIAR_FILTERS : YELLOWJACKETS_CRAFT_FILTERS).map((flt) => {
             const selected = craftFilter === flt.id;
             const fltCount =
               flt.id === 'all' ? craftEntries.length : entriesByKind[flt.id]?.length || 0;
@@ -3397,6 +3469,32 @@ export function YellowjacketsCatalogPanel({
                         )}
                       </div>
                     )}
+
+                    {entry.kind === 'material' && (
+                      <div className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSendCatalogItemToBackpack(entry)}
+                          disabled={!canModifySelectedBackpack || busyKey === `send:${entry.id}`}
+                          className={`touch-btn inline-flex w-full items-center justify-center gap-2 rounded-[var(--theme-radius-sm)] border px-3 py-2 text-xs font-extrabold transition whitespace-nowrap ${
+                            canModifySelectedBackpack
+                              ? 'border-emerald-400/65 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
+                              : 'border-white/10 bg-black/30 opacity-55 cursor-not-allowed'
+                          }`}
+                        >
+                          <Leaf className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            {busyKey === `send:${entry.id}`
+                              ? 'Guardando...'
+                              : !partyId || !activeSurvivor
+                                ? 'Entre na mesa para coletar'
+                                : !canModifySelectedBackpack
+                                  ? 'Lobby fechado para coleta'
+                                  : `+ Coletar para mochila (${activeSurvivor.name})`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </article>
                 );
               })}
@@ -3438,7 +3536,7 @@ export function YellowjacketsCatalogPanel({
             <div className="overflow-y-auto p-4 space-y-3.5">
               {isCraftKind(editingDraft.kind) && (
                 <label className="block space-y-1 text-xs">
-                  <span className="font-bold">Categoria dentro de Craft</span>
+                  <span className="font-bold">Categoria de criação</span>
                   <select
                     value={editingDraft.kind}
                     onChange={(e) => {
@@ -3458,11 +3556,17 @@ export function YellowjacketsCatalogPanel({
                     }}
                     className="w-full rounded-[var(--theme-radius-sm)] border border-white/15 bg-black/45 px-2.5 py-2 text-xs font-semibold focus:border-amber-400 focus:outline-none"
                   >
-                    <option value="sewing">Costurar (Roupa Térmica)</option>
-                    <option value="recipe">Cozinhar (Receita)</option>
-                    <option value="building">Construção</option>
-                    <option value="weapon">Arma</option>
-                    <option value="item">Item</option>
+                    {scope === 'cook' ? (
+                      <option value="recipe">Cozinhar (Receita)</option>
+                    ) : (
+                      <>
+                        <option value="sewing">Costurar (Roupa Térmica)</option>
+                        <option value="item">Item</option>
+                        <option value="weapon">Arma</option>
+                        <option value="building">Construção</option>
+                        {scope !== 'criar' && <option value="recipe">Cozinhar (Receita)</option>}
+                      </>
+                    )}
                   </select>
                 </label>
               )}
@@ -4104,6 +4208,7 @@ export function YellowjacketsHomeModal({
 
 interface YellowjacketsCraftModalProps {
   open: boolean;
+  scope?: 'craft' | 'criar' | 'cook';
   initialFilter?: 'all' | YellowjacketsCraftKind;
   partyId?: string | null;
   partyName?: string;
@@ -4119,6 +4224,7 @@ interface YellowjacketsCraftModalProps {
 
 export function YellowjacketsCraftModal({
   open,
+  scope = 'craft',
   initialFilter = 'all',
   partyId = null,
   partyName = '',
@@ -4134,7 +4240,19 @@ export function YellowjacketsCraftModal({
   if (!open) return null;
 
   const sewingCount = entries.filter((e) => e.kind === 'sewing').length;
+  const recipeCount = entries.filter((e) => e.kind === 'recipe').length;
+  const criarCount = entries.filter(
+    (e) =>
+      e.kind === 'sewing' ||
+      e.kind === 'item' ||
+      e.kind === 'weapon' ||
+      e.kind === 'building',
+  ).length;
   const craftCount = entries.filter((e) => isCraftKind(e.kind)).length;
+
+  const isCook = scope === 'cook';
+  const isCriar = scope === 'criar';
+  const HeaderIcon = isCook ? Utensils : Wrench;
 
   return (
     <div
@@ -4153,17 +4271,25 @@ export function YellowjacketsCraftModal({
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--theme-radius-sm)] border border-amber-400/55 bg-amber-500/20 text-amber-200">
-              <Wrench className="h-4 w-4" aria-hidden="true" />
+              <HeaderIcon className="h-4 w-4" aria-hidden="true" />
             </span>
             <div className="min-w-0">
               <h2
                 id="yj-craft-modal-title"
                 className="theme-heading text-sm sm:text-base font-extrabold tracking-wide truncate"
               >
-                YELLOWJACKETS — ÁREA DE CRAFT &amp; COSTURA
+                {isCook
+                  ? 'YELLOWJACKETS — COZINHAR (RECEITAS)'
+                  : isCriar
+                    ? 'YELLOWJACKETS — CRIAR (COSTURAR, ITENS, ARMAS & CONSTRUÇÕES)'
+                    : 'YELLOWJACKETS — ÁREA DE CRAFT & COSTURA'}
               </h2>
               <p className="text-[11px] truncate" style={{ color: 'var(--theme-text-muted)' }}>
-                {sewingCount} peças em Costurar · {craftCount} criações no total
+                {isCook
+                  ? `${recipeCount} receita(s) de sobrevivência`
+                  : isCriar
+                    ? `${sewingCount} peças em Costurar · ${criarCount} criações disponíveis`
+                    : `${sewingCount} peças em Costurar · ${craftCount} criações no total`}
                 {partyName ? ` · Mesa ${partyName}` : ''}
               </p>
             </div>
@@ -4172,7 +4298,7 @@ export function YellowjacketsCraftModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar área de Craft"
+            aria-label={isCook ? 'Fechar Cozinhar' : 'Fechar estação de criação'}
             className="touch-btn theme-btn-ghost flex h-10 w-10 shrink-0 items-center justify-center"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -4182,9 +4308,9 @@ export function YellowjacketsCraftModal({
         <div className="overflow-y-auto p-4 sm:p-6">
           <YellowjacketsCatalogPanel
             mode="home"
-            scope="craft"
+            scope={scope}
             initialTab="craft"
-            initialCraftFilter={initialFilter}
+            initialCraftFilter={isCook ? 'recipe' : initialFilter}
             partyId={partyId}
             partyName={partyName}
             lobbyOpen={lobbyOpen}

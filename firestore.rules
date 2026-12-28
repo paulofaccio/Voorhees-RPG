@@ -25,8 +25,10 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn()
+        && 'email' in request.auth.token
         && request.auth.token.email is string
         && request.auth.token.email.lower() == 'paulosergiofaccio@gmail.com'
+        && 'email_verified' in request.auth.token
         && request.auth.token.email_verified == true;
     }
 
@@ -755,11 +757,11 @@ service cloud.firestore {
     }
 
     function isValidHomeWorldCovers(data) {
-      return (!('worldEscolaCoverImage' in data) || isValidNotificationImage(data.worldEscolaCoverImage))
-        && (!('worldScreamCoverImage' in data) || isValidNotificationImage(data.worldScreamCoverImage))
-        && (!('worldWitchCoverImage' in data) || isValidNotificationImage(data.worldWitchCoverImage))
-        && (!('worldCidadeCoverImage' in data) || isValidNotificationImage(data.worldCidadeCoverImage))
-        && (!('worldYellowjacketsCoverImage' in data) || isValidNotificationImage(data.worldYellowjacketsCoverImage));
+      return (!('worldEscolaCoverImage' in data) || isValidHomeBgUrl(data.worldEscolaCoverImage))
+        && (!('worldScreamCoverImage' in data) || isValidHomeBgUrl(data.worldScreamCoverImage))
+        && (!('worldWitchCoverImage' in data) || isValidHomeBgUrl(data.worldWitchCoverImage))
+        && (!('worldCidadeCoverImage' in data) || isValidHomeBgUrl(data.worldCidadeCoverImage))
+        && (!('worldYellowjacketsCoverImage' in data) || isValidHomeBgUrl(data.worldYellowjacketsCoverImage));
     }
 
     // Validation blueprint: HomeConfig
@@ -914,7 +916,7 @@ service cloud.firestore {
           'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == entryId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
-        && data.kind is string && data.kind in ['class', 'animal', 'weapon', 'item', 'recipe', 'building', 'sewing', 'mechanic', 'trauma', 'skill', 'hive_skill']
+        && data.kind is string && data.kind in ['class', 'animal', 'material', 'weapon', 'item', 'recipe', 'building', 'sewing', 'mechanic', 'trauma', 'skill', 'hive_skill']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.subtitle is string && data.subtitle.size() <= 80
         && data.description is string && data.description.size() <= 1200

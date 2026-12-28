@@ -8,6 +8,7 @@ import type {
 export type YellowjacketsCatalogKind =
   | 'class'
   | 'animal'
+  | 'material'
   | 'weapon'
   | 'item'
   | 'recipe'
@@ -19,6 +20,7 @@ export type YellowjacketsCatalogKind =
   | 'hive_skill';
 
 export type YellowjacketsCraftKind = 'item' | 'weapon' | 'building' | 'recipe' | 'sewing';
+export type YellowjacketsCriarKind = 'sewing' | 'item' | 'weapon' | 'building';
 
 export type YjClothingSlot = 'head' | 'torso' | 'legs' | 'feet' | 'accessory';
 
@@ -48,6 +50,7 @@ export type YellowjacketsGeneralTabId =
   | 'attributes'
   | 'backpack'
   | 'animal'
+  | 'material'
   | 'mechanic'
   | 'trauma';
 
@@ -1147,6 +1150,12 @@ export const YELLOWJACKETS_TAB_META: {
     description: 'Fauna da floresta, perigos de caça e recursos obtidos.',
   },
   {
+    id: 'material',
+    label: 'Materiais',
+    shortLabel: 'Materiais',
+    description: 'Recursos naturais, sucatas e suprimentos obtidos por coleta e exploração.',
+  },
+  {
     id: 'mechanic',
     label: 'Mecânicas',
     shortLabel: 'Mecânicas',
@@ -1167,6 +1176,20 @@ export const YELLOWJACKETS_CRAFT_TAB_META = {
   description: 'Costure roupas térmicas, cozinhe, construa abrigos e crie armas gastando materiais da mochila.',
 };
 
+export const YELLOWJACKETS_CRIAR_TAB_META = {
+  id: 'craft' as const,
+  label: 'Criar',
+  shortLabel: 'Criar',
+  description: 'Estação de criação: costure roupas térmicas, crie itens, forje armas e erga construções.',
+};
+
+export const YELLOWJACKETS_COOK_TAB_META = {
+  id: 'craft' as const,
+  label: 'Cozinhar',
+  shortLabel: 'Cozinhar',
+  description: 'Prepare refeições, caldos quentes e chás gastando ingredientes da mochila.',
+};
+
 export const YELLOWJACKETS_CRAFT_FILTERS: {
   id: 'all' | YellowjacketsCraftKind;
   label: string;
@@ -1178,6 +1201,18 @@ export const YELLOWJACKETS_CRAFT_FILTERS: {
   { id: 'building', label: 'Construções', singularLabel: 'Construção' },
   { id: 'weapon', label: 'Armas', singularLabel: 'Arma' },
   { id: 'item', label: 'Itens', singularLabel: 'Item' },
+];
+
+export const YELLOWJACKETS_CRIAR_FILTERS: {
+  id: 'all' | YellowjacketsCriarKind;
+  label: string;
+  singularLabel: string;
+}[] = [
+  { id: 'all', label: 'Tudo de Criar', singularLabel: 'Criar' },
+  { id: 'sewing', label: 'Costurar', singularLabel: 'Roupa' },
+  { id: 'item', label: 'Itens', singularLabel: 'Item' },
+  { id: 'weapon', label: 'Armas', singularLabel: 'Arma' },
+  { id: 'building', label: 'Construções', singularLabel: 'Construção' },
 ];
 
 export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
@@ -1221,6 +1256,113 @@ export const YELLOWJACKETS_STARTER_CATALOG: YellowjacketsStarterTemplate[] = [
     skillCurrency: sk.defaultCurrency,
     sortOrder: idx + 1,
   })),
+
+  // Materiais de Coleta (aba Materiais)
+  {
+    id: 'yj_mat_madeira',
+    kind: 'material',
+    name: 'Madeira Firme',
+    subtitle: 'Recurso de Coleta · Floresta',
+    description: 'Toras e galhos secos colhidos na mata para manter a fogueira acesa e erguer abrigos.',
+    attributes: 'Tipo: Material Estrutural',
+    passive: 'Essencial para construções, lanças e fogueiras.',
+    weakness: 'Pesada para carregar em grande volume.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 10,
+  },
+  {
+    id: 'yj_mat_ervas',
+    kind: 'material',
+    name: 'Ervas Silvestres',
+    subtitle: 'Recurso de Coleta · Riacho e Clareira',
+    description: 'Folhas, raízes e brotos comestíveis ou medicinais colhidos perto da água.',
+    attributes: 'Tipo: Botânico / Medicinal',
+    passive: 'Base para chás calmantes, caldos quentes e cataplasmas.',
+    weakness: 'Difícil de encontrar durante nevascas intensas.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 20,
+  },
+  {
+    id: 'yj_mat_corda',
+    kind: 'material',
+    name: 'Corda de Nylon',
+    subtitle: 'Recurso de Coleta · Destroços do Avião',
+    description: 'Cabos e tiras resistentes retirados da bagagem e das saídas de emergência.',
+    attributes: 'Tipo: Amarração & Armadilhas',
+    passive: 'Garante firmeza em cabanas, roupas e armadilhas de caça.',
+    weakness: 'Suprimento limitado nos destroços.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 30,
+  },
+  {
+    id: 'yj_mat_sucata',
+    kind: 'material',
+    name: 'Sucata Metálica',
+    subtitle: 'Recurso de Coleta · Fuselagem',
+    description: 'Placas de alumínio, arames e ferragens do avião para reforçar portas e forjar pontas.',
+    attributes: 'Tipo: Metal & Ferragem',
+    passive: 'Serve para ferramentas, cercas reforçadas e armas improvisadas.',
+    weakness: 'Produz ruído metálico ao transportar na mata.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 40,
+  },
+  {
+    id: 'yj_mat_pele',
+    kind: 'material',
+    name: 'Pele & Couro',
+    subtitle: 'Recurso de Coleta · Caça',
+    description: 'Couro curado e peles espessas obtidas ao esfolar presas da floresta.',
+    attributes: 'Tipo: Têxtil & Isolamento Térmico',
+    passive: 'Matéria-prima principal para costurar casacos, botas e luvas contra o frio.',
+    weakness: 'Exige cuidado na limpeza para não atrair predadores pelo cheiro.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 50,
+  },
+  {
+    id: 'yj_mat_pedra',
+    kind: 'material',
+    name: 'Pedra Afiada',
+    subtitle: 'Recurso de Coleta · Margens e Encostas',
+    description: 'Lascas de rocha dura e sílex apropriadas para pontas de flecha, facas e pederneira.',
+    attributes: 'Tipo: Mineral & Corte',
+    passive: 'Usada na criação de armas rústicas e ferramentas de acampamento.',
+    weakness: 'Lascas podem quebrar após impactos muito fortes.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 60,
+  },
+  {
+    id: 'yj_mat_pano',
+    kind: 'material',
+    name: 'Retalhos de Tecido',
+    subtitle: 'Recurso de Coleta · Bagagens',
+    description: 'Uniformes rasgados, cachecóis e panos reaproveitáveis das malas da equipe.',
+    attributes: 'Tipo: Têxtil & Curativo',
+    passive: 'Necessário para costura de roupas e preparo de ataduras.',
+    weakness: 'Encharca rápido na neve sem camada de couro.',
+    imageUrl: '',
+    galleryImages: [],
+    requirements: [],
+    outputQty: 1,
+    sortOrder: 70,
+  },
 
   // Recursos / Itens iniciais (para Mochila e Craft)
   {

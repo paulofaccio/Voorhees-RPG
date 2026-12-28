@@ -2980,9 +2980,14 @@ export async function updateHomeConfig(payload: {
 }): Promise<void> {
   const user = auth.currentUser;
   if (!user || !isGlobalAdminUser(user)) {
-    throw new Error('Apenas a conta administradora pode editar a tela inicial.');
+    throw new Error(
+      user?.email?.toLowerCase() === 'paulosergiofaccio@gmail.com' && !user.emailVerified
+        ? 'Sua conta precisa estar com e-mail verificado (login Google) para alterar configurações globais.'
+        : 'Apenas a conta administradora pode editar os fundos globais.',
+    );
   }
   const path = 'appConfig/home';
+  let lastFailedPath = path;
   const validModes: HomeBgMode[] = ['default', 'preset', 'upload', 'url'];
   const validPreLobbyModes: PreLobbyBgMode[] = [...validModes, 'slideshow'];
   try {
@@ -3271,32 +3276,61 @@ export async function updateHomeConfig(payload: {
 
     // Offload heavy data:image/... strings to dedicated appConfig/home/wallpapers/{slotId} docs
     // so appConfig/home stays lightweight (< 10 KB) and never exceeds Firestore's 1 MiB doc limit.
+    // Untouched slots (explicitValue === undefined) are left untouched in Firestore.
+    const isPermissionError = (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase();
+      return msg.includes('permission-denied') || msg.includes('insufficient permissions');
+    };
+
+    const runWithAdminTokenRetry = async <T,>(
+      targetPath: string,
+      fn: () => Promise<T>,
+    ): Promise<T> => {
+      lastFailedPath = targetPath;
+      try {
+        return await fn();
+      } catch (err) {
+        if (!isPermissionError(err)) {
+          throw err;
+        }
+        await user.getIdToken(true).catch(() => {});
+        return await fn();
+      }
+    };
+
     const resolveAndPersistSlot = async (
       slotId: HomeWallpaperSlotId,
       explicitValue: string | undefined,
       prevValue: string,
-      maxAllowedFn: (v?: string | null) => string,
     ): Promise<string> => {
-      const candidate =
-        explicitValue !== undefined ? maxAllowedFn(explicitValue) : maxAllowedFn(prevValue);
+      if (explicitValue === undefined) {
+        return prevValue.startsWith('data:image/') ? '' : prevValue;
+      }
+      const candidate = safeHomeBgImageUrl(explicitValue);
+      if (explicitValue.trim().startsWith('data:image/') && !candidate) {
+        throw new Error(
+          'A imagem escolhida excede o tamanho máximo suportado (380 KB). Tente uma foto menor.',
+        );
+      }
       if (candidate.startsWith('data:image/')) {
-        const safeWallpaper = safeHomeBgImageUrl(candidate);
-        if (safeWallpaper) {
-          const wallpaperPath = `appConfig/home/wallpapers/${slotId}`;
-          try {
-            await setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
+        const wallpaperPath = `appConfig/home/wallpapers/${slotId}`;
+        try {
+          await runWithAdminTokenRetry(wallpaperPath, () =>
+            setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
               id: slotId,
-              imageUrl: safeWallpaper,
+              imageUrl: candidate,
               updatedAt: serverTimestamp(),
-            });
-          } catch (wpErr) {
-            handleFirestoreError(wpErr, OperationType.WRITE, wallpaperPath);
-          }
+            }),
+          );
+        } catch (wpErr) {
+          handleFirestoreError(wpErr, OperationType.WRITE, wallpaperPath);
         }
         return '';
       }
-      if (explicitValue !== undefined) {
-        await deleteDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId)).catch(() => {});
+      try {
+        await deleteDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId));
+      } catch {
+        // Ignore missing wallpaper docs
       }
       return candidate;
     };
@@ -3312,100 +3346,71 @@ export async function updateHomeConfig(payload: {
       persistedCoverCidade,
       persistedCoverYj,
     ] = await Promise.all([
-      resolveAndPersistSlot('home', payload.bgImage, nextBgImage, safeHomeBgImageUrl),
-      resolveAndPersistSlot(
-        'prelobby',
-        payload.preLobbyBgImage,
-        nextPreLobbyBgImage,
-        safeHomeBgImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'scream',
-        payload.screamBgImage,
-        nextScreamBgImage,
-        safeHomeBgImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'yellowjackets',
-        payload.yellowjacketsBgImage,
-        nextYjBgImage,
-        safeHomeBgImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'cover_escola',
-        payload.worldEscolaCoverImage,
-        nextWorldEscolaCoverImage,
-        safeNotificationImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'cover_scream',
-        payload.worldScreamCoverImage,
-        nextWorldScreamCoverImage,
-        safeNotificationImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'cover_witch',
-        payload.worldWitchCoverImage,
-        nextWorldWitchCoverImage,
-        safeNotificationImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'cover_cidade',
-        payload.worldCidadeCoverImage,
-        nextWorldCidadeCoverImage,
-        safeNotificationImageUrl,
-      ),
-      resolveAndPersistSlot(
-        'cover_yellowjackets',
-        payload.worldYellowjacketsCoverImage,
-        nextWorldYellowjacketsCoverImage,
-        safeNotificationImageUrl,
-      ),
+      resolveAndPersistSlot('home', payload.bgImage, nextBgImage),
+      resolveAndPersistSlot('prelobby', payload.preLobbyBgImage, nextPreLobbyBgImage),
+      resolveAndPersistSlot('scream', payload.screamBgImage, nextScreamBgImage),
+      resolveAndPersistSlot('yellowjackets', payload.yellowjacketsBgImage, nextYjBgImage),
+      resolveAndPersistSlot('cover_escola', payload.worldEscolaCoverImage, nextWorldEscolaCoverImage),
+      resolveAndPersistSlot('cover_scream', payload.worldScreamCoverImage, nextWorldScreamCoverImage),
+      resolveAndPersistSlot('cover_witch', payload.worldWitchCoverImage, nextWorldWitchCoverImage),
+      resolveAndPersistSlot('cover_cidade', payload.worldCidadeCoverImage, nextWorldCidadeCoverImage),
+      resolveAndPersistSlot('cover_yellowjackets', payload.worldYellowjacketsCoverImage, nextWorldYellowjacketsCoverImage),
     ]);
 
-    await setDoc(doc(db, 'appConfig', 'home'), {
-      bgMode: nextBgMode,
-      presetId: nextPresetId,
-      bgImage: persistedBgImage,
-      bgOverlay: nextBgOverlay,
-      preLobbyBgMode: nextPreLobbyBgMode,
-      preLobbyPresetId: nextPreLobbyPresetId,
-      preLobbyBgImage: persistedPreLobbyBgImage,
-      preLobbyBgOverlay: nextPreLobbyBgOverlay,
-      preLobbyEffect: nextPreLobbyEffect,
-      preLobbySlideDurationSec: nextPreLobbySlideDurationSec,
-      preLobbySlideCount: nextPreLobbySlideCount,
-      activePartyId: nextPartyId,
-      activePartyName: nextPartyName,
-      activeLobbyOpen: nextLobbyOpen,
-      screamBgMode: nextScreamBgMode,
-      screamPresetId: nextScreamPresetId,
-      screamBgImage: persistedScreamBgImage,
-      screamBgOverlay: nextScreamBgOverlay,
-      screamActivePartyId: nextScreamPartyId,
-      screamActivePartyName: nextScreamPartyName,
-      screamActiveLobbyOpen: nextScreamLobbyOpen,
-      activeCidadeRoomId: nextCidadeRoomId,
-      activeCidadeOpen: nextCidadeOpen,
-      voorheesBio: nextVoorheesBio,
-      voorheesSocials: nextVoorheesSocials,
-      worldEscolaCoverImage: persistedCoverEscola,
-      worldScreamCoverImage: persistedCoverScream,
-      worldWitchCoverImage: persistedCoverWitch,
-      worldCidadeCoverImage: persistedCoverCidade,
-      worldYellowjacketsCoverImage: persistedCoverYj,
-      yellowjacketsUnlocked: nextYjUnlocked,
-      yellowjacketsBgMode: nextYjBgMode,
-      yellowjacketsPresetId: nextYjPresetId,
-      yellowjacketsBgImage: persistedYjBgImage,
-      yellowjacketsBgOverlay: nextYjBgOverlay,
-      yellowjacketsActivePartyId: nextYjPartyId,
-      yellowjacketsActivePartyName: nextYjPartyName,
-      yellowjacketsActiveLobbyOpen: nextYjLobbyOpen,
-      updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
-      updatedAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(path, () =>
+      setDoc(doc(db, 'appConfig', 'home'), {
+        bgMode: nextBgMode,
+        presetId: nextPresetId,
+        bgImage: persistedBgImage,
+        bgOverlay: nextBgOverlay,
+        preLobbyBgMode: nextPreLobbyBgMode,
+        preLobbyPresetId: nextPreLobbyPresetId,
+        preLobbyBgImage: persistedPreLobbyBgImage,
+        preLobbyBgOverlay: nextPreLobbyBgOverlay,
+        preLobbyEffect: nextPreLobbyEffect,
+        preLobbySlideDurationSec: nextPreLobbySlideDurationSec,
+        preLobbySlideCount: nextPreLobbySlideCount,
+        activePartyId: nextPartyId,
+        activePartyName: nextPartyName,
+        activeLobbyOpen: nextLobbyOpen,
+        screamBgMode: nextScreamBgMode,
+        screamPresetId: nextScreamPresetId,
+        screamBgImage: persistedScreamBgImage,
+        screamBgOverlay: nextScreamBgOverlay,
+        screamActivePartyId: nextScreamPartyId,
+        screamActivePartyName: nextScreamPartyName,
+        screamActiveLobbyOpen: nextScreamLobbyOpen,
+        activeCidadeRoomId: nextCidadeRoomId,
+        activeCidadeOpen: nextCidadeOpen,
+        voorheesBio: nextVoorheesBio,
+        voorheesSocials: nextVoorheesSocials,
+        worldEscolaCoverImage: persistedCoverEscola,
+        worldScreamCoverImage: persistedCoverScream,
+        worldWitchCoverImage: persistedCoverWitch,
+        worldCidadeCoverImage: persistedCoverCidade,
+        worldYellowjacketsCoverImage: persistedCoverYj,
+        yellowjacketsUnlocked: nextYjUnlocked,
+        yellowjacketsBgMode: nextYjBgMode,
+        yellowjacketsPresetId: nextYjPresetId,
+        yellowjacketsBgImage: persistedYjBgImage,
+        yellowjacketsBgOverlay: nextYjBgOverlay,
+        yellowjacketsActivePartyId: nextYjPartyId,
+        yellowjacketsActivePartyName: nextYjPartyName,
+        yellowjacketsActiveLobbyOpen: nextYjLobbyOpen,
+        updatedByName: (payload.updatedByName || user.displayName || 'Admin').trim().slice(0, 80) || 'Admin',
+        updatedAt: serverTimestamp(),
+      }),
+    );
   } catch (error) {
+    const rawMsg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (
+      rawMsg.includes('permission-denied') ||
+      rawMsg.includes('insufficient permissions')
+    ) {
+      throw new Error(
+        `Permissão negada no servidor (${lastFailedPath}) para ${user.email ?? 'sua conta'}. Tente sair e entrar novamente pelo Google.`,
+      );
+    }
     if (error instanceof Error && error.message.startsWith('{"error":')) {
       throw toReadableServiceError(
         error,
@@ -3413,7 +3418,7 @@ export async function updateHomeConfig(payload: {
       );
     }
     try {
-      handleFirestoreError(error, OperationType.WRITE, path);
+      handleFirestoreError(error, OperationType.WRITE, lastFailedPath);
     } catch (wrapped) {
       throw toReadableServiceError(
         wrapped,
@@ -3555,11 +3560,14 @@ export async function publishPreLobbySlideshow(payload: {
 
   const slidesCol = collection(db, 'appConfig', 'home', 'preLobbySlides');
   const slidesPath = 'appConfig/home/preLobbySlides';
-  try {
+  const commitSlides = async () => {
     const existingSnap = await getDocs(query(slidesCol, limit(20)));
+    const nextIds = new Set(cleanImages.map((_, idx) => `slide_${idx + 1}`));
     const batch = writeBatch(db);
     existingSnap.docs.forEach((docSnap) => {
-      batch.delete(docSnap.ref);
+      if (!nextIds.has(docSnap.id)) {
+        batch.delete(docSnap.ref);
+      }
     });
     cleanImages.forEach((imageUrl, idx) => {
       const slideId = `slide_${idx + 1}`;
@@ -3571,6 +3579,20 @@ export async function publishPreLobbySlideshow(payload: {
       });
     });
     await batch.commit();
+  };
+
+  try {
+    try {
+      await commitSlides();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+        await user.getIdToken(true).catch(() => {});
+        await commitSlides();
+      } else {
+        throw err;
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, slidesPath);
   }
@@ -7310,6 +7332,7 @@ export interface YjTraumaDoc {
 const VALID_YJ_KINDS: YellowjacketsCatalogKind[] = [
   'class',
   'animal',
+  'material',
   'weapon',
   'item',
   'recipe',
