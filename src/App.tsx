@@ -306,6 +306,7 @@ import {
   createYellowjacketsBaseAttributes,
   createYellowjacketsBaseSkills,
   getYjClassMeta,
+  getYjSavageryStage,
 } from './data/yellowjacketsDefaults';
 import { NpcCharactersModal } from './components/NpcCharactersModal';
 import { CampaignCluesModal } from './components/CampaignCluesModal';
@@ -1129,6 +1130,7 @@ export default function App() {
     activePartyId &&
     ownerLiveParty &&
     ownerLiveParty.partyId === activePartyId &&
+    resolveSafeUniverse(ownerLiveParty.universe) === activeUniverse &&
     (ownerLiveParty.ownerId === user.uid || isGlobalAdmin)
       ? activePartyId
       : null;
@@ -2593,6 +2595,13 @@ export default function App() {
           setActivePartyId(null);
           return;
         }
+        if (resolveSafeUniverse(data.universe) !== activeUniverse) {
+          setOwnerLiveParty(null);
+          setViewers([]);
+          liveOwnerReady.current = false;
+          setActivePartyId(null);
+          return;
+        }
         setOwnerLiveParty(data);
         const seq = data.diceLastSeq ?? 0;
         if (
@@ -3278,10 +3287,20 @@ export default function App() {
 
   const resolveAdminPartyId = async (createIfMissing = false): Promise<string | null> => {
     if (!isGlobalAdmin || !user) return null;
+    const sameUniverseWatchId =
+      effectiveWatchPartyId &&
+      (!watchedParty || resolveSafeUniverse(watchedParty.universe) === activeUniverse)
+        ? effectiveWatchPartyId
+        : null;
+    const sameUniverseActiveId =
+      activePartyId &&
+      (!ownerLiveParty || resolveSafeUniverse(ownerLiveParty.universe) === activeUniverse)
+        ? activePartyId
+        : null;
     const direct =
       confirmedOwnedPartyId ||
-      activePartyId ||
-      effectiveWatchPartyId ||
+      sameUniverseActiveId ||
+      sameUniverseWatchId ||
       (publishedUniversePartyId || null);
     if (direct) return direct;
     const owned = await findMyOwnedParties(user.uid, activeUniverse).catch(() => []);
@@ -6353,6 +6372,10 @@ export default function App() {
                 }
                 onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
                 onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
+                onOpenActivityLog={() => {
+                  setHomeChatsDrawerTab('activity');
+                  setHomeChatsDrawerOpen(true);
+                }}
                 onOpenCraftArea={(filter) => {
                   setYjHomeModalOpen(false);
                   if (filter === 'recipe') {
@@ -6379,6 +6402,10 @@ export default function App() {
                 entries={yjCatalogEntries}
                 backpacksByChar={yjBackpacksByChar}
                 buildings={yjBuildings}
+                onOpenActivityLog={() => {
+                  setHomeChatsDrawerTab('activity');
+                  setHomeChatsDrawerOpen(true);
+                }}
                 onClose={() => setYjCraftModalOpen(false)}
               />
             </>
@@ -6426,6 +6453,7 @@ export default function App() {
             unreadGlobalCount={unreadGlobalCount}
             unreadPrivateCount={unreadPrivateCount}
             globalChatMessages={globalChatMessages}
+            timelineEntries={partyTimeline}
             activeDirectChatId={activeDirectChatId}
             onClearActiveDirectChat={() => setActiveDirectChatId(null)}
             onMarkGlobalRead={markGlobalChatRead}
@@ -7861,6 +7889,10 @@ export default function App() {
               }
               onPurchaseYjHiveSkill={handlePurchaseYjHiveSkill}
               onResetYjHivePick={isGlobalAdmin ? handleResetYjHivePick : undefined}
+              onOpenActivityLog={() => {
+                setHomeChatsDrawerTab('activity');
+                setHomeChatsDrawerOpen(true);
+              }}
               onOpenCraftArea={(filter) => {
                 setYjHomeModalOpen(false);
                 if (filter === 'recipe') {
@@ -7904,6 +7936,10 @@ export default function App() {
               entries={yjCatalogEntries}
               backpacksByChar={yjBackpacksByChar}
               buildings={yjBuildings}
+              onOpenActivityLog={() => {
+                setHomeChatsDrawerTab('activity');
+                setHomeChatsDrawerOpen(true);
+              }}
               onClose={() => setYjCraftModalOpen(false)}
             />
           </>
@@ -7951,6 +7987,7 @@ export default function App() {
           unreadGlobalCount={unreadGlobalCount}
           unreadPrivateCount={unreadPrivateCount}
           globalChatMessages={globalChatMessages}
+          timelineEntries={partyTimeline}
           activeDirectChatId={activeDirectChatId}
           onClearActiveDirectChat={() => setActiveDirectChatId(null)}
           onMarkGlobalRead={markGlobalChatRead}
@@ -8455,17 +8492,32 @@ export default function App() {
             <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
               ·
             </span>
-            <span
-              className="font-mono tabular-nums"
-              style={{
-                color:
-                  activePossession > 0
-                    ? activePossessionMeta.color
-                    : 'var(--theme-text-muted)',
-              }}
-            >
-              Possessão {activePossession}/5
-            </span>
+            {activeUniverse === 'yellowjackets' ? (
+              (() => {
+                const safeSav = sanitizeSavagery(activeCharacter.savagery);
+                const savStage = getYjSavageryStage(safeSav);
+                return (
+                  <span
+                    className="font-mono font-semibold tabular-nums"
+                    style={{ color: savStage.color }}
+                  >
+                    Selvageria {safeSav}% ({savStage.title})
+                  </span>
+                );
+              })()
+            ) : (
+              <span
+                className="font-mono tabular-nums"
+                style={{
+                  color:
+                    activePossession > 0
+                      ? activePossessionMeta.color
+                      : 'var(--theme-text-muted)',
+                }}
+              >
+                Possessão {activePossession}/5
+              </span>
+            )}
             <span style={{ color: 'var(--theme-text-subtle)' }} aria-hidden="true">
               ·
             </span>

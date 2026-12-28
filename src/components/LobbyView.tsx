@@ -3660,10 +3660,10 @@ export function LobbyView({
                           setSyncingYjHeader(true);
                           setYjHeaderSyncMsg(null);
                           try {
-                            const { classesAndHiveWrites, mechanicsWrites } =
+                            const { classesAndHiveWrites, mechanicsWrites, survivalWrites } =
                               await syncAllOfficialYellowjackets();
                             setYjHeaderSyncMsg(
-                              `Sincronizado (${classesAndHiveWrites} classe/colmeia, ${mechanicsWrites} mecânicas)`,
+                              `Sincronizado (${classesAndHiveWrites} classe/colmeia, ${mechanicsWrites} mecânicas, ${survivalWrites} itens/receitas)`,
                             );
                             window.setTimeout(() => setYjHeaderSyncMsg(null), 4000);
                           } catch (err) {
@@ -3713,6 +3713,7 @@ export function LobbyView({
                       onAssignCharacterYjClass={onAssignCharacterYjClass}
                       onPurchaseYjHiveSkill={onPurchaseYjHiveSkill}
                       onResetYjHivePick={onResetYjHivePick}
+                      onOpenActivityLog={onOpenTimeline}
                       onOpenCraftArea={(filter) => {
                         jumpToYjCraftScope(filter === 'recipe' ? 'cook' : 'criar');
                       }}
@@ -3828,6 +3829,7 @@ export function LobbyView({
                       entries={yjCatalogEntries}
                       backpacksByChar={yjBackpacksByChar}
                       buildings={yjBuildings}
+                      onOpenActivityLog={onOpenTimeline}
                     />
                   )}
                 </section>

@@ -3,8 +3,11 @@ import {
   Check,
   Copy,
   Globe,
+  Hammer,
+  Handshake,
   LogIn,
   MessageCircle,
+  ScrollText,
   Send,
   ShieldCheck,
   Trash2,
@@ -19,6 +22,7 @@ import {
   GlobalChatMessageDoc,
   LiveViewer,
   PartyChatDoc,
+  PartyTimelineEntryDoc,
   UserPresenceProfile,
   safeHexColorOptional,
   safeProfilePhotoUrl,
@@ -26,7 +30,7 @@ import {
 import { ChatReadState } from '../utils/chatReadState';
 import { ChatFriendOption, ChatHubView } from './ChatHubView';
 
-export type HomeChatsDrawerTab = 'global' | 'private' | 'friends';
+export type HomeChatsDrawerTab = 'global' | 'private' | 'friends' | 'activity';
 
 interface HomeChatsDrawerProps {
   open: boolean;
@@ -50,6 +54,7 @@ interface HomeChatsDrawerProps {
   unreadGlobalCount?: number;
   unreadPrivateCount?: number;
   globalChatMessages: GlobalChatMessageDoc[];
+  timelineEntries?: PartyTimelineEntryDoc[];
   activeDirectChatId: string | null;
   onClearActiveDirectChat: () => void;
   onMarkGlobalRead?: (latestMs?: number) => void;
@@ -102,6 +107,7 @@ export function HomeChatsDrawer({
   unreadGlobalCount = 0,
   unreadPrivateCount = 0,
   globalChatMessages,
+  timelineEntries = [],
   activeDirectChatId,
   onClearActiveDirectChat,
   onMarkGlobalRead,
@@ -123,6 +129,7 @@ export function HomeChatsDrawer({
   const [sendingGlobal, setSendingGlobal] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [friendSubTab, setFriendSubTab] = useState<'online' | 'all' | 'requests'>('online');
+  const [activityFilter, setActivityFilter] = useState<'all' | 'crafts' | 'donations'>('all');
   const [codeDraft, setCodeDraft] = useState('');
   const [addingFriend, setAddingFriend] = useState(false);
   const globalFeedRef = useRef<HTMLDivElement | null>(null);
@@ -223,7 +230,7 @@ export function HomeChatsDrawer({
 
   return (
     <div
-      className="animate-fade-in fixed inset-0 z-50 flex justify-end"
+      className="animate-fade-in fixed inset-0 z-[55] flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-labelledby="chats-drawer-title"
@@ -256,10 +263,10 @@ export function HomeChatsDrawer({
             </span>
             <div className="min-w-0">
               <h2 id="chats-drawer-title" className="theme-heading text-lg font-bold truncate">
-                Chats & Amigos
+                Chats & Registros
               </h2>
               <p className="text-xs truncate" style={{ color: 'var(--theme-text-muted)' }}>
-                Chat Geral · Conversas Privadas · Lista de Amigos
+                Chat Geral · Privados · Amigos · Registros
               </p>
             </div>
           </div>
@@ -279,7 +286,7 @@ export function HomeChatsDrawer({
         <div
           role="tablist"
           aria-label="Abas de conversa"
-          className="mt-3 grid grid-cols-3 gap-1.5 rounded-[var(--theme-radius-sm)] border p-1"
+          className="mt-3 grid grid-cols-4 gap-1 rounded-[var(--theme-radius-sm)] border p-1"
           style={{
             backgroundColor: 'var(--theme-surface-inset)',
             borderColor: 'var(--theme-border)',
@@ -290,7 +297,7 @@ export function HomeChatsDrawer({
             role="tab"
             aria-selected={tab === 'global'}
             onClick={() => setTab('global')}
-            className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-2px)] px-2 text-xs font-bold transition-colors"
+            className="touch-btn flex min-h-[40px] items-center justify-center gap-1 rounded-[calc(var(--theme-radius-sm)-2px)] px-1.5 text-[11px] sm:text-xs font-bold transition-colors"
             style={
               tab === 'global'
                 ? {
@@ -301,7 +308,7 @@ export function HomeChatsDrawer({
             }
           >
             <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">Chat Geral</span>
+            <span className="truncate">Geral</span>
             {unreadGlobalCount > 0 && (
               <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold tabular-nums text-white">
                 {unreadGlobalCount > 9 ? '9+' : unreadGlobalCount}
@@ -314,7 +321,7 @@ export function HomeChatsDrawer({
             role="tab"
             aria-selected={tab === 'private'}
             onClick={() => setTab('private')}
-            className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-2px)] px-2 text-xs font-bold transition-colors"
+            className="touch-btn flex min-h-[40px] items-center justify-center gap-1 rounded-[calc(var(--theme-radius-sm)-2px)] px-1.5 text-[11px] sm:text-xs font-bold transition-colors"
             style={
               tab === 'private'
                 ? {
@@ -338,7 +345,7 @@ export function HomeChatsDrawer({
             role="tab"
             aria-selected={tab === 'friends'}
             onClick={() => setTab('friends')}
-            className="touch-btn flex min-h-[40px] items-center justify-center gap-1.5 rounded-[calc(var(--theme-radius-sm)-2px)] px-2 text-xs font-bold transition-colors"
+            className="touch-btn flex min-h-[40px] items-center justify-center gap-1 rounded-[calc(var(--theme-radius-sm)-2px)] px-1.5 text-[11px] sm:text-xs font-bold transition-colors"
             style={
               tab === 'friends'
                 ? {
@@ -352,6 +359,25 @@ export function HomeChatsDrawer({
             <span className="truncate tabular-nums">
               Amigos{incomingPending.length > 0 ? ` (${incomingPending.length})` : ''}
             </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'activity'}
+            onClick={() => setTab('activity')}
+            className="touch-btn flex min-h-[40px] items-center justify-center gap-1 rounded-[calc(var(--theme-radius-sm)-2px)] px-1.5 text-[11px] sm:text-xs font-bold transition-colors"
+            style={
+              tab === 'activity'
+                ? {
+                    backgroundColor: 'var(--theme-accent)',
+                    color: 'var(--theme-accent-contrast)',
+                  }
+                : { color: 'var(--theme-text-secondary)' }
+            }
+          >
+            <ScrollText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate tabular-nums">Registros</span>
           </button>
         </div>
 
@@ -544,7 +570,7 @@ export function HomeChatsDrawer({
                 onBack={onClose}
               />
             </div>
-          ) : (
+          ) : tab === 'friends' ? (
             <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1">
               {/* My Friend Code */}
               <div className="theme-card-inset flex items-center justify-between gap-3 p-3.5">
@@ -806,6 +832,183 @@ export function HomeChatsDrawer({
                   )}
                 </div>
               )}
+            </div>
+          ) : (
+            <div className="flex flex-1 min-h-0 flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                  Histórico automático de criações, construções e doações da mesa
+                </p>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Filtrar registros"
+                className="grid grid-cols-3 gap-1 rounded-[var(--theme-radius-sm)] border p-1"
+                style={{
+                  backgroundColor: 'var(--theme-surface-inset)',
+                  borderColor: 'var(--theme-border)',
+                }}
+              >
+                {(
+                  [
+                    { id: 'all', label: `Tudo (${timelineEntries.length})` },
+                    {
+                      id: 'crafts',
+                      label: `Criações (${
+                        timelineEntries.filter(
+                          (e) =>
+                            e.category === 'event' &&
+                            (e.title.startsWith('Criou') ||
+                              e.title.startsWith('Cozinhou') ||
+                              e.title.startsWith('Costurou') ||
+                              e.title.startsWith('Construiu')),
+                        ).length
+                      })`,
+                    },
+                    {
+                      id: 'donations',
+                      label: `Doações (${
+                        timelineEntries.filter((e) => e.category === 'trade').length
+                      })`,
+                    },
+                  ] as const
+                ).map((sub) => {
+                  const active = activityFilter === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActivityFilter(sub.id)}
+                      className="touch-btn h-9 rounded-[calc(var(--theme-radius-sm)-2px)] px-2 text-xs font-semibold transition-colors whitespace-nowrap tabular-nums"
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--theme-accent)',
+                              color: 'var(--theme-accent-contrast)',
+                            }
+                          : { color: 'var(--theme-text-secondary)' }
+                      }
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(() => {
+                const filteredTimeline = timelineEntries.filter((entry) => {
+                  if (activityFilter === 'crafts') {
+                    return (
+                      entry.category === 'event' &&
+                      (entry.title.startsWith('Criou') ||
+                        entry.title.startsWith('Cozinhou') ||
+                        entry.title.startsWith('Costurou') ||
+                        entry.title.startsWith('Construiu'))
+                    );
+                  }
+                  if (activityFilter === 'donations') {
+                    return entry.category === 'trade';
+                  }
+                  return true;
+                });
+
+                if (!partyId) {
+                  return (
+                    <div
+                      className="theme-card-inset my-auto p-6 text-center text-xs space-y-1"
+                      style={{ color: 'var(--theme-text-muted)' }}
+                    >
+                      <p className="text-sm font-semibold">Nenhuma mesa ativa no momento</p>
+                      <p>Entre ou abra uma mesa para acompanhar o chat de registros.</p>
+                    </div>
+                  );
+                }
+
+                if (filteredTimeline.length === 0) {
+                  return (
+                    <div
+                      className="theme-card-inset p-6 text-center text-xs"
+                      style={{ color: 'var(--theme-text-muted)' }}
+                    >
+                      Nenhum registro encontrado nesta categoria ainda.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
+                    {filteredTimeline.map((entry) => {
+                      const isTrade = entry.category === 'trade';
+                      const isCraft =
+                        entry.category === 'event' &&
+                        (entry.title.startsWith('Criou') ||
+                          entry.title.startsWith('Cozinhou') ||
+                          entry.title.startsWith('Costurou') ||
+                          entry.title.startsWith('Construiu'));
+                      const createdDate = entry.createdAt?.toDate ? entry.createdAt.toDate() : null;
+                      const timeText = createdDate
+                        ? createdDate.toLocaleTimeString('pt-BR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : 'Agora';
+
+                      return (
+                        <div
+                          key={entry.id}
+                          className="theme-card-inset flex items-start gap-2.5 px-3 py-2.5"
+                        >
+                          <span
+                            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+                              isTrade
+                                ? 'border-sky-400/40 bg-sky-500/15 text-sky-300'
+                                : isCraft
+                                  ? 'border-amber-400/40 bg-amber-500/15 text-amber-300'
+                                  : 'border-white/15 bg-white/5 text-zinc-300'
+                            }`}
+                          >
+                            {isTrade ? (
+                              <Handshake className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : isCraft ? (
+                              <Hammer className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <ScrollText className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                          </span>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-extrabold truncate text-amber-100">
+                                {entry.actorName || 'Sobrevivente'}
+                              </p>
+                              <span
+                                className="font-mono text-[10px] tabular-nums shrink-0"
+                                style={{ color: 'var(--theme-text-subtle)' }}
+                              >
+                                {timeText}
+                              </span>
+                            </div>
+                            <p className="text-xs font-semibold leading-snug mt-0.5 break-words">
+                              {entry.title}
+                            </p>
+                            {entry.detail && (
+                              <p
+                                className="text-[11px] leading-snug mt-0.5 break-words"
+                                style={{ color: 'var(--theme-text-muted)' }}
+                              >
+                                {entry.detail}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

@@ -68,6 +68,7 @@ import {
   YellowjacketsCatalogKind,
   YellowjacketsRequirement,
   YjClothingSlot,
+  matchesIngredientName,
 } from '../data/yellowjacketsDefaults';
 
 export type DiceTurnStatus = 'idle' | 'allowed' | 'rolled';
@@ -532,17 +533,17 @@ function buildPartyScalarFields(
   partyName: string,
   ownerName: string | null | undefined,
 ) {
-  const hpMax = clamp(character.hp.max, 1, 9999);
-  const manaMax = clamp(character.mana.max, 1, 9999);
-  const staminaMax = clamp(character.stamina.max, 1, 9999);
-  const hungerMax = clamp(character.hunger.max, 1, 999);
-  const thirstMax = clamp(character.thirst.max, 1, 999);
+  const hpMax = clamp(Math.round(character.hp.max), 1, 9999);
+  const manaMax = clamp(Math.round(character.mana.max), 1, 9999);
+  const staminaMax = clamp(Math.round(character.stamina.max), 1, 9999);
+  const hungerMax = clamp(Math.round(character.hunger.max), 1, 999);
+  const thirstMax = clamp(Math.round(character.thirst.max), 1, 999);
 
   return {
     ownerName: safeOwnerName(ownerName),
     partyName: (partyName.trim() || 'Grupo de RPG').slice(0, 60),
     characterName: character.name.slice(0, 60),
-    level: clamp(character.level ?? 1, 1, 999),
+    level: clamp(Math.round(character.level ?? 1), 1, 999),
     themeId: VALID_THEME_IDS.includes(character.theme.id)
       ? character.theme.id
       : 'dark',
@@ -554,17 +555,17 @@ function buildPartyScalarFields(
     condition: VALID_CONDITIONS.includes(character.condition)
       ? character.condition
       : 'alive',
-    possessionLevel: clamp(character.possessionLevel, 0, 5),
-    hpCurrent: clamp(character.hp.current, 0, hpMax),
+    possessionLevel: clamp(Math.round(character.possessionLevel), 0, 5),
+    hpCurrent: clamp(Math.round(character.hp.current), 0, hpMax),
     hpMax,
-    shield: clamp(character.shield ?? 0, 0, 9999),
-    manaCurrent: clamp(character.mana.current, 0, manaMax),
+    shield: clamp(Math.round(character.shield ?? 0), 0, 9999),
+    manaCurrent: clamp(Math.round(character.mana.current), 0, manaMax),
     manaMax,
-    staminaCurrent: clamp(character.stamina.current, 0, staminaMax),
+    staminaCurrent: clamp(Math.round(character.stamina.current), 0, staminaMax),
     staminaMax,
-    hungerCurrent: clamp(character.hunger.current, 0, hungerMax),
+    hungerCurrent: clamp(Math.round(character.hunger.current), 0, hungerMax),
     hungerMax,
-    thirstCurrent: clamp(character.thirst.current, 0, thirstMax),
+    thirstCurrent: clamp(Math.round(character.thirst.current), 0, thirstMax),
     thirstMax,
     maxWeight: clampWeight(character.inventory.maxWeight, 1, 9999),
     notes: character.notes.slice(0, 5000),
@@ -572,7 +573,7 @@ function buildPartyScalarFields(
     showHunger: character.enabledStats?.hunger !== false,
     showThirst: character.enabledStats?.thirst !== false,
     bgImage: safePhotoUrl(character.theme?.backgroundImage ?? null),
-    bgOverlay: clamp(character.theme?.backgroundOverlay ?? 72, 30, 95),
+    bgOverlay: clamp(Math.round(character.theme?.backgroundOverlay ?? 72), 30, 95),
     avatarType:
       character.avatar?.visualType === 'photo' &&
       safePhotoUrl(character.avatar?.photoDataUrl ?? null)
@@ -757,33 +758,39 @@ export async function createLiveParty(
         : 'escola';
 
   try {
-    await setDoc(doc(db, 'parties', partyId), {
-      partyId,
-      ownerId: user.uid,
-      ...scalar,
-      universe: resolvedUniverse,
-      diceActivePlayerId: '',
-      diceActivePlayerName: '',
-      diceStatus: 'idle',
-      diceLastExpression: '',
-      diceLastTotal: 0,
-      diceLastBreakdown: '',
-      diceLastBy: '',
-      diceLastFlag: '',
-      diceLastSeq: 0,
-      ambientMusic: '',
-      screenEffect: '',
-      lobbyOpen: true,
-      lobbyClosedSeq: 0,
-      timerDurationSec: 0,
-      timerEndsAtMs: 0,
-      timerRunning: false,
-      timerSeq: 0,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(partyPath, () =>
+      setDoc(doc(db, 'parties', partyId), {
+        partyId,
+        ownerId: user.uid,
+        ...scalar,
+        universe: resolvedUniverse,
+        diceActivePlayerId: '',
+        diceActivePlayerName: '',
+        diceStatus: 'idle',
+        diceLastExpression: '',
+        diceLastTotal: 0,
+        diceLastBreakdown: '',
+        diceLastBy: '',
+        diceLastFlag: '',
+        diceLastSeq: 0,
+        ambientMusic: '',
+        screenEffect: '',
+        lobbyOpen: true,
+        lobbyClosedSeq: 0,
+        timerDurationSec: 0,
+        timerEndsAtMs: 0,
+        timerRunning: false,
+        timerSeq: 0,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, partyPath);
+    try {
+      handleFirestoreError(error, OperationType.CREATE, partyPath);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível criar a mesa ao vivo.');
+    }
   }
 
   // Push existing items, spells & attributes in a single batch (bounded)
@@ -818,7 +825,7 @@ export async function createLiveParty(
       });
     }
     try {
-      await batch.commit();
+      await runWithAdminTokenRetry(`${partyPath}/batch`, () => batch.commit());
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `${partyPath}/batch`);
     }
@@ -1162,6 +1169,59 @@ export interface TurnRollPayload {
   flag: '' | 'crit' | 'fail';
 }
 
+function isPermissionError(err: unknown): boolean {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  const msg =
+    err instanceof Error
+      ? err.message.toLowerCase()
+      : String(err ?? '').toLowerCase();
+  return (
+    code.includes('permission-denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('insufficient permissions')
+  );
+}
+
+async function runWithAdminTokenRetry<T>(
+  targetPath: string,
+  fn: () => Promise<T>,
+  onFailPath?: (failedPath: string) => void,
+): Promise<T> {
+  const user = auth.currentUser;
+  try {
+    return await fn();
+  } catch (err) {
+    onFailPath?.(targetPath);
+    if (!isPermissionError(err) || !user) {
+      throw err;
+    }
+    await user.getIdToken(true).catch(() => {});
+    try {
+      return await fn();
+    } catch (retryErr) {
+      onFailPath?.(targetPath);
+      const tokenRes = await user.getIdTokenResult(false).catch(() => null);
+      const rawCode =
+        retryErr && typeof retryErr === 'object' && 'code' in retryErr
+          ? String((retryErr as { code?: unknown }).code ?? '')
+          : '';
+      console.error('[adminWriteRetry] failed', {
+        targetPath,
+        code: rawCode,
+        message: retryErr instanceof Error ? retryErr.message : String(retryErr),
+        email: user.email,
+        emailVerified: user.emailVerified,
+        tokenEmail: tokenRes?.claims?.email,
+        tokenEmailVerified: tokenRes?.claims?.email_verified,
+      });
+      throw retryErr;
+    }
+  }
+}
+
 export function toReadableServiceError(
   error: unknown,
   fallbackMessage: string,
@@ -1465,13 +1525,15 @@ export async function startLobbyTimer(
   const endsAtMs = Date.now() + safeDuration * 1000;
   const path = `parties/${partyId}`;
   try {
-    await updateDoc(doc(db, 'parties', partyId), {
-      timerDurationSec: safeDuration,
-      timerEndsAtMs: endsAtMs,
-      timerRunning: true,
-      timerSeq: nextSeq,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(path, () =>
+      updateDoc(doc(db, 'parties', partyId), {
+        timerDurationSec: safeDuration,
+        timerEndsAtMs: endsAtMs,
+        timerRunning: true,
+        timerSeq: nextSeq,
+        updatedAt: serverTimestamp(),
+      }),
+    );
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1490,13 +1552,15 @@ export async function stopLobbyTimer(
   const nextSeq = clamp(Math.round(prevSeq) + 1, 1, 1000000);
   const path = `parties/${partyId}`;
   try {
-    await updateDoc(doc(db, 'parties', partyId), {
-      timerDurationSec: 0,
-      timerEndsAtMs: 0,
-      timerRunning: false,
-      timerSeq: nextSeq,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(path, () =>
+      updateDoc(doc(db, 'parties', partyId), {
+        timerDurationSec: 0,
+        timerEndsAtMs: 0,
+        timerRunning: false,
+        timerSeq: nextSeq,
+        updatedAt: serverTimestamp(),
+      }),
+    );
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1526,42 +1590,45 @@ export async function deleteLiveParty(partyId: string): Promise<void> {
   if (!user || !isValidPartyCode(partyId)) return;
   const partyPath = `parties/${partyId}`;
   try {
-    const [
-      itemsSnap,
-      spellsSnap,
-      attrsSnap,
-      viewersSnap,
-      seatsSnap,
-      charsSnap,
-      purchasedSkillsSnap,
-    ] = await Promise.all([
-      getDocs(query(collection(db, 'parties', partyId, 'items'), limit(100))),
-      getDocs(query(collection(db, 'parties', partyId, 'spells'), limit(100))),
-      getDocs(
-        query(collection(db, 'parties', partyId, 'attributes'), limit(100)),
+    const subcollections = [
+      'items',
+      'spells',
+      'attributes',
+      'viewers',
+      'seats',
+      'characters',
+      'purchasedSkills',
+      'notifications',
+      'timeline',
+      'yjBackpacks',
+      'yjBuildings',
+      'yjTraumas',
+      'yjDonations',
+      'vaultItems',
+      'vaultConfig',
+      'tradeOffers',
+      'skillCheck',
+      'skillCheckResults',
+      'diceRollResults',
+    ];
+    const snaps = await Promise.all(
+      subcollections.map((sub) =>
+        getDocs(query(collection(db, 'parties', partyId, sub), limit(300))).catch(() => null),
       ),
-      getDocs(query(collection(db, 'parties', partyId, 'viewers'), limit(20))),
-      getDocs(query(collection(db, 'parties', partyId, 'seats'), limit(20))),
-      getDocs(
-        query(collection(db, 'parties', partyId, 'characters'), limit(20)),
-      ),
-      getDocs(
-        query(
-          collection(db, 'parties', partyId, 'purchasedSkills'),
-          limit(300),
-        ),
-      ),
-    ]);
-    const batch = writeBatch(db);
-    itemsSnap.forEach((d) => batch.delete(d.ref));
-    spellsSnap.forEach((d) => batch.delete(d.ref));
-    attrsSnap.forEach((d) => batch.delete(d.ref));
-    viewersSnap.forEach((d) => batch.delete(d.ref));
-    seatsSnap.forEach((d) => batch.delete(d.ref));
-    charsSnap.forEach((d) => batch.delete(d.ref));
-    purchasedSkillsSnap.forEach((d) => batch.delete(d.ref));
-    batch.delete(doc(db, 'parties', partyId));
-    await batch.commit();
+    );
+    const refs = snaps.flatMap((snap) => (snap ? snap.docs.map((d) => d.ref) : []));
+    refs.push(doc(db, 'parties', partyId));
+
+    for (let i = 0; i < refs.length; i += 400) {
+      const chunk = refs.slice(i, i + 400);
+      await runWithAdminTokenRetry(partyPath, async () => {
+        const batch = writeBatch(db);
+        for (const ref of chunk) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, partyPath);
   }
@@ -2345,35 +2412,39 @@ export async function closeLobbySession(
   const path = `parties/${partyId}`;
   const partyRef = doc(db, 'parties', partyId);
   try {
-    const snap = await getDoc(partyRef);
-    if (!snap.exists()) {
-      return 'not_found';
-    }
-    const existingData = snap.data() as Partial<LivePartyDoc>;
-    const existingClosedSeq =
-      typeof existingData.lobbyClosedSeq === 'number' &&
-      Number.isFinite(existingData.lobbyClosedSeq)
-        ? Math.round(existingData.lobbyClosedSeq)
-        : 0;
-    const baseSeq = Math.max(Math.round(prevClosedSeq || 0), existingClosedSeq);
-    const safeTimerSeq =
-      typeof existingData.timerSeq === 'number' &&
-      Number.isFinite(existingData.timerSeq)
-        ? clamp(Math.round(existingData.timerSeq), 0, 1000000)
-        : 0;
+    const res = await runWithAdminTokenRetry(path, async () => {
+      const snap = await getDoc(partyRef);
+      if (!snap.exists()) {
+        return 'not_found' as const;
+      }
+      const existingData = snap.data() as Partial<LivePartyDoc>;
+      const existingClosedSeq =
+        typeof existingData.lobbyClosedSeq === 'number' &&
+        Number.isFinite(existingData.lobbyClosedSeq)
+          ? Math.round(existingData.lobbyClosedSeq)
+          : 0;
+      const baseSeq = Math.max(Math.round(prevClosedSeq || 0), existingClosedSeq);
+      const safeTimerSeq =
+        typeof existingData.timerSeq === 'number' &&
+        Number.isFinite(existingData.timerSeq)
+          ? clamp(Math.round(existingData.timerSeq), 0, 1000000)
+          : 0;
 
-    await updateDoc(partyRef, {
-      lobbyOpen: false,
-      lobbyClosedSeq: clamp(baseSeq + 1, 1, 1000000),
-      diceActivePlayerId: '',
-      diceActivePlayerName: '',
-      diceStatus: 'idle',
-      timerRunning: false,
-      timerDurationSec: 0,
-      timerEndsAtMs: 0,
-      timerSeq: safeTimerSeq,
-      updatedAt: serverTimestamp(),
+      await updateDoc(partyRef, {
+        lobbyOpen: false,
+        lobbyClosedSeq: clamp(baseSeq + 1, 1, 1000000),
+        diceActivePlayerId: '',
+        diceActivePlayerName: '',
+        diceStatus: 'idle',
+        timerRunning: false,
+        timerDurationSec: 0,
+        timerEndsAtMs: 0,
+        timerSeq: safeTimerSeq,
+        updatedAt: serverTimestamp(),
+      });
+      return 'closed' as const;
     });
+    if (res === 'not_found') return 'not_found';
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2412,35 +2483,39 @@ export async function reopenLobbySession(
   const path = `parties/${partyId}`;
   const partyRef = doc(db, 'parties', partyId);
   try {
-    const snap = await getDoc(partyRef);
-    if (!snap.exists()) {
-      return 'not_found';
-    }
-    const existingData = snap.data() as Partial<LivePartyDoc>;
-    const safeTimerDuration =
-      typeof existingData.timerDurationSec === 'number' &&
-      Number.isFinite(existingData.timerDurationSec)
-        ? clamp(Math.round(existingData.timerDurationSec), 0, 3600)
-        : 0;
-    const safeTimerEndsAtMs =
-      typeof existingData.timerEndsAtMs === 'number' &&
-      Number.isFinite(existingData.timerEndsAtMs)
-        ? Math.max(0, Math.round(existingData.timerEndsAtMs))
-        : 0;
-    const safeTimerSeq =
-      typeof existingData.timerSeq === 'number' &&
-      Number.isFinite(existingData.timerSeq)
-        ? clamp(Math.round(existingData.timerSeq), 0, 1000000)
-        : 0;
+    const res = await runWithAdminTokenRetry(path, async () => {
+      const snap = await getDoc(partyRef);
+      if (!snap.exists()) {
+        return 'not_found' as const;
+      }
+      const existingData = snap.data() as Partial<LivePartyDoc>;
+      const safeTimerDuration =
+        typeof existingData.timerDurationSec === 'number' &&
+        Number.isFinite(existingData.timerDurationSec)
+          ? clamp(Math.round(existingData.timerDurationSec), 0, 3600)
+          : 0;
+      const safeTimerEndsAtMs =
+        typeof existingData.timerEndsAtMs === 'number' &&
+        Number.isFinite(existingData.timerEndsAtMs)
+          ? Math.max(0, Math.round(existingData.timerEndsAtMs))
+          : 0;
+      const safeTimerSeq =
+        typeof existingData.timerSeq === 'number' &&
+        Number.isFinite(existingData.timerSeq)
+          ? clamp(Math.round(existingData.timerSeq), 0, 1000000)
+          : 0;
 
-    await updateDoc(partyRef, {
-      lobbyOpen: true,
-      timerRunning: Boolean(existingData.timerRunning),
-      timerDurationSec: safeTimerDuration,
-      timerEndsAtMs: safeTimerEndsAtMs,
-      timerSeq: safeTimerSeq,
-      updatedAt: serverTimestamp(),
+      await updateDoc(partyRef, {
+        lobbyOpen: true,
+        timerRunning: Boolean(existingData.timerRunning),
+        timerDurationSec: safeTimerDuration,
+        timerEndsAtMs: safeTimerEndsAtMs,
+        timerSeq: safeTimerSeq,
+        updatedAt: serverTimestamp(),
+      });
+      return 'reopened' as const;
     });
+    if (res === 'not_found') return 'not_found';
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.UPDATE, path);
@@ -3277,54 +3352,6 @@ export async function updateHomeConfig(payload: {
     // Offload heavy data:image/... strings to dedicated appConfig/home/wallpapers/{slotId} docs
     // so appConfig/home stays lightweight (< 10 KB) and never exceeds Firestore's 1 MiB doc limit.
     // Untouched slots (explicitValue === undefined) are left untouched in Firestore.
-    const isPermissionError = (err: unknown): boolean => {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code ?? '').toLowerCase()
-          : '';
-      const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase();
-      return (
-        code.includes('permission-denied') ||
-        msg.includes('permission-denied') ||
-        msg.includes('insufficient permissions')
-      );
-    };
-
-    const runWithAdminTokenRetry = async <T,>(
-      targetPath: string,
-      fn: () => Promise<T>,
-    ): Promise<T> => {
-      try {
-        return await fn();
-      } catch (err) {
-        lastFailedPath = targetPath;
-        if (!isPermissionError(err)) {
-          throw err;
-        }
-        await user.getIdToken(true).catch(() => {});
-        try {
-          return await fn();
-        } catch (retryErr) {
-          lastFailedPath = targetPath;
-          const tokenRes = await user.getIdTokenResult(false).catch(() => null);
-          const rawCode =
-            retryErr && typeof retryErr === 'object' && 'code' in retryErr
-              ? String((retryErr as { code?: unknown }).code ?? '')
-              : '';
-          console.error('[updateHomeConfig] write failed', {
-            targetPath,
-            code: rawCode,
-            message: retryErr instanceof Error ? retryErr.message : String(retryErr),
-            email: user.email,
-            emailVerified: user.emailVerified,
-            tokenEmail: tokenRes?.claims?.email,
-            tokenEmailVerified: tokenRes?.claims?.email_verified,
-          });
-          throw retryErr;
-        }
-      }
-    };
-
     const resolveAndPersistSlot = async (
       slotId: HomeWallpaperSlotId,
       explicitValue: string | undefined,
@@ -3342,12 +3369,17 @@ export async function updateHomeConfig(payload: {
       if (candidate.startsWith('data:image/')) {
         const wallpaperPath = `appConfig/home/wallpapers/${slotId}`;
         try {
-          await runWithAdminTokenRetry(wallpaperPath, () =>
-            setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
-              id: slotId,
-              imageUrl: candidate,
-              updatedAt: serverTimestamp(),
-            }),
+          await runWithAdminTokenRetry(
+            wallpaperPath,
+            () =>
+              setDoc(doc(db, 'appConfig', 'home', 'wallpapers', slotId), {
+                id: slotId,
+                imageUrl: candidate,
+                updatedAt: serverTimestamp(),
+              }),
+            (p) => {
+              lastFailedPath = p;
+            },
           );
         } catch (wpErr) {
           lastFailedPath = wallpaperPath;
@@ -3428,8 +3460,12 @@ export async function updateHomeConfig(payload: {
       updatedAt: serverTimestamp(),
     };
 
-    await runWithAdminTokenRetry(path, () =>
-      setDoc(doc(db, 'appConfig', 'home'), nextHomePayload),
+    await runWithAdminTokenRetry(
+      path,
+      () => setDoc(doc(db, 'appConfig', 'home'), nextHomePayload),
+      (p) => {
+        lastFailedPath = p;
+      },
     );
   } catch (error) {
     const rawMsg = error instanceof Error ? error.message.toLowerCase() : '';
@@ -7472,7 +7508,7 @@ export function subscribeToYellowjacketsCatalog(
   }
   const path = 'yellowjacketsCatalog';
   return onSnapshot(
-    query(collection(db, 'yellowjacketsCatalog'), limit(300)),
+    query(collection(db, 'yellowjacketsCatalog'), limit(500)),
     (snap) => {
       const list = snap.docs
         .map((d) => d.data() as YellowjacketsCatalogEntry)
@@ -7591,11 +7627,13 @@ export async function upsertYellowjacketsCatalogEntry(
   };
 
   try {
-    await setDoc(entryRef, {
-      ...baseDoc,
-      createdAt: createdAtValue,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithAdminTokenRetry(path, () =>
+      setDoc(entryRef, {
+        ...baseDoc,
+        createdAt: createdAtValue,
+        updatedAt: serverTimestamp(),
+      }),
+    );
     return baseDoc;
   } catch (error) {
     try {
@@ -7616,7 +7654,7 @@ export async function deleteYellowjacketsCatalogEntry(entryId: string): Promise<
   if (!safeId) return;
   const path = `yellowjacketsCatalog/${safeId}`;
   try {
-    await deleteDoc(doc(db, 'yellowjacketsCatalog', safeId));
+    await runWithAdminTokenRetry(path, () => deleteDoc(doc(db, 'yellowjacketsCatalog', safeId)));
   } catch (error) {
     try {
       handleFirestoreError(error, OperationType.DELETE, path);
@@ -7626,25 +7664,14 @@ export async function deleteYellowjacketsCatalogEntry(entryId: string): Promise<
   }
 }
 
-export async function seedYellowjacketsStarterCatalog(
-  onlyKinds?: YellowjacketsCatalogKind[],
-): Promise<number> {
-  const user = auth.currentUser;
-  if (!user || !isGlobalAdminUser(user)) {
-    throw new Error('Apenas o Mestre pode carregar os modelos iniciais.');
-  }
-  const existingSnap = await getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(300)));
-  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
-  const kindFilter = onlyKinds && onlyKinds.length > 0 ? new Set(onlyKinds) : null;
-  const toCreate = YELLOWJACKETS_STARTER_CATALOG.filter(
-    (item) => (!kindFilter || kindFilter.has(item.kind)) && !existingIds.has(item.id),
-  );
-  if (toCreate.length === 0) return 0;
-
-  const batch = writeBatch(db);
-  for (const item of toCreate) {
-    const safeId = sanitizeRemoteId(item.id).slice(0, 80);
-    batch.set(doc(db, 'yellowjacketsCatalog', safeId), {
+function buildYjStarterPayload(
+  item: (typeof YELLOWJACKETS_STARTER_CATALOG)[number],
+  prev?: YellowjacketsCatalogEntry,
+) {
+  const safeId = sanitizeRemoteId(item.id).slice(0, 80);
+  return {
+    safeId,
+    data: {
       id: safeId,
       kind: item.kind,
       name: item.name.trim().slice(0, 80),
@@ -7653,8 +7680,12 @@ export async function seedYellowjacketsStarterCatalog(
       attributes: item.attributes.trim().slice(0, 240),
       passive: item.passive.trim().slice(0, 360),
       weakness: item.weakness.trim().slice(0, 360),
-      imageUrl: sanitizeYjImageUrl(item.imageUrl),
-      galleryImages: sanitizeYjGallery(item.galleryImages),
+      imageUrl: sanitizeYjImageUrl(prev?.imageUrl || item.imageUrl),
+      galleryImages: sanitizeYjGallery(
+        prev?.galleryImages && prev.galleryImages.length > 0
+          ? prev.galleryImages
+          : item.galleryImages,
+      ),
       requirements: sanitizeYjRequirements(item.requirements),
       outputQty: clamp(Math.round(item.outputQty || 1), 1, 99),
       clothingSlot: item.kind === 'sewing' ? sanitizeYjClothingSlot(item.clothingSlot) : '',
@@ -7674,11 +7705,40 @@ export async function seedYellowjacketsStarterCatalog(
         ? { maxPlayers: item.maxPlayers }
         : {}),
       sortOrder: clamp(Math.round(item.sortOrder || 0), 0, 10000),
-      createdAt: serverTimestamp(),
+      createdAt: prev?.createdAt || serverTimestamp(),
       updatedAt: serverTimestamp(),
+    },
+  };
+}
+
+export async function seedYellowjacketsStarterCatalog(
+  onlyKinds?: YellowjacketsCatalogKind[],
+): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode carregar os modelos iniciais.');
+  }
+  const existingSnap = await runWithAdminTokenRetry('yellowjacketsCatalog/seed', () =>
+    getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(500))),
+  );
+  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  const kindFilter = onlyKinds && onlyKinds.length > 0 ? new Set(onlyKinds) : null;
+  const toCreate = YELLOWJACKETS_STARTER_CATALOG.filter(
+    (item) => (!kindFilter || kindFilter.has(item.kind)) && !existingIds.has(item.id),
+  );
+  if (toCreate.length === 0) return 0;
+
+  for (let i = 0; i < toCreate.length; i += 400) {
+    const chunk = toCreate.slice(i, i + 400);
+    await runWithAdminTokenRetry('yellowjacketsCatalog/seedBatch', async () => {
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const { safeId, data } = buildYjStarterPayload(item);
+        batch.set(doc(db, 'yellowjacketsCatalog', safeId), data);
+      }
+      await batch.commit();
     });
   }
-  await batch.commit();
   return toCreate.length;
 }
 
@@ -7693,7 +7753,9 @@ export async function syncOfficialYellowjacketsClassesAndHive(
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Apenas o Mestre pode sincronizar as classes e Colmeia oficiais.');
   }
-  const existingSnap = await getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(300)));
+  const existingSnap = await runWithAdminTokenRetry('yellowjacketsCatalog/syncHive', () =>
+    getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(500))),
+  );
   const existingById = new Map(
     existingSnap.docs.map((d) => [d.id, d.data() as YellowjacketsCatalogEntry]),
   );
@@ -7776,7 +7838,7 @@ export async function syncOfficialYellowjacketsClassesAndHive(
   }
 
   if (writes > 0) {
-    await batch.commit();
+    await runWithAdminTokenRetry('yellowjacketsCatalog/commitHive', () => batch.commit());
   }
   return writes;
 }
@@ -7861,7 +7923,9 @@ export async function syncOfficialYellowjacketsMechanics(): Promise<number> {
   if (!user || !isGlobalAdminUser(user)) {
     throw new Error('Apenas o Mestre pode sincronizar as mecânicas oficiais.');
   }
-  const existingSnap = await getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(300)));
+  const existingSnap = await runWithAdminTokenRetry('yellowjacketsCatalog/syncMech', () =>
+    getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(500))),
+  );
   const existingById = new Map(
     existingSnap.docs.map((d) => [d.id, d.data() as YellowjacketsCatalogEntry]),
   );
@@ -7871,45 +7935,61 @@ export async function syncOfficialYellowjacketsMechanics(): Promise<number> {
 
   for (const item of officialMechs) {
     const prev = existingById.get(item.id);
-    const safeId = sanitizeRemoteId(item.id).slice(0, 80);
-    batch.set(doc(db, 'yellowjacketsCatalog', safeId), {
-      id: safeId,
-      kind: 'mechanic',
-      name: item.name.trim().slice(0, 80),
-      subtitle: item.subtitle.trim().slice(0, 80),
-      description: item.description.trim().slice(0, 1200),
-      attributes: item.attributes.trim().slice(0, 240),
-      passive: item.passive.trim().slice(0, 360),
-      weakness: item.weakness.trim().slice(0, 360),
-      imageUrl: sanitizeYjImageUrl(prev?.imageUrl || item.imageUrl),
-      galleryImages: sanitizeYjGallery(
-        prev?.galleryImages && prev.galleryImages.length > 0
-          ? prev.galleryImages
-          : item.galleryImages,
-      ),
-      requirements: [],
-      outputQty: 1,
-      clothingSlot: '',
-      warmthBonus: 0,
-      sortOrder: clamp(Math.round(item.sortOrder || 0), 0, 10000),
-      createdAt: prev?.createdAt || serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const { safeId, data } = buildYjStarterPayload(item, prev);
+    batch.set(doc(db, 'yellowjacketsCatalog', safeId), data);
     writes += 1;
   }
   if (writes > 0) {
-    await batch.commit();
+    await runWithAdminTokenRetry('yellowjacketsCatalog/commitMech', () => batch.commit());
   }
   return writes;
+}
+
+export async function syncOfficialYellowjacketsSurvivalCatalog(): Promise<number> {
+  const user = auth.currentUser;
+  if (!user || !isGlobalAdminUser(user)) {
+    throw new Error('Apenas o Mestre pode sincronizar os itens e receitas oficiais.');
+  }
+  const existingSnap = await runWithAdminTokenRetry('yellowjacketsCatalog/syncSurvival', () =>
+    getDocs(query(collection(db, 'yellowjacketsCatalog'), limit(500))),
+  );
+  const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+  const survivalKinds = new Set<YellowjacketsCatalogKind>([
+    'material',
+    'recipe',
+    'item',
+    'weapon',
+    'building',
+    'sewing',
+  ]);
+  const toCreate = YELLOWJACKETS_STARTER_CATALOG.filter(
+    (item) => survivalKinds.has(item.kind) && !existingIds.has(item.id),
+  );
+  if (toCreate.length === 0) return 0;
+
+  for (let i = 0; i < toCreate.length; i += 400) {
+    const chunk = toCreate.slice(i, i + 400);
+    await runWithAdminTokenRetry('yellowjacketsCatalog/commitSurvival', async () => {
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const { safeId, data } = buildYjStarterPayload(item);
+        batch.set(doc(db, 'yellowjacketsCatalog', safeId), data);
+      }
+      await batch.commit();
+    });
+  }
+  return toCreate.length;
 }
 
 export async function syncAllOfficialYellowjackets(): Promise<{
   classesAndHiveWrites: number;
   mechanicsWrites: number;
+  survivalWrites: number;
 }> {
   const classesAndHiveWrites = await syncOfficialYellowjacketsClassesAndHive(false);
   const mechanicsWrites = await syncOfficialYellowjacketsMechanics();
-  return { classesAndHiveWrites, mechanicsWrites };
+  const survivalWrites = await syncOfficialYellowjacketsSurvivalCatalog();
+  return { classesAndHiveWrites, mechanicsWrites, survivalWrites };
 }
 
 export async function purchaseYjHiveSkill(
@@ -8432,21 +8512,195 @@ function deductRequirementsFromItems(
 ): YjBackpackItem[] {
   const working = currentItems.map((it) => ({ ...it }));
   for (const req of requirements) {
-    const targetName = req.itemName.trim().toLowerCase();
+    const exactLower = req.itemName.trim().toLowerCase();
     let remaining = Math.max(1, Math.round(req.qty));
+
+    // Pass 1: exact name match first
     for (const item of working) {
-      if (item.name.trim().toLowerCase() === targetName && item.quantity > 0) {
+      if (item.name.trim().toLowerCase() === exactLower && item.quantity > 0) {
         const take = Math.min(item.quantity, remaining);
         item.quantity -= take;
         remaining -= take;
         if (remaining <= 0) break;
       }
     }
+    // Pass 2: tolerant accent/plural/synonym match (e.g. Pedregulho <-> Pedra, Pena <-> Penas)
+    if (remaining > 0) {
+      for (const item of working) {
+        if (item.quantity > 0 && matchesIngredientName(item.name, req.itemName)) {
+          const take = Math.min(item.quantity, remaining);
+          item.quantity -= take;
+          remaining -= take;
+          if (remaining <= 0) break;
+        }
+      }
+    }
+
     if (remaining > 0) {
       throw new Error(`Falta "${req.itemName}" na mochila (${req.qty}x necessários).`);
     }
   }
   return working.filter((it) => it.quantity > 0);
+}
+
+export async function donateYjBackpackItem(
+  partyId: string,
+  fromCharId: string,
+  toCharId: string,
+  itemId: string,
+  qtyInput: number,
+  fromCharName?: string,
+  toCharName?: string,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !partyId || !fromCharId || !toCharId || !itemId) {
+    throw new Error('Selecione os sobreviventes e o item para doar.');
+  }
+  const safePartyId = sanitizeRemoteId(partyId);
+  const safeFromCharId = sanitizeRemoteId(fromCharId);
+  const safeToCharId = sanitizeRemoteId(toCharId);
+  if (safeFromCharId === safeToCharId) {
+    throw new Error('Escolha outro jogador para receber a doação.');
+  }
+  const qty = clamp(Math.round(Number(qtyInput || 1)), 1, 999);
+  const donationId = sanitizeRemoteId(
+    `don_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+  ).slice(0, 80);
+  const cleanFromName =
+    (fromCharName || user.displayName || 'Sobrevivente').trim().slice(0, 60) || 'Sobrevivente';
+  const cleanToName = (toCharName || 'Colega').trim().slice(0, 60) || 'Colega';
+
+  const fromBackpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeFromCharId);
+  const toBackpackRef = doc(db, 'parties', safePartyId, 'yjBackpacks', safeToCharId);
+  const donationRef = doc(db, 'parties', safePartyId, 'yjDonations', donationId);
+  const path = `parties/${safePartyId}/yjDonations/${donationId}`;
+
+  let donatedItemName = '';
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [fromSnap, toSnap] = await Promise.all([
+        tx.get(fromBackpackRef),
+        tx.get(toBackpackRef),
+      ]);
+      if (!fromSnap.exists()) {
+        throw new Error('A mochila do doador está vazia.');
+      }
+      const fromDoc = fromSnap.data() as YjBackpackDoc;
+      const fromItems = [...(fromDoc.items || [])].map((it) => ({ ...it }));
+      const sourceIdx = fromItems.findIndex((it) => it.id === itemId);
+      if (sourceIdx < 0 || fromItems[sourceIdx].quantity < qty) {
+        throw new Error('Quantidade insuficiente na mochila para doar.');
+      }
+
+      const sourceItem = fromItems[sourceIdx];
+      const isEquippedInDonor = fromDoc.equippedClothing
+        ? Object.values(fromDoc.equippedClothing).some(
+            (slotEntry) => slotEntry?.itemId === sourceItem.id,
+          )
+        : false;
+      if (isEquippedInDonor && sourceItem.quantity - qty < 1) {
+        throw new Error('Desequipe esta roupa no Vestiário antes de doar a última unidade.');
+      }
+
+      donatedItemName = sourceItem.name.trim().slice(0, 60);
+      sourceItem.quantity -= qty;
+      const cleanedFromItems = sanitizeBackpackItemsList(fromItems.filter((it) => it.quantity > 0));
+
+      const toDocExists = toSnap.exists();
+      const toDoc = toDocExists ? (toSnap.data() as YjBackpackDoc) : undefined;
+      const toItems = toDoc ? [...(toDoc.items || [])].map((it) => ({ ...it })) : [];
+      const normName = donatedItemName.toLowerCase();
+      const existingTargetIdx = toItems.findIndex(
+        (it) =>
+          it.name.trim().toLowerCase() === normName &&
+          it.category === sourceItem.category &&
+          (it.catalogId || '') === (sourceItem.catalogId || '') &&
+          (it.clothingSlot || '') === (sourceItem.clothingSlot || ''),
+      );
+
+      if (existingTargetIdx >= 0) {
+        toItems[existingTargetIdx] = {
+          ...toItems[existingTargetIdx],
+          quantity: clamp(toItems[existingTargetIdx].quantity + qty, 1, 999),
+          imageUrl: toItems[existingTargetIdx].imageUrl || sanitizeYjImageUrl(sourceItem.imageUrl),
+        };
+      } else {
+        if (toItems.length >= 30) {
+          throw new Error(`A mochila de ${cleanToName} está cheia (máximo 30 tipos).`);
+        }
+        toItems.push({
+          ...sourceItem,
+          id: sanitizeRemoteId(
+            `bpi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          ).slice(0, 80),
+          quantity: qty,
+        });
+      }
+      const cleanedToItems = sanitizeBackpackItemsList(toItems);
+
+      tx.set(donationRef, {
+        id: donationId,
+        partyId: safePartyId,
+        fromUid: user.uid,
+        fromCharId: safeFromCharId,
+        fromCharName: cleanFromName,
+        toCharId: safeToCharId,
+        toCharName: cleanToName,
+        itemName: donatedItemName,
+        qty,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(fromBackpackRef, {
+        charId: safeFromCharId,
+        partyId: safePartyId,
+        items: cleanedFromItems,
+        equippedClothing: sanitizeYjEquippedClothing(fromDoc.equippedClothing, cleanedFromItems),
+        lastDonationId: donationId,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (toDocExists) {
+        tx.update(toBackpackRef, {
+          items: cleanedToItems,
+          lastDonationId: donationId,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(toBackpackRef, {
+          charId: safeToCharId,
+          partyId: safePartyId,
+          items: cleanedToItems,
+          lastDonationId: donationId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('mochila') ||
+        error.message.includes('Quantidade') ||
+        error.message.includes('Desequipe') ||
+        error.message.includes('Escolha outro'))
+    ) {
+      throw error;
+    }
+    try {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } catch (wrapped) {
+      throw toReadableServiceError(wrapped, 'Não foi possível concluir a doação.');
+    }
+  }
+
+  await addPartyTimelineEntry(safePartyId, {
+    category: 'trade',
+    title: `Doou ${qty}x ${donatedItemName} para ${cleanToName}`,
+    detail: `Transferência direta: ${cleanFromName} -> ${cleanToName}`,
+    actorName: cleanFromName,
+    accentColor: '#38bdf8',
+  });
 }
 
 export async function cookYjRecipe(

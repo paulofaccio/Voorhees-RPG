@@ -32,9 +32,75 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    function partyExists(partyId) {
+      return exists(/databases/$(database)/documents/parties/$(partyId));
+    }
+
     function isPartyOwner(partyId) {
-      return isAdmin()
-        && exists(/databases/$(database)/documents/parties/$(partyId));
+      return isAdmin() && partyExists(partyId);
+    }
+
+    function isPartyOpen(partyId) {
+      return get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true;
+    }
+
+    function isValidYjDonationAfter(partyId, charId, d) {
+      return d.fromUid == request.auth.uid
+        && d.toCharId == charId
+        && existsAfter(/databases/$(database)/documents/parties/$(partyId)/yjBackpacks/$(d.fromCharId));
+    }
+
+    function isValidYjDonationClaim(partyId, charId, data) {
+      return 'lastDonationId' in data
+        && data.lastDonationId is string
+        && data.lastDonationId != ''
+        && isValidId(data.lastDonationId)
+        && isValidYjDonationAfter(
+          partyId,
+          charId,
+          getAfter(/databases/$(database)/documents/parties/$(partyId)/yjDonations/$(data.lastDonationId)).data
+        );
+    }
+
+    function matchesYjCatalogSkill(data, catData) {
+      return catData.get('yjClassId', '') == data.yjClassId
+        && catData.get('hiveLevel', 1) == data.hiveLevel
+        && catData.get('hiveSide', '') == data.hiveSide
+        && catData.get('skillCost', 0) == data.cost
+        && catData.get('skillCurrency', 'money') == data.currency;
+    }
+
+    function isValidPurchasedSkillForChar(partyId, data, ch) {
+      return (data.source != 'gang' || ch.get('gangId', '') == data.gangId)
+        && (
+          data.source != 'yj_hive'
+          || (
+            ch.get('yjClassId', '') == data.yjClassId
+            && ch.level >= data.hiveLevel
+            && (
+              !exists(/databases/$(database)/documents/yellowjacketsCatalog/$(data.skillId))
+              || matchesYjCatalogSkill(data, get(/databases/$(database)/documents/yellowjacketsCatalog/$(data.skillId)).data)
+            )
+          )
+        )
+        && (
+          isPartyOwner(partyId)
+          || isValidPurchasedSkillPlayerPayment(
+            data,
+            ch,
+            getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(data.charId)).data
+          )
+        );
+    }
+
+    function isValidPurchasedSkillPlayerPayment(data, ch, chAfter) {
+      return ch.assignedPlayerId == request.auth.uid
+        && (data.source != 'yj_hive' || chAfter.get('yjSkillPicks', []).size() == ch.get('yjSkillPicks', []).size() + 1)
+        && (
+          (data.cost == 0 && (data.skillId == 'gang_preppies_zona_segura' || data.source == 'yj_hive'))
+          || (data.currency == 'money' && ch.get('money', 0) >= data.cost && chAfter.get('money', 0) == ch.get('money', 0) - data.cost)
+          || (data.currency == 'fame' && ch.get('fame', 0) >= data.cost && chAfter.get('fame', 0) == ch.get('fame', 0) - data.cost)
+        );
     }
 
     function isValidPartyTimer(data) {
@@ -988,14 +1054,36 @@ service cloud.firestore {
 
     function isValidYjBackpack(data, partyId, charId) {
       return data.keys().hasAll(['charId', 'partyId', 'items', 'updatedAt'])
-        && data.keys().hasOnly(['charId', 'partyId', 'items', 'equippedClothing', 'updatedAt'])
+        && data.keys().hasOnly(['charId', 'partyId', 'items', 'equippedClothing', 'lastDonationId', 'updatedAt'])
         && data.charId is string && data.charId == charId && isValidId(data.charId)
         && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
         && data.items is list && data.items.size() <= 30
         && (data.items.size() == 0 || isValidYjBackpackItem(data.items[0]))
         && (data.items.size() <= 1 || isValidYjBackpackItem(data.items[data.items.size() - 1]))
         && (!('equippedClothing' in data) || isValidYjEquippedClothing(data.equippedClothing))
+        && (!('lastDonationId' in data) || (data.lastDonationId is string && data.lastDonationId.size() <= 80 && (data.lastDonationId == '' || isValidId(data.lastDonationId))))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidYjDonation(data, partyId, donationId) {
+      return data.keys().hasAll([
+          'id', 'partyId', 'fromUid', 'fromCharId', 'fromCharName',
+          'toCharId', 'toCharName', 'itemName', 'qty', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'partyId', 'fromUid', 'fromCharId', 'fromCharName',
+          'toCharId', 'toCharName', 'itemName', 'qty', 'createdAt'
+        ])
+        && data.id is string && data.id == donationId && data.id.size() >= 1 && data.id.size() <= 80 && isValidId(data.id)
+        && data.partyId is string && data.partyId == partyId && isValidId(data.partyId)
+        && data.fromUid is string && isValidId(data.fromUid)
+        && data.fromCharId is string && isValidId(data.fromCharId)
+        && data.toCharId is string && isValidId(data.toCharId) && data.toCharId != data.fromCharId
+        && data.fromCharName is string && data.fromCharName.size() >= 1 && data.fromCharName.size() <= 60
+        && data.toCharName is string && data.toCharName.size() >= 1 && data.toCharName.size() <= 60
+        && data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 60
+        && data.qty is int && data.qty >= 1 && data.qty <= 999
+        && data.createdAt is timestamp;
     }
 
     function isValidYjBuilding(data, partyId, buildId) {
@@ -1869,10 +1957,8 @@ service cloud.firestore {
       }
 
       match /purchasedSkills/{purchaseId} {
-        allow get: if isValidId(partyId) && isValidId(purchaseId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
-        allow list: if isValidId(partyId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isValidId(partyId) && isValidId(purchaseId) && partyExists(partyId);
+        allow list: if isValidId(partyId) && partyExists(partyId);
 
         allow create: if isSignedIn()
           && isValidId(partyId)
@@ -1880,59 +1966,18 @@ service cloud.firestore {
           && isValidPartyPurchasedSkill(incoming(), partyId, purchaseId)
           && incoming().buyerUid == request.auth.uid
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
-          && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          && partyExists(partyId)
+          && isPartyOpen(partyId)
           && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId))
-          && (
-            incoming().source != 'gang'
-            || get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('gangId', '') == incoming().gangId
-          )
-          && (
-            incoming().source != 'yj_hive'
-            || (
-              get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('yjClassId', '') == incoming().yjClassId
-              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.level >= incoming().hiveLevel
-              && (
-                !exists(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId))
-                || (
-                  get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('yjClassId', '') == incoming().yjClassId
-                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('hiveLevel', 1) == incoming().hiveLevel
-                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('hiveSide', '') == incoming().hiveSide
-                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('skillCost', 0) == incoming().cost
-                  && get(/databases/$(database)/documents/yellowjacketsCatalog/$(incoming().skillId)).data.get('skillCurrency', 'money') == incoming().currency
-                )
-              )
-            )
-          )
-          && (
-            isPartyOwner(partyId)
-            || (
-              get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.assignedPlayerId == request.auth.uid
-              && (
-                incoming().source != 'yj_hive'
-                || getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('yjSkillPicks', []).size()
-                  == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('yjSkillPicks', []).size() + 1
-              )
-              && (
-                (incoming().cost == 0 && (incoming().skillId == 'gang_preppies_zona_segura' || incoming().source == 'yj_hive'))
-                || (incoming().currency == 'money'
-                  && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) >= incoming().cost
-                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0)
-                    == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('money', 0) - incoming().cost)
-                || (incoming().currency == 'fame'
-                  && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('fame', 0) >= incoming().cost
-                  && getAfter(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('fame', 0)
-                    == get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data.get('fame', 0) - incoming().cost)
-              )
-            )
+          && isValidPurchasedSkillForChar(
+            partyId,
+            incoming(),
+            get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().charId)).data
           );
 
         allow update: if false;
 
-        allow delete: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(purchaseId)
-          && isPartyOwner(partyId);
+        allow delete: if isAdmin() && isValidId(partyId) && isValidId(purchaseId);
       }
 
       match /chats/{chatId} {
@@ -2169,13 +2214,8 @@ service cloud.firestore {
       }
 
       match /timeline/{entryId} {
-        allow get: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(entryId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
-        allow list: if isSignedIn()
-          && isValidId(partyId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isSignedIn() && isValidId(partyId) && isValidId(entryId) && partyExists(partyId);
+        allow list: if isSignedIn() && isValidId(partyId) && partyExists(partyId);
 
         allow create: if isSignedIn()
           && isValidId(partyId)
@@ -2183,26 +2223,16 @@ service cloud.firestore {
           && isValidPartyTimelineEntry(incoming(), partyId, entryId)
           && incoming().actorUid == request.auth.uid
           && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
-          );
+          && partyExists(partyId)
+          && (isAdmin() || isPartyOpen(partyId));
 
         allow update: if false;
 
-        allow delete: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(entryId)
-          && (isPartyOwner(partyId) || isAdmin());
+        allow delete: if isAdmin() && isValidId(partyId) && isValidId(entryId);
       }
 
       match /vaultConfig/{docId} {
-        allow get: if isSignedIn()
-          && isValidId(partyId)
-          && docId == 'main'
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isSignedIn() && isValidId(partyId) && docId == 'main' && partyExists(partyId);
         allow list: if false;
 
         allow create: if isSignedIn()
@@ -2210,12 +2240,11 @@ service cloud.firestore {
           && docId == 'main'
           && isValidPartyVaultConfig(incoming())
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && partyExists(partyId)
           && (
-            isPartyOwner(partyId)
-            || isAdmin()
+            isAdmin()
             || (
-              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              isPartyOpen(partyId)
               && incoming().lastActorUid == request.auth.uid
               && incoming().lastTxCharId != ''
               && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId))
@@ -2232,12 +2261,11 @@ service cloud.firestore {
           && docId == 'main'
           && isValidPartyVaultConfig(incoming())
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && partyExists(partyId)
           && (
-            isPartyOwner(partyId)
-            || isAdmin()
+            isAdmin()
             || (
-              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              isPartyOpen(partyId)
               && incoming().lastActorUid == request.auth.uid
               && incoming().lastTxCharId != ''
               && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.lastTxCharId))
@@ -2249,20 +2277,12 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isSignedIn()
-          && isValidId(partyId)
-          && docId == 'main'
-          && (isPartyOwner(partyId) || isAdmin());
+        allow delete: if isAdmin() && isValidId(partyId) && docId == 'main';
       }
 
       match /vaultItems/{itemId} {
-        allow get: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(itemId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
-        allow list: if isSignedIn()
-          && isValidId(partyId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isSignedIn() && isValidId(partyId) && isValidId(itemId) && partyExists(partyId);
+        allow list: if isSignedIn() && isValidId(partyId) && partyExists(partyId);
 
         allow create: if isSignedIn()
           && isValidId(partyId)
@@ -2271,12 +2291,8 @@ service cloud.firestore {
           && incoming().addedByUid == request.auth.uid
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
-          );
+          && partyExists(partyId)
+          && (isAdmin() || isPartyOpen(partyId));
 
         allow update: if isSignedIn()
           && isValidId(partyId)
@@ -2289,42 +2305,24 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            isPartyOwner(partyId)
-            || isAdmin()
+            isAdmin()
             || (
-              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              isPartyOpen(partyId)
               && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt'])
             )
           );
 
-        allow delete: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(itemId)
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
-          );
+        allow delete: if isSignedIn() && isValidId(partyId) && isValidId(itemId) && (isAdmin() || isPartyOpen(partyId));
       }
 
       match /tradeOffers/{tradeId} {
         allow get: if isSignedIn()
           && isValidId(partyId)
           && isValidId(tradeId)
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || existing().fromUid == request.auth.uid
-            || existing().toUid == request.auth.uid
-          );
+          && (isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
         allow list: if isSignedIn()
           && isValidId(partyId)
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || existing().fromUid == request.auth.uid
-            || existing().toUid == request.auth.uid
-          );
+          && (isAdmin() || existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
 
         allow create: if isSignedIn()
           && isValidId(partyId)
@@ -2334,13 +2332,12 @@ service cloud.firestore {
           && incoming().status == 'pending'
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
-          && get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+          && partyExists(partyId)
+          && isPartyOpen(partyId)
           && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.fromCharId))
           && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.toCharId))
           && (
-            isPartyOwner(partyId)
-            || isAdmin()
+            isAdmin()
             || get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.fromCharId)).data.assignedPlayerId == request.auth.uid
           )
           && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(request.resource.data.toCharId)).data.assignedPlayerId == incoming().toUid
@@ -2354,11 +2351,11 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           && (
-            (incoming().status == 'cancelled' && (existing().fromUid == request.auth.uid || isPartyOwner(partyId) || isAdmin()))
-            || (incoming().status == 'declined' && (existing().toUid == request.auth.uid || isPartyOwner(partyId) || isAdmin()))
+            (incoming().status == 'cancelled' && (existing().fromUid == request.auth.uid || isAdmin()))
+            || (incoming().status == 'declined' && (existing().toUid == request.auth.uid || isAdmin()))
             || (
               incoming().status == 'accepted'
-              && (existing().toUid == request.auth.uid || isPartyOwner(partyId) || isAdmin())
+              && (existing().toUid == request.auth.uid || isAdmin())
               && (
                 existing().offerMoney == 0
                 || (
@@ -2371,34 +2368,31 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(tradeId)
-          && (isPartyOwner(partyId) || isAdmin());
+        allow delete: if isAdmin() && isValidId(partyId) && isValidId(tradeId);
       }
 
       match /yjBackpacks/{charId} {
-        allow get: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(charId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
-        allow list: if isSignedIn()
-          && isValidId(partyId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isSignedIn() && isValidId(partyId) && isValidId(charId) && partyExists(partyId);
+        allow list: if isSignedIn() && isValidId(partyId) && partyExists(partyId);
 
         allow create: if isSignedIn()
           && isValidId(partyId)
           && isValidId(charId)
           && isValidYjBackpack(incoming(), partyId, charId)
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
+          && partyExists(partyId)
           && (
-            isPartyOwner(partyId)
-            || isAdmin()
+            isAdmin()
             || (
-              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              isPartyOpen(partyId)
               && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId))
-              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
+              && (
+                get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
+                || (
+                  (!('equippedClothing' in incoming()) || incoming().equippedClothing.keys().size() == 0)
+                  && isValidYjDonationClaim(partyId, charId, incoming())
+                )
+              )
             )
           );
 
@@ -2410,30 +2404,61 @@ service cloud.firestore {
           && incoming().partyId == existing().partyId
           && incoming().updatedAt == request.time
           && (
-            isPartyOwner(partyId)
-            || isAdmin()
+            isAdmin()
             || (
-              get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
+              isPartyOpen(partyId)
               && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId))
-              && get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
-              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'equippedClothing', 'updatedAt'])
+              && (
+                (
+                  get(/databases/$(database)/documents/parties/$(partyId)/characters/$(charId)).data.assignedPlayerId == request.auth.uid
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'equippedClothing', 'lastDonationId', 'updatedAt'])
+                )
+                || (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['items', 'lastDonationId', 'updatedAt'])
+                  && isValidYjDonationClaim(partyId, charId, incoming())
+                )
+              )
             )
           );
 
-        allow delete: if isSignedIn()
+        allow delete: if isAdmin() && isValidId(partyId) && isValidId(charId);
+      }
+
+      match /yjDonations/{donationId} {
+        allow get: if isSignedIn()
           && isValidId(partyId)
-          && isValidId(charId)
-          && (isPartyOwner(partyId) || isAdmin());
+          && isValidId(donationId)
+          && (isAdmin() || isPartyMember(partyId) || existing().fromUid == request.auth.uid);
+        allow list: if isSignedIn()
+          && isValidId(partyId)
+          && (isAdmin() || isPartyMember(partyId) || existing().fromUid == request.auth.uid);
+
+        allow create: if isSignedIn()
+          && isValidId(partyId)
+          && isValidId(donationId)
+          && isValidYjDonation(incoming(), partyId, donationId)
+          && incoming().fromUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && partyExists(partyId)
+          && isPartyOpen(partyId)
+          && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().fromCharId))
+          && exists(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().toCharId))
+          && (
+            isAdmin()
+            || get(/databases/$(database)/documents/parties/$(partyId)/characters/$(incoming().fromCharId)).data.assignedPlayerId == request.auth.uid
+          )
+          && existsAfter(/databases/$(database)/documents/parties/$(partyId)/yjBackpacks/$(incoming().fromCharId))
+          && existsAfter(/databases/$(database)/documents/parties/$(partyId)/yjBackpacks/$(incoming().toCharId))
+          && getAfter(/databases/$(database)/documents/parties/$(partyId)/yjBackpacks/$(incoming().toCharId)).data.get('lastDonationId', '') == donationId;
+
+        allow update: if false;
+
+        allow delete: if isAdmin() && isValidId(partyId) && isValidId(donationId);
       }
 
       match /yjBuildings/{buildId} {
-        allow get: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(buildId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
-        allow list: if isSignedIn()
-          && isValidId(partyId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isSignedIn() && isValidId(partyId) && isValidId(buildId) && partyExists(partyId);
+        allow list: if isSignedIn() && isValidId(partyId) && partyExists(partyId);
 
         allow create: if isSignedIn()
           && isValidId(partyId)
@@ -2441,12 +2466,8 @@ service cloud.firestore {
           && isValidYjBuilding(incoming(), partyId, buildId)
           && incoming().builtByUid == request.auth.uid
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/parties/$(partyId))
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
-          );
+          && partyExists(partyId)
+          && (isAdmin() || isPartyOpen(partyId));
 
         allow update: if isSignedIn()
           && isValidId(partyId)
@@ -2457,26 +2478,14 @@ service cloud.firestore {
           && incoming().catalogId == existing().catalogId
           && incoming().builtByUid == request.auth.uid
           && incoming().updatedAt == request.time
-          && (
-            isPartyOwner(partyId)
-            || isAdmin()
-            || get(/databases/$(database)/documents/parties/$(partyId)).data.get('lobbyOpen', true) == true
-          );
+          && (isAdmin() || isPartyOpen(partyId));
 
-        allow delete: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(buildId)
-          && (isPartyOwner(partyId) || isAdmin());
+        allow delete: if isAdmin() && isValidId(partyId) && isValidId(buildId);
       }
 
       match /yjTraumas/{charId} {
-        allow get: if isSignedIn()
-          && isValidId(partyId)
-          && isValidId(charId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
-        allow list: if isSignedIn()
-          && isValidId(partyId)
-          && exists(/databases/$(database)/documents/parties/$(partyId));
+        allow get: if isSignedIn() && isValidId(partyId) && isValidId(charId) && partyExists(partyId);
+        allow list: if isSignedIn() && isValidId(partyId) && partyExists(partyId);
 
         allow create: if isAdmin()
           && isValidId(partyId)

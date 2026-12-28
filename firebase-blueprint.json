@@ -2179,6 +2179,11 @@
           "type": "object",
           "description": "Fixed clothing slots (head, torso, legs, feet, accessory) holding only sewn clothing items."
         },
+        "lastDonationId": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional atomic donation receipt ID when items are updated via player-to-player transfer."
+        },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["charId", "partyId", "items", "updatedAt"]
@@ -2217,6 +2222,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["charId", "partyId", "traumaId", "title", "description", "effect", "imageUrl", "assignedByUid", "updatedAt"]
+    },
+    "YjDonation": {
+      "title": "YjDonation",
+      "description": "Atomic player-to-player backpack item donation receipt inside a Yellowjackets party.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partyId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromCharId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromCharName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "toCharId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toCharName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "qty": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "partyId", "fromUid", "fromCharId", "fromCharName",
+        "toCharId", "toCharName", "itemName", "qty", "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -2407,6 +2433,10 @@
     "/parties/{partyId}/yjTraumas/{charId}": {
       "schema": { "$ref": "#/entities/YjTrauma" },
       "description": "Single active GM-assigned Trauma per character in a Yellowjackets party."
+    },
+    "/parties/{partyId}/yjDonations/{donationId}": {
+      "schema": { "$ref": "#/entities/YjDonation" },
+      "description": "Atomic player-to-player item donation receipts in a Yellowjackets party."
     }
   }
 }
